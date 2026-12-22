@@ -1,6 +1,6 @@
-import { io } from "next/cache";
+import { TimeAgo } from "@/components/time-ago";
 import type { RankedReading } from "@/lib/api/client";
-import { formatNumber, formatUtcTime, timeAgo } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { thermalColor } from "@/lib/thermal";
 import { getWeather } from "@/lib/weather";
 
@@ -9,8 +9,6 @@ export async function Conditions() {
   const readings = await getWeather({ sort: "temperature", order: "desc" });
   if (readings.length === 0) return <NoConditions />;
 
-  await io();
-  const now = Date.now();
   const warmest = readings[0];
   const coldest = readings[readings.length - 1];
   const mostHumid = maxBy(readings, (r) => r.humidity_percent);
@@ -31,8 +29,7 @@ export async function Conditions() {
           {coldest.city} is the coldest at {formatNumber(coldest.temperature_celsius)}&nbsp;°C,{" "}
           {mostHumid.city} the most humid at {formatNumber(mostHumid.humidity_percent, 0)}%, and{" "}
           {windiest.city} the windiest at {formatNumber(windiest.wind_speed_mps)}&nbsp;m/s. Last
-          observed at <time dateTime={latest}>{formatUtcTime(latest)}</time>, {timeAgo(latest, now)}
-          .
+          observed <TimeAgo iso={latest} />.
         </p>
       </div>
       <Spectrum readings={readings} />

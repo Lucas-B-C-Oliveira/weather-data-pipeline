@@ -1,6 +1,6 @@
-import { io } from "next/cache";
+import { TimeAgo } from "@/components/time-ago";
 import type { Run } from "@/lib/api/client";
-import { formatDuration, timeAgo } from "@/lib/format";
+import { formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getRecentRuns } from "@/lib/weather";
 
@@ -13,8 +13,6 @@ const STATUS: Record<Run["status"], { label: string; dot: string }> = {
 /** The latest collections: when they ran, what they brought back and what went wrong. */
 export async function RunLog() {
   const runs = await getRecentRuns();
-  await io();
-  const now = Date.now();
 
   return (
     <section aria-labelledby="runs-title" className="space-y-5">
@@ -26,7 +24,7 @@ export async function RunLog() {
       ) : (
         <ol className="space-y-px">
           {runs.map((run) => (
-            <RunItem key={run.id} run={run} now={now} />
+            <RunItem key={run.id} run={run} />
           ))}
         </ol>
       )}
@@ -34,7 +32,7 @@ export async function RunLog() {
   );
 }
 
-function RunItem({ run, now }: { run: Run; now: number }) {
+function RunItem({ run }: { run: Run }) {
   const status = STATUS[run.status];
   return (
     <li className="border-t border-border py-3.5 text-sm">
@@ -43,9 +41,9 @@ function RunItem({ run, now }: { run: Run; now: number }) {
           <span aria-hidden className={cn("size-2 rounded-full", status.dot)} />
           {status.label}
         </span>
-        <time dateTime={run.started_at} className="text-muted-foreground">
-          {timeAgo(run.started_at, now)}
-        </time>
+        <span className="text-muted-foreground">
+          <TimeAgo iso={run.started_at} />
+        </span>
       </div>
       <p className="mt-1 pl-4 text-muted-foreground tabular-nums">
         {run.readings_collected} of {run.requested_cities.length} cities in{" "}
