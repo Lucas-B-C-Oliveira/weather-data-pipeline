@@ -28,13 +28,13 @@ and charts. On top of the exercise's script, a REST API serves the data and a we
 
 | Tool | Version | Used for |
 |---|---|---|
-| Git | any | Cloning the repository |
-| Docker | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
-| Node.js | 26.15.1 (LTS) | Running the project's commands |
-| pnpm | 10.34.10 | Installing and running the workspaces |
-| uv (brings Python) | 0.14.0 | Only for `pnpm test` and for the script without Docker |
+| [Git](#install-git) | any | Cloning the repository |
+| [Docker](#install-docker) | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
+| [Node.js](#install-node) | 26.15.1 (LTS) | Running the project's commands |
+| [pnpm](#install-pnpm) | 10.34.10 | Installing and running the workspaces |
+| [uv](#install-uv) (brings Python) | 0.14.0 | Only for `pnpm test` and for the script without Docker |
 
-Install commands for macOS, Linux and Windows are in the appendix, at the end.
+Each tool links to its install commands for macOS, Linux and Windows, at the end.
 
 </dd></dl>
 
@@ -575,10 +575,7 @@ pnpm db:shell
 
 <a name="installing-the-tools"></a>
 
-<details>
-<summary><h2>Appendix: installing the tools</h2></summary>
-
-<dl><dd>
+## Appendix: installing the tools
 
 Every version in this repository is pinned: npm and Python packages, Docker images (by version and
 digest), GitHub Actions (by commit) and the runtimes. Dependabot proposes updates as pull requests.
@@ -592,6 +589,8 @@ docker compose version
 node --version
 pnpm --version
 ```
+
+<a name="install-git"></a>
 
 <details>
 <summary><h3>Git</h3></summary>
@@ -625,6 +624,8 @@ winget install --id Git.Git -e
 </dd></dl>
 
 </details>
+
+<a name="install-docker"></a>
 
 <details>
 <summary><h3>Docker</h3></summary>
@@ -670,6 +671,8 @@ winget install -e --id Docker.DockerDesktop
 </dd></dl>
 
 </details>
+
+<a name="install-node"></a>
 
 <details>
 <summary><h3>Node.js</h3></summary>
@@ -717,6 +720,8 @@ asdf install
 
 </details>
 
+<a name="install-pnpm"></a>
+
 <details>
 <summary><h3>pnpm</h3></summary>
 
@@ -731,6 +736,8 @@ npm install --global pnpm@10.34.10
 </dd></dl>
 
 </details>
+
+<a name="install-uv"></a>
 
 <details>
 <summary><h3>uv and Python</h3></summary>
@@ -751,10 +758,6 @@ Windows:
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.14.0/install.ps1 | iex"
 ```
-
-</dd></dl>
-
-</details>
 
 </dd></dl>
 
