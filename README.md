@@ -9,13 +9,8 @@ and charts. On top of the exercise's script, a REST API serves the data and a we
 1. [Run it](#1-run-it): [what you need](#what-you-need), [start](#start)
 2. [Use it](#2-use-it): [the script](#the-script), [the API](#the-api), [the web app](#the-web-app)
 3. [The exercise, item by item](#3-the-exercise-item-by-item)
-4. [Beyond the exercise](#4-beyond-the-exercise): [how it works](#how-it-works),
-   [why it is built this way](#why-it-is-built-this-way),
-   [integration problems, handled](#integration-problems-handled),
-   [what is checked in every response](#what-is-checked-in-every-response),
-   [the web app, in depth](#the-web-app-in-depth), [connectors](#sdk-connectors-and-adapters),
-   [swappable libraries](#swappable-libraries), [file names](#file-names),
-   [every command](#every-command)
+4. [Beyond the exercise](#4-beyond-the-exercise): how it works and why, integration problems,
+   data quality, the web app in depth, connectors, every command
 5. [Appendix: installing the tools](#appendix-installing-the-tools)
 
 ## 1. Run it
@@ -42,9 +37,14 @@ pnpm install
 pnpm start
 ```
 
-On Windows (PowerShell), copy the file with `Copy-Item .env.example .env`. `.env` holds the
-database password and never reaches Git: leave `POSTGRES_PASSWORD` empty and `pnpm start` fills
-in a random one.
+On Windows (PowerShell), copy the file with:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+`.env` holds the database password and never reaches Git: leave `POSTGRES_PASSWORD` empty and
+`pnpm start` fills in a random one.
 
 `pnpm start` builds the production images, starts PostgreSQL, applies the migrations, collects the
 exercise's 10 cities when the database is empty, then starts the API and the web app. It is safe to
@@ -55,8 +55,23 @@ run every time, and prints where everything is; usually:
 | Web app | <http://localhost:3000> |
 | API reference | <http://localhost:8000/docs> |
 
-`pnpm down` stops everything. `pnpm dev` does the same as `pnpm start` with hot reload: every code
-change reloads the API or the web app. `pnpm test` runs every test, on a throwaway database.
+Stop everything:
+
+```bash
+pnpm down
+```
+
+Develop with hot reload (the same services; every code change reloads the API or the web app):
+
+```bash
+pnpm dev
+```
+
+Run every test, on a throwaway database:
+
+```bash
+pnpm test
+```
 
 **Only the exercise's script**, without Docker or a database:
 
@@ -183,7 +198,10 @@ All paths are under `apps/api/src/weather/`.
 
 ## 4. Beyond the exercise
 
-### How it works
+Each topic opens on click.
+
+<details>
+<summary><strong>How it works</strong></summary>
 
 An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pandas (`process/`),
 **load** it into a CSV and charts (`export/`) and PostgreSQL (`storage/`).
@@ -230,13 +248,16 @@ flowchart LR
 | Workspace | What it is |
 |---|---|
 | [`apps/api`](apps/api) | The exercise's script, the pipeline and the REST API. Details in [its README](apps/api/README.md) |
-| [`apps/web`](apps/web) | Ranks the cities, collects new ones, shows each city's history and every collection. It only talks to the API ([in depth](#the-web-app-in-depth)) |
+| [`apps/web`](apps/web) | Ranks the cities, collects new ones, shows each city's history and every collection. It only talks to the API |
 | [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
 | [`packages/connector-open-meteo`](packages/connector-open-meteo) | The Open-Meteo connector. It knows Open-Meteo, not this project |
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
 | [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter (below) |
 
-### Why it is built this way
+</details>
+
+<details>
+<summary><strong>Why it is built this way</strong></summary>
 
 | Decision | Why |
 |---|---|
@@ -248,13 +269,16 @@ flowchart LR
 | **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
 | **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |
 
-### Integration problems, handled
+</details>
+
+<details>
+<summary><strong>Integration problems, handled</strong></summary>
 
 | Problem | How, and why | Where |
 |---|---|---|
 | **Rate limits, both ways** | *Calling Open-Meteo:* at most 5 calls a second, `Retry-After` honoured, every city in one request. *Serving:* at most 10 collections a minute across all callers, then `429` with `Retry-After`: each collection spends Open-Meteo's quota, which refreshes only every 15 minutes. Global, not per IP: behind Docker every caller shares one IP; per-client limits belong to a production gateway. Reads are not limited | `packages/connector-sdk`, `api/rate_limit.py` |
 | **Timeouts and retries** | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 5xx), with exponential backoff, which gives the service room instead of hammering it; a 4xx fails at once. The web app does the same with our API, for reads only: retrying a collection would collect twice | `packages/connector-sdk`, `apps/web/src/lib/api/resilient-fetch.ts` |
-| **API inconsistencies, schema changes** | Every response is checked against the connector's contract; known unit changes are converted, not rejected. See [below](#what-is-checked-in-every-response) | `packages/connector-open-meteo`, `collect/quality.py` |
+| **API inconsistencies, schema changes** | Every response is checked against the connector's contract; known unit changes are converted, not rejected. See *What is checked in every response* | `packages/connector-open-meteo`, `collect/quality.py` |
 | **Data freshness** | A reading too old, or from the future, is flagged. One row per city and 15-minute observation, Open-Meteo's own refresh rate | `collect/quality.py`, `storage/` |
 | **Partial failures** | One bad city never sinks the rest: unknown names, invalid data and outages become the run's `failures`, with the reason | `collect/collector.py` |
 | **Idempotent loads** | Re-collecting, or retrying a collection, updates the reading instead of duplicating it (`ON CONFLICT` upsert) | `storage/repository.py` |
@@ -268,7 +292,10 @@ flowchart LR
 | **Configuration** | Every setting from the environment, validated at start-up: `WEATHER_*` for the API (pydantic-settings), and T3 Env in the web app, which keeps server variables out of the browser | `config.py`, `apps/web/src/env.ts`, `.env.example` |
 | **Shipped the same way everywhere** | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
 
-### What is checked in every response
+</details>
+
+<details>
+<summary><strong>What is checked in every response</strong></summary>
 
 Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either.
 
@@ -294,7 +321,10 @@ flowchart LR
 
 Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
 
-### The web app, in depth
+</details>
+
+<details>
+<summary><strong>The web app, in depth</strong></summary>
 
 | What | How |
 |---|---|
@@ -304,7 +334,10 @@ Known unit changes are converted instead of rejected: °F to °C, km/h, mph and 
 | **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
 | **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the chart for either theme |
 
-### SDK, connectors and adapters
+</details>
+
+<details>
+<summary><strong>SDK, connectors and adapters</strong></summary>
 
 Getting data from an external API takes three layers, each knowing a little more about this
 project, and nothing about the layer above it. A new source is one connector plus one adapter.
@@ -326,7 +359,10 @@ flowchart LR
     classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
 
-### Swappable libraries
+</details>
+
+<details>
+<summary><strong>Swappable libraries</strong></summary>
 
 | Library | Boundary | Replacing it means |
 |---|---|---|
@@ -335,7 +371,10 @@ flowchart LR
 | requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
 | PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
 
-### File names
+</details>
+
+<details>
+<summary><strong>File names</strong></summary>
 
 Every generated file (CSV, PNG, SVG) is named by one rule, in `packages/file-naming`:
 
@@ -353,17 +392,78 @@ weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
 
 The one exception is the script's `weather_data.csv`, whose name the exercise sets.
 
-### Every command
+</details>
 
-| Command | What it does |
-|---|---|
-| `pnpm start` | Every service, production images (what CI builds) |
-| `pnpm dev` | Every service, with hot reload |
-| `pnpm down` | Stops every service |
-| `pnpm test` | Every test, database tests included, on a throwaway PostgreSQL |
-| `pnpm check` | Lint, type check and tests (database tests skipped without a database) |
-| `pnpm db:migrate`, `db:rollback`, `db:status` | Migrations: apply, undo the last, show the current one |
-| `pnpm db:seed`, `db:reset`, `db:shell` | Collect the 10 cities again; empty the database; open `psql` |
+<details>
+<summary><strong>Every command</strong></summary>
+
+Every service, production images (what CI builds):
+
+```bash
+pnpm start
+```
+
+Every service, with hot reload:
+
+```bash
+pnpm dev
+```
+
+Stop every service:
+
+```bash
+pnpm down
+```
+
+Every test, database tests included, on a throwaway PostgreSQL:
+
+```bash
+pnpm test
+```
+
+Lint, type check and tests (database tests skipped without a database):
+
+```bash
+pnpm check
+```
+
+Apply the pending migrations:
+
+```bash
+pnpm db:migrate
+```
+
+Undo the last migration:
+
+```bash
+pnpm db:rollback
+```
+
+Show the migration the database is at:
+
+```bash
+pnpm db:status
+```
+
+Collect the exercise's 10 cities again:
+
+```bash
+pnpm db:seed
+```
+
+Delete every row and table, then migrate again:
+
+```bash
+pnpm db:reset
+```
+
+Open `psql` on the database:
+
+```bash
+pnpm db:shell
+```
+
+</details>
 
 ## Appendix: installing the tools
 
@@ -382,46 +482,106 @@ pnpm --version
 
 ### Git
 
-| System | Command |
-|---|---|
-| macOS | `xcode-select --install` |
-| Linux (Debian, Ubuntu) | `sudo apt update && sudo apt install -y git` |
-| Linux (Fedora) | `sudo dnf install -y git` |
-| Windows | `winget install --id Git.Git -e` |
+macOS:
+
+```bash
+xcode-select --install
+```
+
+Linux (Debian, Ubuntu):
+
+```bash
+sudo apt update && sudo apt install -y git
+```
+
+Linux (Fedora):
+
+```bash
+sudo dnf install -y git
+```
+
+Windows:
+
+```powershell
+winget install --id Git.Git -e
+```
 
 ### Docker
 
 Every option below includes Docker Compose. Docker must be running before `pnpm start`.
 
-| System | Command |
-|---|---|
-| macOS | `brew install --cask orbstack` (lighter), or `brew install --cask docker` (Docker Desktop) |
-| Linux | `curl -fsSL https://get.docker.com \| sh`, then `sudo usermod -aG docker $USER` and log in again |
-| Windows | `wsl --install`, restart, then `winget install -e --id Docker.DockerDesktop` |
+macOS, [OrbStack](https://orbstack.dev/download) (lighter):
 
-No Homebrew on macOS? Get it at <https://brew.sh>, or download
-[OrbStack](https://orbstack.dev/download) or
-[Docker Desktop](https://www.docker.com/products/docker-desktop/) directly.
+```bash
+brew install --cask orbstack
+```
+
+or [Docker Desktop](https://www.docker.com/products/docker-desktop/):
+
+```bash
+brew install --cask docker
+```
+
+No Homebrew? Get it at <https://brew.sh>, or download either app from its site.
+
+Linux, then log out and in again:
+
+```bash
+curl -fsSL https://get.docker.com | sh
+```
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Windows: install WSL, restart, then Docker Desktop:
+
+```powershell
+wsl --install
+```
+
+```powershell
+winget install -e --id Docker.DockerDesktop
+```
 
 ### Node.js
 
 Through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per project. npm comes
 with Node.
 
-| System | Command |
-|---|---|
-| macOS | `brew install fnm` |
-| Linux | `curl -fsSL https://fnm.vercel.app/install \| bash` |
-| Windows | `winget install Schniz.fnm` |
+macOS:
+
+```bash
+brew install fnm
+```
+
+Linux:
+
+```bash
+curl -fsSL https://fnm.vercel.app/install | bash
+```
+
+Windows:
+
+```powershell
+winget install Schniz.fnm
+```
 
 Then, on every system, in a new terminal:
 
 ```bash
 fnm install 26.15.1
+```
+
+```bash
 fnm default 26.15.1
 ```
 
-Using [asdf](https://asdf-vm.com) instead? `asdf install` in the repository reads `.tool-versions`.
+Using [asdf](https://asdf-vm.com) instead? Run this in the repository; it reads `.tool-versions`:
+
+```bash
+asdf install
+```
 
 ### pnpm
 
@@ -433,10 +593,17 @@ npm install --global pnpm@10.34.10
 
 ### uv and Python
 
-Only to run the exercise's script or the Python checks on your machine: Docker brings its own Python.
-uv downloads the right Python (3.14.11, from `.python-version`) by itself the first time it runs.
+Only for `pnpm test` and for the script without Docker: Docker brings its own Python. uv downloads
+the right Python (3.14.11, from `.python-version`) by itself the first time it runs.
 
-| System | Command |
-|---|---|
-| macOS, Linux | `curl -LsSf https://astral.sh/uv/0.14.0/install.sh \| sh` |
-| Windows | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.14.0/install.ps1 \| iex"` |
+macOS, Linux:
+
+```bash
+curl -LsSf https://astral.sh/uv/0.14.0/install.sh | sh
+```
+
+Windows:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.14.0/install.ps1 | iex"
+```
