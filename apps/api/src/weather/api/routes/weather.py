@@ -95,7 +95,7 @@ def list_weather(
     """The most recent reading of every city ever collected, ranked by one metric.
 
     Every reading carries `observed_at`, so how fresh it is stays visible. The list is empty until
-    the first run: `POST /v1/runs`.
+    the first run: `POST /v1/collection-runs`.
     """
     rows = _ranked_rows(repository, sort_by, ranking)
     return [RankedReading.from_report_row(row) for row in rows]

@@ -3,25 +3,25 @@
   "info": {
     "title": "Weather API",
     "summary": "Current weather for any city, from Open-Meteo, processed with pandas.",
-    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC.\n- **Pagination.** Lists that grow without bound take `limit` and `offset` and return `total`.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.\n- **No authentication**, by design for this exercise.\n",
+    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC.\n- **Pagination.** Lists that grow without bound take `limit` and `offset` and return `total`.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.\n- **No authentication**, by design for this exercise.\n",
     "version": "1.0.0"
   },
   "paths": {
-    "/v1/runs": {
+    "/v1/collection-runs": {
       "post": {
         "tags": [
-          "Runs"
+          "Collection runs"
         ],
         "summary": "Collect the current weather",
-        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAlways answers `201`: a city that cannot be found, or an Open-Meteo outage, is part of the\nrun's outcome (`status` and `failures`), not an error of this request.\n\nCollecting twice within the same 15-minute window updates the readings instead of\nduplicating them.\n\nCollections are limited per minute, across every caller (`WEATHER_RUNS_PER_MINUTE`, 10 by\ndefault): each one spends Open-Meteo's quota. Past the limit the answer is `429`, with\n`Retry-After`.",
-        "operationId": "create_run",
+        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAlways answers `201`: a city that cannot be found, or an Open-Meteo outage, is part of the\nrun's outcome (`status` and `failures`), not an error of this request.\n\nCollecting twice within the same 15-minute window updates the readings instead of\nduplicating them.\n\nCollections are limited per minute, across every caller\n(`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.\nPast the limit the answer is `429`, with `Retry-After`.",
+        "operationId": "create_collection_run",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/RunRequest"
+                    "$ref": "#/components/schemas/CollectionRunRequest"
                   },
                   {
                     "type": "null"
@@ -34,11 +34,11 @@
         },
         "responses": {
           "201": {
-            "description": "The run, whatever its outcome. Its `Location` header points to it.",
+            "description": "The collection run, whatever its outcome. `Location` points to it.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/CollectionRun"
                 }
               }
             }
@@ -83,10 +83,10 @@
       },
       "get": {
         "tags": [
-          "Runs"
+          "Collection runs"
         ],
-        "summary": "List runs, newest first",
-        "operationId": "list_runs",
+        "summary": "List collection runs, newest first",
+        "operationId": "list_collection_runs",
         "parameters": [
           {
             "name": "limit",
@@ -96,9 +96,11 @@
               "type": "integer",
               "maximum": 100,
               "minimum": 1,
+              "description": "Page size.",
               "default": 20,
               "title": "Limit"
-            }
+            },
+            "description": "Page size."
           },
           {
             "name": "offset",
@@ -107,9 +109,11 @@
             "schema": {
               "type": "integer",
               "minimum": 0,
+              "description": "Runs to skip.",
               "default": 0,
               "title": "Offset"
-            }
+            },
+            "description": "Runs to skip."
           }
         ],
         "responses": {
@@ -118,7 +122,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunPage"
+                  "$ref": "#/components/schemas/CollectionRunPage"
                 }
               }
             }
@@ -136,22 +140,22 @@
         }
       }
     },
-    "/v1/runs/{run_id}": {
+    "/v1/collection-runs/{collection_run_id}": {
       "get": {
         "tags": [
-          "Runs"
+          "Collection runs"
         ],
-        "summary": "Get one run",
-        "operationId": "get_run",
+        "summary": "Get one collection run",
+        "operationId": "get_collection_run",
         "parameters": [
           {
-            "name": "run_id",
+            "name": "collection_run_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Run Id"
+              "title": "Collection Run Id"
             }
           }
         ],
@@ -161,7 +165,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/CollectionRun"
                 }
               }
             }
@@ -177,7 +181,7 @@
                   "type": "about:blank",
                   "title": "Not Found",
                   "status": 404,
-                  "detail": "No run 0193d5c2-… exists.",
+                  "detail": "No collection run 0193d5c2-… exists.",
                   "instance": "/v1/…"
                 }
               }
@@ -202,7 +206,7 @@
           "Weather"
         ],
         "summary": "Rank the latest weather of each city",
-        "description": "The most recent reading of every city ever collected, ranked by one metric.\n\nEvery reading carries `observed_at`, so how fresh it is stays visible. The list is empty until\nthe first run: `POST /v1/runs`.",
+        "description": "The most recent reading of every city ever collected, ranked by one metric.\n\nEvery reading carries `observed_at`, so how fresh it is stays visible. The list is empty until\nthe first run: `POST /v1/collection-runs`.",
         "operationId": "list_weather",
         "parameters": [
           {
@@ -804,6 +808,137 @@
         ],
         "title": "CityFailure"
       },
+      "CollectionRun": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus",
+            "description": "`succeeded`: every city collected. `partial`: some failed. `failed`: none collected."
+          },
+          "requested_cities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requested Cities",
+            "examples": [
+              [
+                "Tokyo",
+                "Lisbon",
+                "Xanadu Prime"
+              ]
+            ]
+          },
+          "readings_collected": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Readings Collected",
+            "examples": [
+              2
+            ]
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/CityFailure"
+            },
+            "type": "array",
+            "title": "Failures"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Finished At"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "examples": [
+              412
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "requested_cities",
+          "readings_collected",
+          "failures",
+          "started_at",
+          "finished_at",
+          "duration_ms"
+        ],
+        "title": "CollectionRun",
+        "description": "The record of one collection: what was asked, what came back and what failed."
+      },
+      "CollectionRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionRun"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Items in the whole result, across every page."
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "CollectionRunPage",
+        "description": "One page of collection runs."
+      },
+      "CollectionRunRequest": {
+        "properties": {
+          "cities": {
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 25,
+            "title": "Cities",
+            "description": "City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.",
+            "examples": [
+              [
+                "Tokyo",
+                "Lisbon",
+                "Buenos Aires"
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "title": "CollectionRunRequest"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -1168,137 +1303,6 @@
         "title": "ReadingPage",
         "description": "One page of readings."
       },
-      "Run": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "status": {
-            "$ref": "#/components/schemas/RunStatus",
-            "description": "`succeeded`: every city collected. `partial`: some failed. `failed`: none collected."
-          },
-          "requested_cities": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Requested Cities",
-            "examples": [
-              [
-                "Tokyo",
-                "Lisbon",
-                "Xanadu Prime"
-              ]
-            ]
-          },
-          "readings_collected": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Readings Collected",
-            "examples": [
-              2
-            ]
-          },
-          "failures": {
-            "items": {
-              "$ref": "#/components/schemas/CityFailure"
-            },
-            "type": "array",
-            "title": "Failures"
-          },
-          "started_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Started At"
-          },
-          "finished_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Finished At"
-          },
-          "duration_ms": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Duration Ms",
-            "examples": [
-              412
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "status",
-          "requested_cities",
-          "readings_collected",
-          "failures",
-          "started_at",
-          "finished_at",
-          "duration_ms"
-        ],
-        "title": "Run",
-        "description": "The record of one collection: what was asked, what came back and what failed."
-      },
-      "RunPage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Run"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Total",
-            "description": "Items in the whole result, across every page."
-          },
-          "limit": {
-            "type": "integer",
-            "title": "Limit"
-          },
-          "offset": {
-            "type": "integer",
-            "title": "Offset"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "title": "RunPage",
-        "description": "One page of runs."
-      },
-      "RunRequest": {
-        "properties": {
-          "cities": {
-            "items": {
-              "type": "string",
-              "maxLength": 100,
-              "minLength": 1
-            },
-            "type": "array",
-            "maxItems": 25,
-            "title": "Cities",
-            "description": "City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.",
-            "examples": [
-              [
-                "Tokyo",
-                "Lisbon",
-                "Buenos Aires"
-              ]
-            ]
-          }
-        },
-        "type": "object",
-        "title": "RunRequest"
-      },
       "RunStatus": {
         "type": "string",
         "enum": [
@@ -1379,7 +1383,7 @@
           "detail": {
             "description": "What went wrong, for a human.",
             "examples": [
-              "No run 0193…"
+              "No collection run 0193… exists."
             ],
             "title": "Detail",
             "type": "string"
@@ -1387,7 +1391,7 @@
           "instance": {
             "description": "The path that failed.",
             "examples": [
-              "/v1/runs/0193…"
+              "/v1/collection-runs/0193…"
             ],
             "title": "Instance",
             "type": "string"
@@ -1422,7 +1426,7 @@
   },
   "tags": [
     {
-      "name": "Runs",
+      "name": "Collection runs",
       "description": "Collect the current weather. Each run records its outcome."
     },
     {

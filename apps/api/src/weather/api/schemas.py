@@ -8,7 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from weather.models import CollectionRun, RunStatus
+from weather import models
+from weather.models import RunStatus
 from weather.process.report import ReportRow
 
 MAX_CITIES_PER_RUN = 25
@@ -89,7 +90,7 @@ class CityFailure(Schema):
     reason: str = Field(examples=["City not found"])
 
 
-class Run(Schema):
+class CollectionRun(Schema):
     """The record of one collection: what was asked, what came back and what failed."""
 
     id: UUID
@@ -105,7 +106,7 @@ class Run(Schema):
     duration_ms: int = Field(ge=0, examples=[412])
 
     @classmethod
-    def from_domain(cls, run: CollectionRun) -> Run:
+    def from_domain(cls, run: models.CollectionRun) -> CollectionRun:
         return cls(
             id=run.id,
             status=run.status,
@@ -118,7 +119,7 @@ class Run(Schema):
         )
 
 
-class RunRequest(Schema):
+class CollectionRunRequest(Schema):
     cities: list[CityName] = Field(
         default_factory=list,
         max_length=MAX_CITIES_PER_RUN,
@@ -140,8 +141,8 @@ class Health(Schema):
     database: str = Field(examples=["ok"])
 
 
-class RunPage(Page[Run]):
-    """One page of runs."""
+class CollectionRunPage(Page[CollectionRun]):
+    """One page of collection runs."""
 
 
 class ReadingPage(Page[Reading]):

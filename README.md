@@ -159,18 +159,18 @@ Each run prints the ranking and saves `output/weather_data.csv` and a chart.
 **In the browser**, at <http://localhost:8000/docs> (Scalar, an interactive reference like Swagger
 UI):
 
-1. Pick an endpoint in the left menu, such as **Runs → Collect the current weather**.
+1. Pick an endpoint in the left menu, such as **Collection runs → Collect the current weather**.
 2. Click **Test**, change the body or the parameters if you like, and click **Send**.
 3. The response shows below, with its status (`201 Created`).
 
-<img src="docs/screenshots/api-reference.jpg" alt="The API reference: POST /v1/runs with its example request and responses" width="72%">
+<img src="docs/screenshots/api-reference.jpg" alt="The API reference: POST /v1/collection-runs with its example request and responses" width="72%">
 
 **In Postman or Insomnia**, import <http://localhost:8000/openapi.json>.
 
 **From a terminal.** Collect the exercise's 10 cities:
 
 ```bash
-curl -X POST localhost:8000/v1/runs
+curl -X POST localhost:8000/v1/collection-runs
 ```
 
 Rank them, least humid first:
@@ -193,8 +193,8 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 
 | Method and path | What it does |
 |---|---|
-| `POST /v1/runs` | Collects the named cities (`{"cities": ["Lisbon"]}`), or the exercise's 10 |
-| `GET /v1/runs`, `GET /v1/runs/{id}` | Past collections: status, cities, failures and why |
+| `POST /v1/collection-runs` | Collects the named cities (`{"cities": ["Lisbon"]}`), or the exercise's 10 |
+| `GET /v1/collection-runs`, `GET /v1/collection-runs/{id}` | Past collections: status, cities, failures and why |
 | `GET /v1/weather` | Latest reading of each city, ranked (`sort_by`, `order`, `limit`, `city`) |
 | `GET /v1/weather.csv` | The same ranking as the exercise's CSV (`temperature_unit`, `wind_speed_unit`) |
 | `GET /v1/weather/charts/{metric}.{png,svg}` | Chart of `temperature`, `humidity` or `wind_speed` (`theme`, units) |
@@ -300,7 +300,7 @@ flowchart LR
 
     OM --> C
     C -- "script" --> P
-    C -- "POST /v1/runs" --> DB
+    C -- "POST /v1/collection-runs" --> DB
     DB -- "GET /v1/weather…" --> P
     P --> X
     X -- "script" --> FILE
@@ -318,7 +318,7 @@ flowchart LR
 ```
 
 - **Script**: collect → process → export, straight to `weather_data.csv`.
-- **API**: `POST /v1/runs` collects and stores; every read ranks the stored readings with pandas.
+- **API**: `POST /v1/collection-runs` collects and stores; every read ranks the stored readings with pandas.
 - **Web app**: not a step of the pipeline but its consumer, downstream. It reads only the API.
 
 | Workspace | What it is |
@@ -369,7 +369,7 @@ flowchart LR
 | **No duplicate cities** | A known name skips geocoding; a place within 25 km of a known city becomes it | `collect/cities.py` |
 | **Authentication** | The SDK takes any `requests` authentication: API key, bearer token, OAuth. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
 | **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
-| **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/runs` |
+| **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/collection-runs` |
 | **HTTP by the book** | Plural resources, `201` with `Location`, versioned paths (`/v1`), pagination. RFC 9457 errors: `400` malformed JSON, `413` body too large, `415` not JSON, `422` invalid fields (each one listed), `404`, `405` with `Allow`, `429` with `Retry-After`. `HEAD` wherever `GET`. OpenAPI 3.1 with examples, CORS | `api/` |
 | **Tested** | `pnpm test`: pytest for Python (no network; database tests on a real, throwaway PostgreSQL) and Vitest for the web app | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
 | **Security** | No secret in the repository: `.env` (git-ignored) holds the only one, generated on the first run; test databases have none. Every port listens on 127.0.0.1. Security headers and a Content Security Policy on the API and the web app; request bodies capped; parameterised SQL; non-root containers; the API reference's CDN script pinned and checked by hash (SRI). CI fails on any known vulnerability in a dependency | `api/security.py`, `apps/web/next.config.ts`, `.github/workflows/ci.yml` |

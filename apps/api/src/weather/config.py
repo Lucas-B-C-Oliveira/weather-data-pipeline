@@ -20,9 +20,10 @@ class Settings(BaseSettings):
     )
     request_timeout_seconds: PositiveFloat = 10
     max_retries: NonNegativeInt = 3
-    runs_per_minute: PositiveInt = Field(
+    collection_runs_per_minute: PositiveInt = Field(
         default=10,
-        description="Collections (`POST /v1/runs`) allowed per minute, across every caller.",
+        description="Collections (`POST /v1/collection-runs`) allowed per minute, across every "
+        "caller.",
     )
     cors_origins: list[str] = Field(
         default=["*"],

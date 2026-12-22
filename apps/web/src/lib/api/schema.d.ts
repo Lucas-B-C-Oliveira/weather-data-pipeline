@@ -4,15 +4,15 @@
  */
 
 export interface paths {
-    "/v1/runs": {
+    "/v1/collection-runs": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List runs, newest first */
-        get: operations["list_runs"];
+        /** List collection runs, newest first */
+        get: operations["list_collection_runs"];
         put?: never;
         /**
          * Collect the current weather
@@ -24,26 +24,26 @@ export interface paths {
          *     Collecting twice within the same 15-minute window updates the readings instead of
          *     duplicating them.
          *
-         *     Collections are limited per minute, across every caller (`WEATHER_RUNS_PER_MINUTE`, 10 by
-         *     default): each one spends Open-Meteo's quota. Past the limit the answer is `429`, with
-         *     `Retry-After`.
+         *     Collections are limited per minute, across every caller
+         *     (`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.
+         *     Past the limit the answer is `429`, with `Retry-After`.
          */
-        post: operations["create_run"];
+        post: operations["create_collection_run"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/runs/{run_id}": {
+    "/v1/collection-runs/{collection_run_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get one run */
-        get: operations["get_run"];
+        /** Get one collection run */
+        get: operations["get_collection_run"];
         put?: never;
         post?: never;
         delete?: never;
@@ -64,7 +64,7 @@ export interface paths {
          * @description The most recent reading of every city ever collected, ranked by one metric.
          *
          *     Every reading carries `observed_at`, so how fresh it is stays visible. The list is empty until
-         *     the first run: `POST /v1/runs`.
+         *     the first run: `POST /v1/collection-runs`.
          */
         get: operations["list_weather"];
         put?: never;
@@ -222,6 +222,80 @@ export interface components {
              * @example City not found
              */
             reason: string;
+        };
+        /**
+         * CollectionRun
+         * @description The record of one collection: what was asked, what came back and what failed.
+         */
+        CollectionRun: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** @description `succeeded`: every city collected. `partial`: some failed. `failed`: none collected. */
+            status: components["schemas"]["RunStatus"];
+            /**
+             * Requested Cities
+             * @example [
+             *       "Tokyo",
+             *       "Lisbon",
+             *       "Xanadu Prime"
+             *     ]
+             */
+            requested_cities: string[];
+            /**
+             * Readings Collected
+             * @example 2
+             */
+            readings_collected: number;
+            /** Failures */
+            failures: components["schemas"]["CityFailure"][];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /**
+             * Duration Ms
+             * @example 412
+             */
+            duration_ms: number;
+        };
+        /**
+         * CollectionRunPage
+         * @description One page of collection runs.
+         */
+        CollectionRunPage: {
+            /** Items */
+            items: components["schemas"]["CollectionRun"][];
+            /**
+             * Total
+             * @description Items in the whole result, across every page.
+             */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
+        /** CollectionRunRequest */
+        CollectionRunRequest: {
+            /**
+             * Cities
+             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.
+             * @example [
+             *       "Tokyo",
+             *       "Lisbon",
+             *       "Buenos Aires"
+             *     ]
+             */
+            cities?: string[];
         };
         /** Health */
         Health: {
@@ -437,80 +511,6 @@ export interface components {
             offset: number;
         };
         /**
-         * Run
-         * @description The record of one collection: what was asked, what came back and what failed.
-         */
-        Run: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** @description `succeeded`: every city collected. `partial`: some failed. `failed`: none collected. */
-            status: components["schemas"]["RunStatus"];
-            /**
-             * Requested Cities
-             * @example [
-             *       "Tokyo",
-             *       "Lisbon",
-             *       "Xanadu Prime"
-             *     ]
-             */
-            requested_cities: string[];
-            /**
-             * Readings Collected
-             * @example 2
-             */
-            readings_collected: number;
-            /** Failures */
-            failures: components["schemas"]["CityFailure"][];
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /**
-             * Finished At
-             * Format: date-time
-             */
-            finished_at: string;
-            /**
-             * Duration Ms
-             * @example 412
-             */
-            duration_ms: number;
-        };
-        /**
-         * RunPage
-         * @description One page of runs.
-         */
-        RunPage: {
-            /** Items */
-            items: components["schemas"]["Run"][];
-            /**
-             * Total
-             * @description Items in the whole result, across every page.
-             */
-            total: number;
-            /** Limit */
-            limit: number;
-            /** Offset */
-            offset: number;
-        };
-        /** RunRequest */
-        RunRequest: {
-            /**
-             * Cities
-             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.
-             * @example [
-             *       "Tokyo",
-             *       "Lisbon",
-             *       "Buenos Aires"
-             *     ]
-             */
-            cities?: string[];
-        };
-        /**
          * RunStatus
          * @enum {string}
          */
@@ -565,13 +565,13 @@ export interface components {
             /**
              * Detail
              * @description What went wrong, for a human.
-             * @example No run 0193…
+             * @example No collection run 0193… exists.
              */
             detail: string;
             /**
              * Instance
              * @description The path that failed.
-             * @example /v1/runs/0193…
+             * @example /v1/collection-runs/0193…
              */
             instance: string;
             /**
@@ -590,10 +590,12 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    list_runs: {
+    list_collection_runs: {
         parameters: {
             query?: {
+                /** @description Page size. */
                 limit?: number;
+                /** @description Runs to skip. */
                 offset?: number;
             };
             header?: never;
@@ -608,7 +610,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunPage"];
+                    "application/json": components["schemas"]["CollectionRunPage"];
                 };
             };
             /** @description The request is invalid; `invalid_params` says where. */
@@ -622,7 +624,7 @@ export interface operations {
             };
         };
     };
-    create_run: {
+    create_collection_run: {
         parameters: {
             query?: never;
             header?: never;
@@ -631,17 +633,17 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["RunRequest"] | null;
+                "application/json": components["schemas"]["CollectionRunRequest"] | null;
             };
         };
         responses: {
-            /** @description The run, whatever its outcome. Its `Location` header points to it. */
+            /** @description The collection run, whatever its outcome. `Location` points to it. */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["CollectionRun"];
                 };
             };
             /** @description The request is invalid; `invalid_params` says where. */
@@ -675,12 +677,12 @@ export interface operations {
             };
         };
     };
-    get_run: {
+    get_collection_run: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
+                collection_run_id: string;
             };
             cookie?: never;
         };
@@ -692,7 +694,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["CollectionRun"];
                 };
             };
             /** @description Not Found */
@@ -706,7 +708,7 @@ export interface operations {
                      *       "type": "about:blank",
                      *       "title": "Not Found",
                      *       "status": 404,
-                     *       "detail": "No run 0193d5c2-… exists.",
+                     *       "detail": "No collection run 0193d5c2-… exists.",
                      *       "instance": "/v1/…"
                      *     }
                      */

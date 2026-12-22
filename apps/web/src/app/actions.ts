@@ -3,7 +3,7 @@
 import { refresh, updateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { api, type Run } from "@/lib/api/client";
+import { api, type CollectionRun } from "@/lib/api/client";
 import { parseTemperatureUnit, parseWindSpeedUnit, UNIT_COOKIES } from "@/lib/units";
 import { WEATHER_TAG } from "@/lib/weather";
 
@@ -15,7 +15,7 @@ const citiesSchema = z
 
 export type CollectState =
   | { status: "idle" }
-  | { status: "collected"; run: Run }
+  | { status: "collected"; run: CollectionRun }
   | { status: "error"; message: string };
 
 /**
@@ -34,7 +34,7 @@ export async function collectWeather(
   }
 
   try {
-    const { data, error } = await api.POST("/v1/runs", {
+    const { data, error } = await api.POST("/v1/collection-runs", {
       body: { cities: cities.data },
     });
     if (!data) {

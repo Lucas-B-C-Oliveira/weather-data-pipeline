@@ -13,7 +13,7 @@ from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
 from weather.api.http_semantics import HttpSemanticsMiddleware
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.rate_limit import SlidingWindowLimiter
-from weather.api.routes import cities, health, readings, runs, weather
+from weather.api.routes import cities, collection_runs, health, readings, weather
 from weather.api.security import install_security
 from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
@@ -33,7 +33,7 @@ as JSON, as the exercise's `weather_data.csv` and as charts.
 
 ## How to use it
 
-1. `POST /v1/runs` collects the 10 predefined cities, or the ones you name.
+1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.
 2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.
 3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.
 
@@ -48,7 +48,10 @@ as JSON, as the exercise's `weather_data.csv` and as charts.
 """
 
 TAGS = [
-    {"name": "Runs", "description": "Collect the current weather. Each run records its outcome."},
+    {
+        "name": "Collection runs",
+        "description": "Collect the current weather. Each run records its outcome.",
+    },
     {"name": "Weather", "description": "The latest reading of each city: JSON, CSV and charts."},
     {"name": "Readings", "description": "The full history of readings, paginated."},
     {"name": "Cities", "description": "The predefined cities, and the lookup of any other."},
@@ -88,7 +91,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Served below, with this server's address added.
         openapi_url=None,
     )
-    app.state.run_limiter = SlidingWindowLimiter(settings.runs_per_minute, window_seconds=60)
+    app.state.collection_run_limiter = SlidingWindowLimiter(
+        settings.collection_runs_per_minute, window_seconds=60
+    )
     install_problem_handlers(app)
     # Added first, so it runs innermost: its 415s still get the security headers and CORS.
     app.add_middleware(HttpSemanticsMiddleware)
@@ -101,7 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Content-Type"],
         expose_headers=["Location"],
     )
-    for module in (runs, weather, readings, cities, health):
+    for module in (collection_runs, weather, readings, cities, health):
         app.include_router(module.router)
 
     @app.get("/", include_in_schema=False)

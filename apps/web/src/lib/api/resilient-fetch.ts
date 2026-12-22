@@ -4,7 +4,7 @@
  * - Every call has a timeout, so a hung API shows an error instead of a page that never loads.
  * - Reads (GET) are retried, with exponential backoff, on what can recover: a refused connection
  *   (the API restarting) and 429, 502, 503, 504, honouring `Retry-After`.
- * - Writes are never retried: a second `POST /v1/runs` would collect twice.
+ * - Writes are never retried: a second `POST /v1/collection-runs` would collect twice.
  * - A timeout is not retried either: the API answered nothing in time, and waiting again only
  *   makes the page slower.
  */

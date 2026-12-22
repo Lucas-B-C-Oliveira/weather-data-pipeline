@@ -12,7 +12,7 @@ class ConfigurationError(WeatherError):
     """A required setting is missing or invalid."""
 
 
-class RunNotFoundError(WeatherError):
+class CollectionRunNotFoundError(WeatherError):
     """No collection run has the requested id."""
 
 

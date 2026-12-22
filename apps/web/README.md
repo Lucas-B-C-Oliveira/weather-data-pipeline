@@ -8,7 +8,7 @@ Next.js (App Router, Cache Components, React Compiler), Tailwind CSS and shadcn/
   document (`src/lib/api/schema.d.ts`, from `pnpm openapi`), so an API change breaks the type check,
   not the page.
 - Collecting runs as a Server Action (`src/app/actions.ts`): it validates the city names with zod,
-  calls `POST /v1/runs` and re-renders the page with the result.
+  calls `POST /v1/collection-runs` and re-renders the page with the result.
 - The ranking lives in the URL (`?sort=humidity&order=asc`), so every view can be shared.
 - `/weather.csv` and `/charts/<metric>.png` give the CSV and the matplotlib chart of the ranking on
   screen; `/api-docs` opens the API reference (Scalar).

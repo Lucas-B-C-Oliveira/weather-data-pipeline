@@ -60,19 +60,19 @@ class TestSlidingWindowLimiter:
 
 def test_collections_past_the_limit_get_429_with_retry_after():
     geocoder = FakeGeocoder()
-    app = create_app(Settings(runs_per_minute=1))
+    app = create_app(Settings(collection_runs_per_minute=1))
     app.dependency_overrides[get_repository] = InMemoryRepository
     app.dependency_overrides[get_collector] = lambda: WeatherCollector(
         FakeProvider([reading(TOKYO, 15, 60, 3)]), geocoder
     )
     client = TestClient(app)
 
-    assert client.post("/v1/runs", json={"cities": ["Tokyo"]}).status_code == 201
-    response = client.post("/v1/runs", json={"cities": ["Tokyo"]})
+    assert client.post("/v1/collection-runs", json={"cities": ["Tokyo"]}).status_code == 201
+    response = client.post("/v1/collection-runs", json={"cities": ["Tokyo"]})
 
     assert response.status_code == 429
     assert response.headers["content-type"] == "application/problem+json"
     assert 1 <= int(response.headers["retry-after"]) <= 60
     assert "Try again in" in response.json()["detail"]
     # Reads are never limited.
-    assert client.get("/v1/runs").status_code == 200
+    assert client.get("/v1/collection-runs").status_code == 200

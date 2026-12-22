@@ -47,9 +47,9 @@ The committed [`output/weather_data.csv`](output/weather_data.csv) and
 
 | Method and path | What it does |
 |---|---|
-| `POST /v1/runs` | Collect the current weather of the named cities, or of the 10 predefined ones |
-| `GET /v1/runs` | Past collections, newest first, paginated |
-| `GET /v1/runs/{id}` | One collection: status, counts and every failed city with its reason |
+| `POST /v1/collection-runs` | Collect the current weather of the named cities, or of the 10 predefined ones |
+| `GET /v1/collection-runs` | Past collections, newest first, paginated |
+| `GET /v1/collection-runs/{id}` | One collection: status, counts and every failed city with its reason |
 | `GET /v1/weather` | Latest reading of each city, ranked by `sort_by` and `order`, optionally `limit`ed |
 | `GET /v1/weather.csv` | The same ranking as `weather_data.csv` |
 | `GET /v1/weather/charts/{metric}.{png,svg}` | Bar chart of `temperature`, `humidity` or `wind_speed`, as an image or a plot |
@@ -59,7 +59,7 @@ The committed [`output/weather_data.csv`](output/weather_data.csv) and
 | `GET /health` | API and database readiness |
 
 ```bash
-curl -X POST localhost:8000/v1/runs -H 'Content-Type: application/json' -d '{"cities": ["Lisbon", "Tokyo"]}'
+curl -X POST localhost:8000/v1/collection-runs -H 'Content-Type: application/json' -d '{"cities": ["Lisbon", "Tokyo"]}'
 curl 'localhost:8000/v1/weather?sort_by=humidity&order=asc&limit=3'
 curl -O localhost:8000/v1/weather.csv
 ```

@@ -39,7 +39,7 @@ def client(repository, geocoder) -> TestClient:
 
 @pytest.fixture
 def collected(client) -> None:
-    client.post("/v1/runs", json={"cities": ["New York", "Tokyo", "London"]})
+    client.post("/v1/collection-runs", json={"cities": ["New York", "Tokyo", "London"]})
 
 
 def assert_problem(response, status: int) -> dict:
@@ -52,18 +52,18 @@ def assert_problem(response, status: int) -> dict:
 
 class TestRuns:
     def test_creates_a_run(self, client, repository):
-        response = client.post("/v1/runs", json={"cities": ["Tokyo", "Xanadu Prime"]})
+        response = client.post("/v1/collection-runs", json={"cities": ["Tokyo", "Xanadu Prime"]})
 
         assert response.status_code == 201
         run = response.json()
-        assert response.headers["location"] == f"/v1/runs/{run['id']}"
+        assert response.headers["location"] == f"/v1/collection-runs/{run['id']}"
         assert run["status"] == "partial"
         assert run["readings_collected"] == 1
         assert run["failures"] == [{"city": "Xanadu Prime", "reason": "City not found"}]
         assert len(repository.runs) == 1
 
     def test_collects_the_predefined_cities_without_a_body(self, client):
-        run = client.post("/v1/runs").json()
+        run = client.post("/v1/collection-runs").json()
 
         assert len(run["requested_cities"]) == 10
 
@@ -76,7 +76,7 @@ class TestRuns:
         ],
     )
     def test_rejects_an_invalid_body(self, client, body):
-        problem = assert_problem(client.post("/v1/runs", json=body), 422)
+        problem = assert_problem(client.post("/v1/collection-runs", json=body), 422)
 
         assert problem["invalid_params"][0]["location"].startswith("body.cities")
 
@@ -88,19 +88,19 @@ class TestRuns:
         )
         repository.runs = {older.id: older, newer.id: newer}
 
-        page = client.get("/v1/runs", params={"limit": 1}).json()
+        page = client.get("/v1/collection-runs", params={"limit": 1}).json()
 
         assert page["total"] == 2
         assert [run["id"] for run in page["items"]] == [str(newer.id)]
         assert page["items"][0]["status"] == "failed"
 
     def test_gets_a_run(self, client):
-        run = client.post("/v1/runs", json={"cities": ["Tokyo"]}).json()
+        run = client.post("/v1/collection-runs", json={"cities": ["Tokyo"]}).json()
 
-        assert client.get(f"/v1/runs/{run['id']}").json() == run
+        assert client.get(f"/v1/collection-runs/{run['id']}").json() == run
 
     def test_answers_404_for_an_unknown_run(self, client):
-        problem = assert_problem(client.get(f"/v1/runs/{uuid7()}"), 404)
+        problem = assert_problem(client.get(f"/v1/collection-runs/{uuid7()}"), 404)
 
         assert problem["title"] == "Not Found"
 
@@ -248,12 +248,12 @@ def test_the_openapi_document_names_the_server_it_was_asked_from(client):
     assert response.status_code == 200
     document = response.json()
     assert document["servers"] == [{"url": "http://localhost:8001", "description": "This server"}]
-    assert "/v1/runs" in document["paths"]
+    assert "/v1/collection-runs" in document["paths"]
 
 
 def test_allows_browser_apps_on_other_origins(client):
     response = client.options(
-        "/v1/runs",
+        "/v1/collection-runs",
         headers={"Origin": "https://example.com", "Access-Control-Request-Method": "POST"},
     )
 

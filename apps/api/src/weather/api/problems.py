@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
-from weather.errors import RateLimitedError, RunNotFoundError
+from weather.errors import CollectionRunNotFoundError, RateLimitedError
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 
@@ -30,8 +30,12 @@ class Problem(BaseModel):
     type: str = Field(default="about:blank", description="Always `about:blank`: see `title`.")
     title: str = Field(description="The HTTP status phrase.", examples=["Not Found"])
     status: int = Field(examples=[404])
-    detail: str = Field(description="What went wrong, for a human.", examples=["No run 0193…"])
-    instance: str = Field(description="The path that failed.", examples=["/v1/runs/0193…"])
+    detail: str = Field(
+        description="What went wrong, for a human.", examples=["No collection run 0193… exists."]
+    )
+    instance: str = Field(
+        description="The path that failed.", examples=["/v1/collection-runs/0193…"]
+    )
     invalid_params: list[InvalidParam] | None = Field(
         default=None, description="Only for 422: every invalid field."
     )
@@ -63,7 +67,7 @@ def problem_response(
 def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
-    app.add_exception_handler(RunNotFoundError, _not_found)
+    app.add_exception_handler(CollectionRunNotFoundError, _not_found)
     app.add_exception_handler(RateLimitedError, _rate_limited)
     app.add_exception_handler(ConnectorError, _upstream_error)
     app.add_exception_handler(Exception, _unexpected_error)

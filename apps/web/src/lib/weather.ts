@@ -1,7 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { env } from "@/env";
-import { api, type RankedReading, type Reading, type Run } from "@/lib/api/client";
+import { api, type CollectionRun, type RankedReading, type Reading } from "@/lib/api/client";
 import type { Ranking } from "@/lib/ranking";
 
 /**
@@ -44,11 +44,13 @@ export async function getWeather({ sort, order }: Ranking): Promise<RankedReadin
   return request(() => api.GET("/v1/weather", { params: { query: { sort_by: sort, order } } }));
 }
 
-export async function getRecentRuns(limit = 6): Promise<Run[]> {
+export async function getRecentCollectionRuns(limit = 6): Promise<CollectionRun[]> {
   "use cache";
   cacheTag(WEATHER_TAG);
   cacheLife(WEATHER_CACHE);
-  const page = await request(() => api.GET("/v1/runs", { params: { query: { limit } } }));
+  const page = await request(() =>
+    api.GET("/v1/collection-runs", { params: { query: { limit } } }),
+  );
   return page.items;
 }
 

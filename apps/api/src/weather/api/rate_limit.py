@@ -1,8 +1,8 @@
 """Server-side rate limit: how often anyone may start a collection.
 
-Every `POST /v1/runs` spends Open-Meteo's quota, while Open-Meteo refreshes current weather only
-every 15 minutes, so a burst of collections costs quota and brings nothing new. Reads are not
-limited: they only touch our database.
+Every `POST /v1/collection-runs` spends Open-Meteo's quota, while Open-Meteo refreshes current
+weather only every 15 minutes, so a burst of collections costs quota and brings nothing new.
+Reads are not limited: they only touch our database.
 
 The limit is global, not per client: behind Docker or a proxy every caller can share one IP, so
 a per-IP limit would be meaningless. Per-client limits belong to the gateway in production. The
@@ -50,7 +50,7 @@ class SlidingWindowLimiter:
             self._calls.append(now)
 
 
-def limit_runs(request: Request) -> None:
-    """Route dependency of `POST /v1/runs`."""
-    limiter: SlidingWindowLimiter = request.app.state.run_limiter
+def limit_collection_runs(request: Request) -> None:
+    """Route dependency of `POST /v1/collection-runs`."""
+    limiter: SlidingWindowLimiter = request.app.state.collection_run_limiter
     limiter.acquire()

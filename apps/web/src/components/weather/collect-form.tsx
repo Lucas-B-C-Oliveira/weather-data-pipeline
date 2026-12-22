@@ -6,7 +6,7 @@ import { type KeyboardEvent, useActionState, useEffect, useRef, useState } from 
 import { toast } from "sonner";
 import { type CollectState, collectWeather } from "@/app/actions";
 import { Button } from "@/components/ui/button";
-import type { Run } from "@/lib/api/client";
+import type { CollectionRun } from "@/lib/api/client";
 
 const MAX_CITIES = 25;
 
@@ -132,7 +132,7 @@ function announce(state: CollectState) {
   }
 }
 
-function collectedCities(run: Run): string[] {
+function collectedCities(run: CollectionRun): string[] {
   const failed = new Set(run.failures.map((failure) => failure.city));
   return run.requested_cities.filter((city) => !failed.has(city));
 }

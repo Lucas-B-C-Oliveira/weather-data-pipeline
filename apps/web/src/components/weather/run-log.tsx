@@ -1,12 +1,12 @@
 import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
-import type { Run } from "@/lib/api/client";
+import type { CollectionRun } from "@/lib/api/client";
 import { formatDuration, formatUtcTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { getRecentRuns } from "@/lib/weather";
+import { getRecentCollectionRuns } from "@/lib/weather";
 
-const STATUS: Record<Run["status"], { label: string; dot: string }> = {
+const STATUS: Record<CollectionRun["status"], { label: string; dot: string }> = {
   succeeded: { label: "Succeeded", dot: "bg-status-succeeded" },
   partial: { label: "Partly collected", dot: "bg-status-partial" },
   failed: { label: "Failed", dot: "bg-status-failed" },
@@ -18,7 +18,7 @@ const STATUS: Record<Run["status"], { label: string; dot: string }> = {
  */
 export async function RunLog() {
   await connection();
-  const runs = await getRecentRuns();
+  const runs = await getRecentCollectionRuns();
 
   return (
     <section aria-labelledby="runs-title" className="space-y-5">
@@ -38,7 +38,7 @@ export async function RunLog() {
   );
 }
 
-function RunItem({ run }: { run: Run }) {
+function RunItem({ run }: { run: CollectionRun }) {
   const status = STATUS[run.status];
   const failures = new Map(run.failures.map((f) => [f.city, f.reason]));
 
@@ -93,7 +93,7 @@ function RunItem({ run }: { run: Run }) {
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <dt>Started</dt>
             <dd className="tabular-nums">{formatUtcTime(run.started_at)}</dd>
-            <dt>Run</dt>
+            <dt>Collection run</dt>
             <dd className="truncate font-mono" title={run.id}>
               {run.id}
             </dd>
