@@ -94,7 +94,7 @@ async function CityHistory({ params }: Pick<Props, "params">) {
               <span className="tabular-nums">
                 {formatNumber(latest.latitude, 2)}, {formatNumber(latest.longitude, 2)}
               </span>
-              <FreshnessBadge observedAt={latest.observed_at} />
+              <FreshnessBadge observedAt={latest.observed_at} freshness={latest.freshness.status} />
               <QualityFlag quality={latest.quality} />
             </div>
           </div>

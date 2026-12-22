@@ -9,7 +9,13 @@ import { resilientFetch } from "@/lib/api/resilient-fetch";
 export async function GET(request: NextRequest) {
   const url = new URL("/v1/weather.csv", env.API_URL);
   // Only the parameters the page sets are passed on; the API validates their values.
-  for (const name of ["sort_by", "order", "temperature_unit", "wind_speed_unit"]) {
+  for (const name of [
+    "sort_by",
+    "order",
+    "temperature_unit",
+    "wind_speed_unit",
+    "max_age_minutes",
+  ]) {
     const value = request.nextUrl.searchParams.get(name);
     if (value) url.searchParams.set(name, value);
   }

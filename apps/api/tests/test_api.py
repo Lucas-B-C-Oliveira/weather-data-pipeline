@@ -18,9 +18,12 @@ from tests.conftest import (
 )
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
 from weather.api.app import create_app
-from weather.api.dependencies import get_collector, get_geocoder, get_repository
+from weather.api.dependencies import get_clock, get_collector, get_geocoder, get_repository
 from weather.collect.collector import WeatherCollector
 from weather.models import CityFailure, CollectionRun
+
+# Requests are served 10 minutes after the fakes' observations: fresh, unless a test says otherwise.
+NOW = OBSERVED_AT + timedelta(minutes=10)
 
 
 @pytest.fixture
@@ -48,6 +51,7 @@ def client(repository, geocoder) -> TestClient:
     app.dependency_overrides[get_repository] = lambda: repository
     app.dependency_overrides[get_geocoder] = lambda: geocoder
     app.dependency_overrides[get_collector] = lambda: WeatherCollector(provider, geocoder)
+    app.dependency_overrides[get_clock] = lambda: lambda: NOW
     # Not entered as a context manager, so the lifespan (and its database) never starts.
     return TestClient(app)
 
@@ -168,8 +172,9 @@ class TestWeather:
             response.headers["content-disposition"],
         )
         assert response.text.splitlines()[:2] == [
-            "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)",
-            "New York,10.0,50.0,80.0,5.0,11.2",
+            "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
+            "Observed At (UTC)",
+            "New York,10.0,50.0,80.0,5.0,11.2,2026-12-22T12:00:00Z",
         ]
 
     @pytest.mark.parametrize("metric", ["temperature", "humidity", "wind_speed"])
@@ -261,6 +266,59 @@ def test_finds_locations(client):
             "longitude": -9.13333,
         }
     ]
+
+
+class TestFreshness:
+    """A reading's age is judged when it is served, not when it was collected."""
+
+    def test_an_old_reading_is_served_as_stale_with_its_age(self, client, repository):
+        five_hours_ago = NOW - timedelta(hours=5)
+        repository.save_run(
+            CollectionRun(uuid7(), ["Lisbon"], 1, [], five_hours_ago, five_hours_ago),
+            [reading(LISBON, 14, 75, 3, observed_at=five_hours_ago)],
+        )
+        client.post("/v1/collection-runs", json={"cities": ["Tokyo"]})
+
+        weather = {r["city"]: r for r in client.get("/v1/weather").json()}
+        history = client.get("/v1/readings", params={"city": "Lisbon"}).json()["items"]
+
+        # Checked at collection, it looked right; served now, it is five hours old.
+        assert weather["Lisbon"]["quality"]["status"] == "ok"
+        assert weather["Lisbon"]["freshness"] == {"status": "stale", "age_minutes": 300}
+        assert weather["Tokyo"]["freshness"] == {"status": "fresh", "age_minutes": 10}
+        assert history[0]["freshness"]["status"] == "stale"
+
+    def test_a_ranking_can_keep_only_recent_readings(self, client, repository):
+        five_hours_ago = NOW - timedelta(hours=5)
+        repository.save_run(
+            CollectionRun(uuid7(), ["Lisbon"], 1, [], five_hours_ago, five_hours_ago),
+            [reading(LISBON, 40, 75, 3, observed_at=five_hours_ago)],
+        )
+        client.post("/v1/collection-runs", json={"cities": ["Tokyo", "London"]})
+
+        everything = client.get("/v1/weather").json()
+        recent = client.get("/v1/weather", params={"max_age_minutes": 180}).json()
+        csv = client.get("/v1/weather.csv", params={"max_age_minutes": 180}).text
+
+        assert [r["city"] for r in everything] == ["Lisbon", "Tokyo", "London"]
+        assert [(r["rank"], r["city"]) for r in recent] == [(1, "Tokyo"), (2, "London")]
+        assert "Lisbon" not in csv
+
+    def test_the_csv_says_when_each_row_was_observed(self, client, repository):
+        five_hours_ago = NOW - timedelta(hours=5)
+        repository.save_run(
+            CollectionRun(uuid7(), ["Lisbon"], 1, [], five_hours_ago, five_hours_ago),
+            [reading(LISBON, 14, 75, 3, observed_at=five_hours_ago)],
+        )
+        client.post("/v1/collection-runs", json={"cities": ["Tokyo"]})
+
+        rows = client.get("/v1/weather.csv").text.splitlines()
+
+        assert rows[0].endswith(",Observed At (UTC)")
+        assert rows[1:] == [
+            "Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z",
+            "Lisbon,14.0,57.2,75.0,3.0,6.7,2026-12-22T07:10:00Z",
+        ]
 
 
 class TestNamesakes:
@@ -390,14 +448,15 @@ class TestUnits:
         header = client.get("/v1/weather.csv").text.splitlines()[0]
 
         assert header == (
-            "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)"
+            "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
+            "Observed At (UTC)"
         )
 
     def test_the_csv_keeps_only_the_units_asked_for(self, client):
         response = client.get("/v1/weather.csv?temperature_unit=fahrenheit&wind_speed_unit=ms")
 
         assert response.text.splitlines()[0] == (
-            "City,Temperature (F),Humidity (%),Wind Speed (m/s)"
+            "City,Temperature (F),Humidity (%),Wind Speed (m/s),Observed At (UTC)"
         )
 
     def test_a_chart_is_drawn_in_the_unit_asked_for(self, client):

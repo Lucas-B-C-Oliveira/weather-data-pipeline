@@ -28,7 +28,8 @@ def test_saves_the_csv_and_the_chart(tmp_path, capsys):
     rows = (tmp_path / "weather_data.csv").read_text().splitlines()
     assert (
         rows[0]
-        == "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)"
+        == "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
+        "Observed At (UTC)"
     )
     assert rows[1].startswith("Rio de Janeiro,9.0,48.2")
     assert len(rows) == 4

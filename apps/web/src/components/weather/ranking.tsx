@@ -8,7 +8,14 @@ import { QualityFlag } from "@/components/weather/quality-flag";
 import type { Metric, Order, RankedReading } from "@/lib/api/client";
 import { placeOf, qualifier } from "@/lib/cities";
 import { flag, formatNumber } from "@/lib/format";
-import { barLengths, cityHref, METRICS, type Ranking, rankingHref } from "@/lib/ranking";
+import {
+  barLengths,
+  cityHref,
+  METRICS,
+  type Ranking,
+  rankingHref,
+  rankingQuery,
+} from "@/lib/ranking";
 import { thermalColor } from "@/lib/thermal";
 import { type Parts, temperatureParts, type Units, windParts } from "@/lib/units";
 import { getUnits } from "@/lib/units-server";
@@ -49,7 +56,9 @@ export async function RankingTable({
 
       {readings.length === 0 ? (
         <p className="rounded-xl border border-dashed px-5 py-10 text-center text-muted-foreground">
-          Cities appear here after the first collection.
+          {ranking.recent
+            ? "No city was observed in the last 3 hours. Collect again, or show every reading."
+            : "Cities appear here after the first collection."}
         </p>
       ) : (
         <table className="w-full border-separate border-spacing-0 text-sm tabular-nums">
@@ -129,6 +138,13 @@ export async function RankingTable({
                     <p className="mt-0.5 text-xs text-muted-foreground sm:hidden">
                       {others.map((m) => valueParts(reading, m, units).primary).join(" · ")}
                     </p>
+                    {/* Below the "Updated" column's breakpoint the age still shows, under the name. */}
+                    <p className="mt-0.5 text-xs text-muted-foreground lg:hidden">
+                      <FreshnessBadge
+                        observedAt={reading.observed_at}
+                        freshness={reading.freshness.status}
+                      />
+                    </p>
                     {reading.city_id === firstCollected && <ScrollIntoView />}
                   </Td>
                   <Td className="hidden w-[30%] sm:table-cell">
@@ -166,7 +182,10 @@ export async function RankingTable({
                     </Td>
                   ))}
                   <Td className="hidden text-right whitespace-nowrap text-muted-foreground lg:table-cell">
-                    <FreshnessBadge observedAt={reading.observed_at} />
+                    <FreshnessBadge
+                      observedAt={reading.observed_at}
+                      freshness={reading.freshness.status}
+                    />
                   </Td>
                 </tr>
               );
@@ -227,10 +246,22 @@ function RankingControls({ ranking, units }: { ranking: Ranking; units: Units })
           );
         })}
       </Segmented>
+      <Segmented label="Readings">
+        {[false, true].map((recent) => (
+          <SegmentLink
+            key={String(recent)}
+            href={rankingHref({ ...ranking, recent })}
+            current={recent === ranking.recent}
+          >
+            {recent ? "Last 3 hours" : "All"}
+          </SegmentLink>
+        ))}
+      </Segmented>
       <a
         href={`/weather.csv?${new URLSearchParams({
-          sort_by: ranking.sort,
-          order: ranking.order,
+          ...Object.fromEntries(
+            Object.entries(rankingQuery(ranking)).map(([key, value]) => [key, String(value)]),
+          ),
           temperature_unit: units.temperature,
           wind_speed_unit: units.windSpeed,
         })}`}

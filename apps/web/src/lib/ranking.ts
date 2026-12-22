@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Metric, Order, RankedReading } from "@/lib/api/client";
+import { RECENT_MINUTES } from "@/lib/freshness";
 
 type MetricView = {
   label: string;
@@ -33,16 +34,28 @@ export const METRICS: Record<Metric, MetricView> = {
 const rankingSchema = z.object({
   sort: z.enum(["temperature", "humidity", "wind_speed"]).catch("temperature"),
   order: z.enum(["desc", "asc"]).catch("desc"),
+  recent: z
+    .literal("1")
+    .transform(() => true)
+    .catch(false),
 });
 
-export type Ranking = { sort: Metric; order: Order };
+/** `recent`: only readings from the last 3 hours, so cities collected hours apart are not ranked
+ * as if observed together. */
+export type Ranking = { sort: Metric; order: Order; recent: boolean };
 
-/** The ranking in the URL, falling back to "hottest first" for anything unexpected. */
+/** The ranking in the URL, falling back to "hottest first, every reading" for anything unexpected. */
 export function parseRanking(searchParams: Record<string, string | string[] | undefined>): Ranking {
   return rankingSchema.parse({
     sort: searchParams.sort,
     order: searchParams.order,
+    recent: searchParams.recent,
   });
+}
+
+/** The API's query for a ranking: `max_age_minutes` keeps only the recent readings. */
+export function rankingQuery({ sort, order, recent }: Ranking) {
+  return { sort_by: sort, order, ...(recent ? { max_age_minutes: RECENT_MINUTES } : {}) };
 }
 
 /** Cities in `?collected=` (ids, or lower-cased names), so the ranking can point them out. */
@@ -54,8 +67,8 @@ export function parseCollected(
   return new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean));
 }
 
-export function rankingHref({ sort, order }: Ranking): string {
-  return `/?${new URLSearchParams({ sort, order })}`;
+export function rankingHref({ sort, order, recent }: Ranking): string {
+  return `/?${new URLSearchParams({ sort, order, ...(recent ? { recent: "1" } : {}) })}`;
 }
 
 /** A city's page, by id: a name may belong to several cities. */

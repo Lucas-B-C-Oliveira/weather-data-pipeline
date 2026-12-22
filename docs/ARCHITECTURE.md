@@ -45,8 +45,9 @@ Known unit changes are converted instead of rejected: °F to °C, km/h, mph and 
 
 | What | How |
 |---|---|
-| **Units** | °C, °F or both; m/s, mph or both, kept in cookies so pages render in them from the first byte. The API draws the chart and writes the CSV in them; the exercise's `weather_data.csv` always keeps its six columns |
-| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), ageing, then stale after 3 hours |
+| **Units** | °C, °F or both; m/s, mph or both, kept in cookies so pages render in them from the first byte. The API draws the chart and writes the CSV in them; the exercise's `weather_data.csv` always keeps its six columns, then the observation time |
+| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), ageing, then stale after 3 hours. The API judges it on every request; the badge starts from that and keeps ageing in the browser, and says "stale" in words |
+| **Mixed ages, never "right now"** | The summary compares only readings from the last 3 hours, says when they were observed, and counts the older ones it leaves out. The ranking keeps every city, each with its age, and "Last 3 hours" ranks only recent ones (`max_age_minutes`). Why: hiding old cities would lose data the reader collected, while ranking them unmarked would pass old weather as current; showing ages and offering the filter does neither |
 | **Collections, as audit records** | Each city a collection asked for, what came back and why anything failed |
 | **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
 | **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the chart for either theme |

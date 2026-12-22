@@ -80,3 +80,10 @@ def test_a_legacy_city_continues_under_its_id_and_gains_its_region_when_geocoded
 
     assert directory.canonical(geocoded) == replace(geocoded, id="legacy:lisbon")
     assert directory.canonical(far_away) == far_away
+
+
+def test_a_full_name_skips_a_region_that_only_repeats_the_city():
+    asuncion = City("geonames:3439389", "Asunción", -25.3, -57.6, "PY", "Paraguay", "Asuncion")
+
+    assert asuncion.label == "Asunción, Paraguay"
+    assert SPRINGFIELD_IL.label == "Springfield, Illinois, United States"

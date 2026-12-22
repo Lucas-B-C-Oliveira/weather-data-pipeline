@@ -1,6 +1,6 @@
 import { DownloadIcon } from "lucide-react";
 import type { RankedReading } from "@/lib/api/client";
-import { METRICS, type Ranking } from "@/lib/ranking";
+import { METRICS, type Ranking, rankingQuery } from "@/lib/ranking";
 import type { Theme } from "@/lib/theme";
 import { chartUnits, type Units } from "@/lib/units";
 import { cn } from "@/lib/utils";
@@ -25,6 +25,7 @@ export function ChartFigure({
   const chartUrl = (format: "png" | "svg", theme: Theme) =>
     `/charts/${ranking.sort}.${format}?${new URLSearchParams({
       order: ranking.order,
+      ...(ranking.recent && { max_age_minutes: String(rankingQuery(ranking).max_age_minutes) }),
       theme,
       ...chartUnits(units),
       v: dataVersion(readings),
@@ -78,7 +79,7 @@ export function ChartFigure({
 /** A short hash of what the chart shows. */
 function dataVersion(readings: RankedReading[]): string {
   const text = readings
-    .map((r) => `${r.city}${r.observed_at}${r.temperature_celsius}${r.humidity_percent}`)
+    .map((r) => `${r.city_id}${r.observed_at}${r.temperature_celsius}${r.humidity_percent}`)
     .join("|");
   let hash = 5381;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash, 33) ^ text.charCodeAt(i);

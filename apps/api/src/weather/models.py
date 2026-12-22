@@ -1,5 +1,6 @@
 """Domain models shared by every layer. They know nothing about any external API or database."""
 
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -25,11 +26,17 @@ class City:
     def label(self) -> str:
         """`Springfield, Illinois, United States`: the name, plus what tells it from namesakes."""
         parts = [self.name]
-        if self.region and self.region.casefold() != self.name.casefold():
+        if self.region and _plain(self.region) != _plain(self.name):
             parts.append(self.region)
         if self.country or self.country_code:
             parts.append(self.country or self.country_code or "")
         return ", ".join(parts)
+
+
+def _plain(text: str) -> str:
+    """Case and accents ignored: a region "Asuncion" only repeats the city "Asunción"."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 @dataclass(frozen=True, slots=True)

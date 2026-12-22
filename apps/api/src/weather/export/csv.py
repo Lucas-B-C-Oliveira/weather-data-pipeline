@@ -15,7 +15,8 @@ from weather.process.report import (
 
 CSV_FILENAME = "weather_data.csv"
 
-# Exactly the columns and headers of the exercise's example output.
+# Exactly the columns and headers of the exercise's example output, in its order, then when each
+# row was observed: cities collected at different times must not read as one moment.
 CSV_HEADERS = {
     "city": "City",
     "temperature_celsius": "Temperature (C)",
@@ -23,10 +24,11 @@ CSV_HEADERS = {
     "humidity_percent": "Humidity (%)",
     "wind_speed_mps": "Wind Speed (m/s)",
     "wind_speed_mph": "Wind Speed (mph)",
+    "observed_at": "Observed At (UTC)",
 }
 
 
-# The columns each unit choice leaves out. `both`, the default, keeps the exercise's six.
+# The columns each unit choice leaves out. `both`, the default, keeps every column.
 _DROPPED_FOR = {
     TemperatureUnit.CELSIUS: ["Temperature (F)"],
     TemperatureUnit.FAHRENHEIT: ["Temperature (C)"],
@@ -55,4 +57,5 @@ def _exercise_table(rows: Sequence[ReportRow]) -> pd.DataFrame:
     table = pd.DataFrame([asdict(row) for row in rows], columns=list(CSV_HEADERS))
     # Namesakes get their region and country, so two Springfields never read as one.
     table["city"] = display_names(rows)
+    table["observed_at"] = [f"{row.observed_at:%Y-%m-%dT%H:%M:%SZ}" for row in rows]
     return table.rename(columns=CSV_HEADERS)

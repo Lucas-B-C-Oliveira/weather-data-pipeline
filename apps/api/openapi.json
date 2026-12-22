@@ -206,7 +206,7 @@
           "Weather"
         ],
         "summary": "Rank the latest weather of each city",
-        "description": "The most recent reading of every city ever collected, ranked by one metric.\n\nEvery reading carries `observed_at`, so how fresh it is stays visible. The list is empty until\nthe first run: `POST /v1/collection-runs`.",
+        "description": "The most recent reading of every city ever collected, ranked by one metric.\n\nCities are collected at different times, so one ranking can mix readings minutes and hours\nold. Each one carries its `freshness`, judged now; `max_age_minutes` keeps only the recent\nones, for a ranking that compares like with like. The list is empty until the first run:\n`POST /v1/collection-runs`.",
         "operationId": "list_weather",
         "parameters": [
           {
@@ -280,6 +280,25 @@
               "title": "City Id"
             },
             "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`."
+          },
+          {
+            "name": "max_age_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
+              "title": "Max Age Minutes"
+            },
+            "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
           }
         ],
         "responses": {
@@ -316,7 +335,7 @@
           "Weather"
         ],
         "summary": "Download the weather as CSV",
-        "description": "The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.\n\nBy default it has the exercise's six columns. Ask for one unit (`temperature_unit=fahrenheit`,\n`wind_speed_unit=ms`) to keep only its column.",
+        "description": "The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.\n\nBy default it has the exercise's six columns, then `Observed At (UTC)`: cities collected at\ndifferent times are never mistaken for one moment. Ask for one unit\n(`temperature_unit=fahrenheit`, `wind_speed_unit=ms`) to keep only its column.",
         "operationId": "download_weather_csv",
         "parameters": [
           {
@@ -392,6 +411,25 @@
             "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`."
           },
           {
+            "name": "max_age_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
+              "title": "Max Age Minutes"
+            },
+            "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
+          },
+          {
             "name": "temperature_unit",
             "in": "query",
             "required": false,
@@ -416,10 +454,10 @@
         ],
         "responses": {
           "200": {
-            "description": "The exercise's CSV columns. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
+            "description": "The exercise's CSV columns, plus when each row was observed. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
             "content": {
               "text/csv": {
-                "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)\nTokyo,15.0,59.0,60.0,3.0,6.7\n"
+                "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Observed At (UTC)\nTokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z\n"
               }
             }
           },
@@ -532,6 +570,25 @@
               "title": "City Id"
             },
             "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`."
+          },
+          {
+            "name": "max_age_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
+              "title": "Max Age Minutes"
+            },
+            "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
           },
           {
             "name": "temperature_unit",
@@ -1175,6 +1232,42 @@
         "type": "object",
         "title": "CollectionRunRequest"
       },
+      "Freshness": {
+        "type": "string",
+        "enum": [
+          "fresh",
+          "ageing",
+          "stale"
+        ],
+        "title": "Freshness"
+      },
+      "FreshnessInfo": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/Freshness",
+            "description": "`fresh` up to 30 minutes old (two Open-Meteo refreshes), `ageing` up to 3 hours, then `stale`: worth collecting again.",
+            "examples": [
+              "stale"
+            ]
+          },
+          "age_minutes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Age Minutes",
+            "description": "Minutes since `observed_at`.",
+            "examples": [
+              312
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "age_minutes"
+        ],
+        "title": "FreshnessInfo",
+        "description": "How current the reading is at the moment of this request."
+      },
       "Health": {
         "properties": {
           "status": {
@@ -1327,7 +1420,7 @@
             },
             "type": "array",
             "title": "Issues",
-            "description": "Why the reading is suspect: implausible values, old or future timestamps, data for another place. Empty when `status` is `ok`.",
+            "description": "Why the reading is suspect: implausible values, a timestamp already old or in the future when collected, data for another place. Empty when `status` is `ok`.",
             "examples": [
               [
                 "Humidity 140 % is outside the plausible range (0 to 100 %)"
@@ -1341,7 +1434,7 @@
           "issues"
         ],
         "title": "Quality",
-        "description": "Whether the values look right. Suspect readings are still served, with the reasons."
+        "description": "Whether the values looked right when they were collected. Suspect readings are still served,\nwith the reasons. How old a reading is now is `freshness`, judged on every request."
       },
       "QualityStatus": {
         "type": "string",
@@ -1465,6 +1558,9 @@
           "quality": {
             "$ref": "#/components/schemas/Quality"
           },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessInfo"
+          },
           "rank": {
             "type": "integer",
             "minimum": 1.0,
@@ -1488,6 +1584,7 @@
           "wind_speed_mps",
           "wind_speed_mph",
           "quality",
+          "freshness",
           "rank"
         ],
         "title": "RankedReading"
@@ -1605,6 +1702,9 @@
           },
           "quality": {
             "$ref": "#/components/schemas/Quality"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessInfo"
           }
         },
         "type": "object",
@@ -1622,7 +1722,8 @@
           "humidity_percent",
           "wind_speed_mps",
           "wind_speed_mph",
-          "quality"
+          "quality",
+          "freshness"
         ],
         "title": "Reading",
         "description": "One observation of one city. Fahrenheit and mph are calculated from the metric values."

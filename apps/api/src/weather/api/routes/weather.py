@@ -1,13 +1,14 @@
 """The latest weather of each city: as JSON, as the exercise's CSV, and as charts."""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from charts import ImageFormat
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from file_naming import generate_file_name
 
-from weather.api.dependencies import Repository
+from weather.api.dependencies import Clock, Repository
 from weather.api.parameters import CitiesQuery, CityIdsQuery
 from weather.api.problems import problem_response
 from weather.api.schemas import Order, RankedReading
@@ -34,6 +35,14 @@ OrderQuery = Annotated[
 ]
 LimitQuery = Annotated[
     int | None, Query(ge=1, le=100, description="Keep only the first N cities after ranking.")
+]
+MaxAgeQuery = Annotated[
+    int | None,
+    Query(
+        ge=1,
+        description="Only readings observed at most this many minutes ago: `180` leaves out the "
+        "stale ones, so cities collected hours apart are not ranked as if together.",
+    ),
 ]
 
 
@@ -62,23 +71,33 @@ class RankingFilter:
     limit: int | None
     cities: list[str]
     city_ids: list[str]
+    max_age: timedelta | None
+    # The moment readings are aged against, the same for every row of one answer.
+    now: datetime
 
 
-def ranking_filter(
+def ranking_filter(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
+    clock: Clock,
     order: OrderQuery = Order.DESC,
     limit: LimitQuery = None,
     cities: CitiesQuery = [],  # noqa: B006 - FastAPI copies defaults, so this list is never shared
     city_ids: CityIdsQuery = [],  # noqa: B006
+    max_age_minutes: MaxAgeQuery = None,
 ) -> RankingFilter:
-    return RankingFilter(order, limit, cities, city_ids)
+    max_age = timedelta(minutes=max_age_minutes) if max_age_minutes else None
+    return RankingFilter(order, limit, cities, city_ids, max_age, clock())
 
 
 Filter = Annotated[RankingFilter, Depends(ranking_filter)]
 
 
 def _ranked_rows(repository: Repository, metric: Metric, ranking: RankingFilter) -> list[ReportRow]:
+    readings = repository.latest_readings(ranking.cities, ranking.city_ids)
+    if ranking.max_age is not None:
+        oldest = ranking.now - ranking.max_age
+        readings = [reading for reading in readings if reading.observed_at >= oldest]
     return rank_cities(
-        repository.latest_readings(ranking.cities, ranking.city_ids),
+        readings,
         metric,
         ascending=ranking.order is Order.ASC,
         limit=ranking.limit,
@@ -95,11 +114,13 @@ def list_weather(
 ) -> list[RankedReading]:
     """The most recent reading of every city ever collected, ranked by one metric.
 
-    Every reading carries `observed_at`, so how fresh it is stays visible. The list is empty until
-    the first run: `POST /v1/collection-runs`.
+    Cities are collected at different times, so one ranking can mix readings minutes and hours
+    old. Each one carries its `freshness`, judged now; `max_age_minutes` keeps only the recent
+    ones, for a ranking that compares like with like. The list is empty until the first run:
+    `POST /v1/collection-runs`.
     """
     rows = _ranked_rows(repository, sort_by, ranking)
-    return [RankedReading.from_report_row(row) for row in rows]
+    return [RankedReading.from_report_row(row, ranking.now) for row in rows]
 
 
 @router.get(
@@ -108,12 +129,13 @@ def list_weather(
     response_class=Response,
     responses={
         200: {
-            "description": "The exercise's CSV columns. Saved as "
+            "description": "The exercise's CSV columns, plus when each row was observed. Saved as "
             "`weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
             "content": {
                 "text/csv": {
                     "example": "City,Temperature (C),Temperature (F),Humidity (%),"
-                    "Wind Speed (m/s),Wind Speed (mph)\nTokyo,15.0,59.0,60.0,3.0,6.7\n"
+                    "Wind Speed (m/s),Wind Speed (mph),Observed At (UTC)\n"
+                    "Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z\n"
                 }
             },
         }
@@ -129,8 +151,9 @@ def download_weather_csv(
 ) -> Response:
     """The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.
 
-    By default it has the exercise's six columns. Ask for one unit (`temperature_unit=fahrenheit`,
-    `wind_speed_unit=ms`) to keep only its column.
+    By default it has the exercise's six columns, then `Observed At (UTC)`: cities collected at
+    different times are never mistaken for one moment. Ask for one unit
+    (`temperature_unit=fahrenheit`, `wind_speed_unit=ms`) to keep only its column.
     """
     rows = _ranked_rows(repository, sort_by, ranking)
     file_name = generate_file_name("weather-csv", f"{sort_by}-ranked-{ranking.order}", "csv")

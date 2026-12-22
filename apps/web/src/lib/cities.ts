@@ -10,11 +10,16 @@ type Place = {
   country_code?: string | null;
 };
 
+/** Case and accents ignored: a region "Asuncion" only repeats the city "Asunción". */
+function plain(text: string): string {
+  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 /** "Missouri, United States": what tells a city from its namesakes. The region is left out when it
  * only repeats the name ("Tokyo, Tokyo"). */
 export function qualifier(place: Place): string {
   const parts = [
-    place.region && place.region.toLowerCase() !== place.name.toLowerCase() ? place.region : null,
+    place.region && plain(place.region) !== plain(place.name) ? place.region : null,
     place.country ?? place.country_code,
   ];
   return parts.filter(Boolean).join(", ");

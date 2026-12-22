@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from weather import models
 from weather.models import RunStatus
+from weather.process.freshness import Freshness, age_minutes, freshness
 from weather.process.report import ReportRow
 
 MAX_CITIES_PER_RUN = 25
@@ -75,20 +76,36 @@ class QualityStatus(StrEnum):
 
 
 class Quality(Schema):
-    """Whether the values look right. Suspect readings are still served, with the reasons."""
+    """Whether the values looked right when they were collected. Suspect readings are still served,
+    with the reasons. How old a reading is now is `freshness`, judged on every request."""
 
     status: QualityStatus = Field(
         description="`ok`, or `suspect` when at least one check failed: see `issues`."
     )
     issues: list[str] = Field(
         examples=[["Humidity 140 % is outside the plausible range (0 to 100 %)"]],
-        description="Why the reading is suspect: implausible values, old or future timestamps, "
-        "data for another place. Empty when `status` is `ok`.",
+        description="Why the reading is suspect: implausible values, a timestamp already old or in "
+        "the future when collected, data for another place. Empty when `status` is `ok`.",
     )
 
     @classmethod
     def from_issues(cls, issues: list[str]) -> Quality:
         return cls(status=QualityStatus.SUSPECT if issues else QualityStatus.OK, issues=issues)
+
+
+class FreshnessInfo(Schema):
+    """How current the reading is at the moment of this request."""
+
+    status: Freshness = Field(
+        description="`fresh` up to 30 minutes old (two Open-Meteo refreshes), `ageing` up to "
+        "3 hours, then `stale`: worth collecting again.",
+        examples=["stale"],
+    )
+    age_minutes: int = Field(ge=0, description="Minutes since `observed_at`.", examples=[312])
+
+    @classmethod
+    def at(cls, observed_at: datetime, now: datetime) -> FreshnessInfo:
+        return cls(status=freshness(observed_at, now), age_minutes=age_minutes(observed_at, now))
 
 
 class Reading(Schema):
@@ -111,11 +128,18 @@ class Reading(Schema):
     wind_speed_mps: float = Field(description="Wind speed 10 m above ground, in m/s.")
     wind_speed_mph: float = Field(description="`m/s * 2.236936`, rounded to 0.1.")
     quality: Quality
+    freshness: FreshnessInfo
 
     @classmethod
-    def from_report_row(cls, row: ReportRow) -> Self:
-        """One row of the report, with its `issues` summarised as `quality`."""
-        return cls.model_validate({**asdict(row), "quality": Quality.from_issues(list(row.issues))})
+    def from_report_row(cls, row: ReportRow, now: datetime) -> Self:
+        """One row of the report, with its `issues` summarised as `quality` and its age at `now`."""
+        return cls.model_validate(
+            {
+                **asdict(row),
+                "quality": Quality.from_issues(list(row.issues)),
+                "freshness": FreshnessInfo.at(row.observed_at, now),
+            }
+        )
 
 
 class RankedReading(Reading):

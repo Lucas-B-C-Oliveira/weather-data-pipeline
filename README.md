@@ -213,12 +213,13 @@ The CSV's columns:
 
 | Column | Meaning |
 |---|---|
-| `City` | City name |
+| `City` | City name; with its region and country when two rows share it: `Springfield (Illinois, US)` |
 | `Temperature (C)` | Air temperature 2 m above ground, from Open-Meteo |
 | `Temperature (F)` | `°C × 9/5 + 32`, calculated with pandas |
 | `Humidity (%)` | Relative humidity 2 m above ground |
 | `Wind Speed (m/s)` | Wind speed 10 m above ground, requested in m/s from Open-Meteo |
 | `Wind Speed (mph)` | `m/s × 2.236936`, calculated with pandas |
+| `Observed At (UTC)` | When Open-Meteo observed it. Added after the exercise's six columns: rows collected at different times must not read as one moment |
 
 </dd></dl>
 
@@ -269,9 +270,9 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 | `POST /v1/collection-runs` | The new collection run (`201`, with `Location`): status, cities collected, failures and why, and which place each name became (with the other places of that name) | Body `{"cities": ["Lisbon", "Springfield, Illinois"]}`; no body collects the exercise's 10 |
 | `GET /v1/collection-runs` | Past collection runs, newest first, paginated | `limit`, `offset` |
 | `GET /v1/collection-runs/{id}` | One collection run | `id` |
-| `GET /v1/weather` | The latest reading of each city, ranked, with °F and mph | `sort_by`, `order`, `limit`, `city`, `city_id` |
-| `GET /v1/weather.csv` | The same ranking, as the exercise's CSV | As above, plus `temperature_unit`, `wind_speed_unit` |
-| `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `city_id`, `theme`, `temperature_unit`, `wind_speed_unit` |
+| `GET /v1/weather` | The latest reading of each city, ranked, with °F and mph, and how old it is now (`freshness`) | `sort_by`, `order`, `limit`, `city`, `city_id`, `max_age_minutes` |
+| `GET /v1/weather.csv` | The same ranking, as the exercise's CSV, plus when each row was observed | As above, plus `temperature_unit`, `wind_speed_unit` |
+| `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `city_id`, `max_age_minutes`, `theme`, `temperature_unit`, `wind_speed_unit` |
 | `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `city_id`, `limit`, `offset` |
 | `GET /v1/cities` | Every known city, with its id, region, country and coordinates; `predefined` marks the exercise's 10 | None |
 | `GET /v1/predefined-cities` | The exercise's 10 cities, with ids and coordinates | None |
@@ -329,7 +330,7 @@ All paths are under `apps/api/src/weather/`.
 | pandas DataFrame | ✅ | `process/report.py` |
 | Temperature in °F, wind in mph | ✅ `celsius_to_fahrenheit()`, `mps_to_mph()` | `process/report.py` |
 | Filter or rank cities (highest temperature, lowest humidity…) | ✅ By temperature, humidity or wind, either order, top N | `process/report.py` |
-| Export `weather_data.csv` | ✅ The example's exact columns | `export/csv.py` |
+| Export `weather_data.csv` | ✅ The example's six columns, same names and order, then `Observed At (UTC)` | `export/csv.py` |
 | `dotenv` | ✅ `python-dotenv` reads `WEATHER_*` settings from `.env`; the one secret, the database URL, has no default and is never logged | `config.py`, [`apps/api/.env.example`](apps/api/.env.example) |
 | Program: user input → retrieve → process and display → save CSV | ✅ `weather --cities Lisbon "New York"` | `cli.py` |
 | Submit the CSV | ✅ From a real run | [`apps/api/output/weather_data.csv`](apps/api/output/weather_data.csv) |
@@ -423,7 +424,7 @@ flowchart LR
 | **Rate limits, both ways** | *Calling Open-Meteo:* at most 5 calls a second, `Retry-After` honoured, every city in one request. *Serving:* at most 10 collections a minute across all callers, then `429` with `Retry-After`: each collection spends Open-Meteo's quota, which refreshes only every 15 minutes. Global, not per IP: behind Docker every caller shares one IP; per-client limits belong to a production gateway. Reads are not limited | `packages/connector-sdk`, `api/rate_limit.py` |
 | **Timeouts and retries** | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 5xx), with exponential backoff, which gives the service room instead of hammering it; a 4xx fails at once. The web app does the same with our API, for reads only: retrying a collection would collect twice | `packages/connector-sdk`, `apps/web/src/lib/api/resilient-fetch.ts` |
 | **API inconsistencies, schema changes** | Every response is checked against the connector's contract; known unit changes are converted, not rejected. See [What is checked in every response](docs/ARCHITECTURE.md#what-is-checked-in-every-response) | `packages/connector-open-meteo`, `collect/quality.py` |
-| **Data freshness** | A reading too old, or from the future, is flagged. One row per city and 15-minute observation, Open-Meteo's own refresh rate | `collect/quality.py`, `storage/` |
+| **Data freshness** | Judged twice. At collection, a reading already old or from the future is flagged in `quality`. On every read, each reading gets its age now (`freshness`: fresh, ageing, stale after 3 hours), so a reading collected fresh is never served as current hours later. `max_age_minutes` ranks only recent readings; the CSV says when each row was observed. One row per city and 15-minute observation, Open-Meteo's own refresh rate | `collect/quality.py`, `process/freshness.py`, `storage/` |
 | **Partial failures** | One bad city never sinks the rest: unknown names, invalid data and outages become the run's `failures`, with the reason | `collect/collector.py` |
 | **Idempotent loads** | Re-collecting, or retrying a collection, updates the reading instead of duplicating it (`ON CONFLICT` upsert) | `storage/repository.py` |
 | **Cities by id, not by name** | Every city has its GeoNames id: two Springfields are two cities, in the database, the API, the CSV and the web app. A name is geocoded and the best match collected; the run records which place it became and the other places of that name. "Springfield, Illinois" or "Cambridge, US" picks one. A predefined name skips geocoding, and a geocoded place with a predefined id ("Moskva") is that city | `collect/cities.py`, `collect/collector.py` |

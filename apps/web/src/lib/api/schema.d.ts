@@ -63,8 +63,10 @@ export interface paths {
          * Rank the latest weather of each city
          * @description The most recent reading of every city ever collected, ranked by one metric.
          *
-         *     Every reading carries `observed_at`, so how fresh it is stays visible. The list is empty until
-         *     the first run: `POST /v1/collection-runs`.
+         *     Cities are collected at different times, so one ranking can mix readings minutes and hours
+         *     old. Each one carries its `freshness`, judged now; `max_age_minutes` keeps only the recent
+         *     ones, for a ranking that compares like with like. The list is empty until the first run:
+         *     `POST /v1/collection-runs`.
          */
         get: operations["list_weather"];
         put?: never;
@@ -86,8 +88,9 @@ export interface paths {
          * Download the weather as CSV
          * @description The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.
          *
-         *     By default it has the exercise's six columns. Ask for one unit (`temperature_unit=fahrenheit`,
-         *     `wind_speed_unit=ms`) to keep only its column.
+         *     By default it has the exercise's six columns, then `Observed At (UTC)`: cities collected at
+         *     different times are never mistaken for one moment. Ask for one unit
+         *     (`temperature_unit=fahrenheit`, `wind_speed_unit=ms`) to keep only its column.
          */
         get: operations["download_weather_csv"];
         put?: never;
@@ -408,6 +411,28 @@ export interface components {
             cities?: string[];
         };
         /**
+         * Freshness
+         * @enum {string}
+         */
+        Freshness: "fresh" | "ageing" | "stale";
+        /**
+         * FreshnessInfo
+         * @description How current the reading is at the moment of this request.
+         */
+        FreshnessInfo: {
+            /**
+             * @description `fresh` up to 30 minutes old (two Open-Meteo refreshes), `ageing` up to 3 hours, then `stale`: worth collecting again.
+             * @example stale
+             */
+            status: components["schemas"]["Freshness"];
+            /**
+             * Age Minutes
+             * @description Minutes since `observed_at`.
+             * @example 312
+             */
+            age_minutes: number;
+        };
+        /**
          * Health
          * @description Only ever `ok`: when the database is unreachable the answer is a `503` problem instead.
          */
@@ -483,14 +508,15 @@ export interface components {
         Order: "asc" | "desc";
         /**
          * Quality
-         * @description Whether the values look right. Suspect readings are still served, with the reasons.
+         * @description Whether the values looked right when they were collected. Suspect readings are still served,
+         *     with the reasons. How old a reading is now is `freshness`, judged on every request.
          */
         Quality: {
             /** @description `ok`, or `suspect` when at least one check failed: see `issues`. */
             status: components["schemas"]["QualityStatus"];
             /**
              * Issues
-             * @description Why the reading is suspect: implausible values, old or future timestamps, data for another place. Empty when `status` is `ok`.
+             * @description Why the reading is suspect: implausible values, a timestamp already old or in the future when collected, data for another place. Empty when `status` is `ok`.
              * @example [
              *       "Humidity 140 % is outside the plausible range (0 to 100 %)"
              *     ]
@@ -577,6 +603,7 @@ export interface components {
              */
             wind_speed_mph: number;
             quality: components["schemas"]["Quality"];
+            freshness: components["schemas"]["FreshnessInfo"];
             /**
              * Rank
              * @description Position in the requested ordering, from 1.
@@ -661,6 +688,7 @@ export interface components {
              */
             wind_speed_mph: number;
             quality: components["schemas"]["Quality"];
+            freshness: components["schemas"]["FreshnessInfo"];
         };
         /**
          * ReadingPage
@@ -914,6 +942,8 @@ export interface operations {
                 city?: string[];
                 /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
                 city_id?: string[];
+                /** @description Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
+                max_age_minutes?: number | null;
             };
             header?: never;
             path?: never;
@@ -954,6 +984,8 @@ export interface operations {
                 city?: string[];
                 /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
                 city_id?: string[];
+                /** @description Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
+                max_age_minutes?: number | null;
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
                 /** @description `ms` (metres per second), `mph` or `both` (Open-Meteo's names). */
@@ -965,15 +997,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The exercise's CSV columns. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`. */
+            /** @description The exercise's CSV columns, plus when each row was observed. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     /**
-                     * @example City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)
-                     *     Tokyo,15.0,59.0,60.0,3.0,6.7
+                     * @example City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Observed At (UTC)
+                     *     Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z
                      */
                     "text/csv": unknown;
                 };
@@ -1002,6 +1034,8 @@ export interface operations {
                 city?: string[];
                 /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
                 city_id?: string[];
+                /** @description Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
+                max_age_minutes?: number | null;
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
                 /** @description `ms` (metres per second), `mph` or `both` (Open-Meteo's names). */

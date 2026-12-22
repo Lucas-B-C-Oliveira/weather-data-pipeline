@@ -12,6 +12,9 @@ describe("qualifier", () => {
 
   it("skips a region that only repeats the name, and falls back to the country code", () => {
     expect(qualifier(TOKYO)).toBe("Japan");
+    expect(qualifier({ name: "Asunción", region: "Asuncion", country: "Paraguay" })).toBe(
+      "Paraguay",
+    );
     expect(qualifier({ name: "Lisbon", country_code: "PT" })).toBe("PT");
   });
 });

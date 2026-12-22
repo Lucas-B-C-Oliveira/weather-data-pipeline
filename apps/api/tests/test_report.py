@@ -13,7 +13,11 @@ from weather.process.report import (
     rank_cities,
 )
 
-CSV_HEADER = "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)"
+# The exercise's six columns, in its order, then when each row was observed.
+CSV_HEADER = (
+    "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
+    "Observed At (UTC)"
+)
 
 
 @pytest.mark.parametrize(("celsius", "fahrenheit"), [(10, 50), (12, 53.6), (-40, -40)])
@@ -86,9 +90,9 @@ def test_breaks_ties_by_city_name(readings):
 def test_exports_the_exercise_csv_format(readings):
     assert to_csv(rank_cities(readings, Metric.TEMPERATURE)).splitlines() == [
         CSV_HEADER,
-        "Tokyo,15.0,59.0,60.0,3.0,6.7",
-        "London,12.0,53.6,70.0,4.0,8.9",
-        "New York,10.0,50.0,80.0,5.0,11.2",
+        "Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z",
+        "London,12.0,53.6,70.0,4.0,8.9,2026-12-22T12:00:00Z",
+        "New York,10.0,50.0,80.0,5.0,11.2,2026-12-22T12:00:00Z",
     ]
 
 
@@ -99,7 +103,15 @@ def test_csv_of_an_empty_report_has_only_the_header():
 def test_prints_the_same_table_for_a_terminal(readings):
     table = to_text_table(rank_cities(readings, Metric.TEMPERATURE))
 
-    assert table.splitlines()[1].split() == ["Tokyo", "15.0", "59.0", "60.0", "3.0", "6.7"]
+    assert table.splitlines()[1].split() == [
+        "Tokyo",
+        "15.0",
+        "59.0",
+        "60.0",
+        "3.0",
+        "6.7",
+        "2026-12-22T12:00:00Z",
+    ]
 
 
 def test_a_city_without_region_or_country_keeps_them_empty(readings):
