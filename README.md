@@ -62,9 +62,15 @@ Copy-Item .env.example .env
 `.env` holds the database password and never reaches Git: leave `POSTGRES_PASSWORD` empty and
 `pnpm start` fills in a random one.
 
-`pnpm start` builds the production images, starts PostgreSQL, applies the migrations, collects the
-exercise's 10 cities when the database is empty, then starts the API and the web app. It is safe to
-run every time, and prints where everything is; usually:
+Start everything, in production mode. It builds the production images, starts PostgreSQL, applies
+the migrations, collects the exercise's 10 cities when the database is empty, then starts the API and
+the web app. Safe to run every time:
+
+```bash
+pnpm start
+```
+
+It prints where everything is; usually:
 
 | Open | URL |
 |---|---|
