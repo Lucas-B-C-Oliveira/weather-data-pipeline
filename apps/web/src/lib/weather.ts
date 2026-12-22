@@ -1,4 +1,5 @@
 import "server-only";
+import { connection } from "next/server";
 import { api, type RankedReading, type Run } from "@/lib/api/client";
 import { env } from "@/lib/env";
 import type { Ranking } from "@/lib/ranking";
@@ -11,6 +12,8 @@ export class ApiUnavailableError extends Error {
 }
 
 async function request<T>(call: () => Promise<{ data?: T; error?: unknown }>): Promise<T> {
+  // Weather changes between requests: never bake it into the prerendered page.
+  await connection();
   try {
     const { data, error } = await call();
     if (data === undefined) throw new ApiUnavailableError(error);
