@@ -42,6 +42,10 @@ jobs:
       - name: Install the Python packages
         run: for dir in packages/*/; do (cd "$dir" && uv sync --locked); done
       - run: pnpm check
+      # The web app's types come from the API's OpenAPI document. Regenerating both must change
+      # nothing: otherwise a breaking API change could reach the web app unnoticed.
+      - name: The API contract and the web app's types are up to date
+        run: pnpm openapi && git diff --exit-code -- apps/api/openapi.json apps/web/src/lib/api/schema.d.ts
       - run: pnpm build
 
   docker:

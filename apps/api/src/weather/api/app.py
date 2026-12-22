@@ -10,6 +10,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
 
+from weather.api.http_semantics import HttpSemanticsMiddleware
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.rate_limit import SlidingWindowLimiter
 from weather.api.routes import cities, health, readings, runs, weather
@@ -89,6 +90,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.run_limiter = SlidingWindowLimiter(settings.runs_per_minute, window_seconds=60)
     install_problem_handlers(app)
+    # Added first, so it runs innermost: its 415s still get the security headers and CORS.
+    app.add_middleware(HttpSemanticsMiddleware)
     install_security(app)
     # Browser apps on other origins can call the API; `Location` stays readable after a POST.
     app.add_middleware(

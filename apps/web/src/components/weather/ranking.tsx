@@ -9,6 +9,8 @@ import type { Metric, Order, RankedReading } from "@/lib/api/client";
 import { flag, formatNumber } from "@/lib/format";
 import { barLengths, cityHref, METRICS, type Ranking, rankingHref } from "@/lib/ranking";
 import { thermalColor } from "@/lib/thermal";
+import { type Parts, temperatureParts, type Units, windParts } from "@/lib/units";
+import { getUnits } from "@/lib/units-server";
 import { cn } from "@/lib/utils";
 import { getWeather } from "@/lib/weather";
 
@@ -27,7 +29,7 @@ export async function RankingTable({
   collected: Set<string>;
 }) {
   await connection();
-  const readings = await getWeather(ranking);
+  const [readings, units] = await Promise.all([getWeather(ranking), getUnits()]);
   const firstCollected = readings.find((r) => collected.has(r.city.toLowerCase()))?.city;
   const metric = METRICS[ranking.sort];
   const lengths = barLengths(readings.map(metric.value));
@@ -39,7 +41,7 @@ export async function RankingTable({
         <h2 id="ranking-title" className="font-display text-2xl font-semibold tracking-tight">
           Ranking
         </h2>
-        <RankingControls ranking={ranking} />
+        <RankingControls ranking={ranking} units={units} />
       </header>
 
       {readings.length === 0 ? (
@@ -114,7 +116,7 @@ export async function RankingTable({
                       )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground sm:hidden">
-                      {others.map((m) => primaryValue(reading, m)).join(" · ")}
+                      {others.map((m) => valueParts(reading, m, units).primary).join(" · ")}
                     </p>
                     {reading.city === firstCollected && <ScrollIntoView />}
                   </Td>
@@ -143,11 +145,11 @@ export async function RankingTable({
                             : "text-muted-foreground",
                         )}
                       >
-                        {primaryValue(reading, m)}
+                        {valueParts(reading, m, units).primary}
                       </span>
-                      {secondaryValue(reading, m) && (
+                      {valueParts(reading, m, units).secondary && (
                         <span className="ml-2 hidden text-muted-foreground/70 md:inline">
-                          {secondaryValue(reading, m)}
+                          {valueParts(reading, m, units).secondary}
                         </span>
                       )}
                     </Td>
@@ -161,32 +163,20 @@ export async function RankingTable({
           </tbody>
         </table>
       )}
-      {readings.length > 0 && <ChartFigure ranking={ranking} readings={readings} />}
+      {readings.length > 0 && <ChartFigure ranking={ranking} readings={readings} units={units} />}
     </section>
   );
 }
 
-/** The metric in its main unit: "31.7 °C", "65%", "3.3 m/s". */
-function primaryValue(reading: RankedReading, metric: Metric): string {
+/** The metric in the units picked: "31.7 °C" and, when both are picked, "89.1 °F". */
+function valueParts(reading: RankedReading, metric: Metric, units: Units): Parts {
   switch (metric) {
     case "temperature":
-      return `${formatNumber(reading.temperature_celsius)} °C`;
+      return temperatureParts(reading, units.temperature);
     case "humidity":
-      return `${formatNumber(reading.humidity_percent, 0)}%`;
+      return { primary: `${formatNumber(reading.humidity_percent, 0)}%` };
     case "wind_speed":
-      return `${formatNumber(reading.wind_speed_mps)} m/s`;
-  }
-}
-
-/** The same value in imperial units, where it has one. */
-function secondaryValue(reading: RankedReading, metric: Metric): string | null {
-  switch (metric) {
-    case "temperature":
-      return `${formatNumber(reading.temperature_fahrenheit)} °F`;
-    case "wind_speed":
-      return `${formatNumber(reading.wind_speed_mph)} mph`;
-    case "humidity":
-      return null;
+      return windParts(reading, units.windSpeed);
   }
 }
 
@@ -196,7 +186,7 @@ const ORDER_ICONS: Record<Order, typeof ArrowDownIcon> = {
 };
 
 /** Two segmented controls, metric and order, so the selected option reads as a state. */
-function RankingControls({ ranking }: { ranking: Ranking }) {
+function RankingControls({ ranking, units }: { ranking: Ranking; units: Units }) {
   const metric = METRICS[ranking.sort];
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -227,7 +217,12 @@ function RankingControls({ ranking }: { ranking: Ranking }) {
         })}
       </Segmented>
       <a
-        href={`/weather.csv?${new URLSearchParams({ sort_by: ranking.sort, order: ranking.order })}`}
+        href={`/weather.csv?${new URLSearchParams({
+          sort_by: ranking.sort,
+          order: ranking.order,
+          temperature_unit: units.temperature,
+          wind_speed_unit: units.windSpeed,
+        })}`}
         download
         className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
       >

@@ -19,8 +19,16 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
   const url = new URL(`/v1/weather/charts/${metric}.${format}`, env.API_URL);
   const order = request.nextUrl.searchParams.get("order");
   if (order === "asc" || order === "desc") url.searchParams.set("order", order);
-  const theme = request.nextUrl.searchParams.get("theme");
-  if (theme === "dark" || theme === "light") url.searchParams.set("theme", theme);
+  // Only known values are passed on: the API is never sent anything the page did not mean.
+  const ALLOWED: Record<string, string[]> = {
+    theme: ["dark", "light"],
+    temperature_unit: ["celsius", "fahrenheit"],
+    wind_speed_unit: ["ms", "mph"],
+  };
+  for (const [name, values] of Object.entries(ALLOWED)) {
+    const value = request.nextUrl.searchParams.get(name);
+    if (value && values.includes(value)) url.searchParams.set(name, value);
+  }
 
   const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
   if (!upstream?.ok) {

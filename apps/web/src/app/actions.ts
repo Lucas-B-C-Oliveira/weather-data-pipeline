@@ -4,7 +4,7 @@ import { refresh, updateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { api, type Run } from "@/lib/api/client";
-import { parseUnitSystem, UNIT_COOKIE } from "@/lib/units";
+import { parseTemperatureUnit, parseWindSpeedUnit, UNIT_COOKIES } from "@/lib/units";
 import { WEATHER_TAG } from "@/lib/weather";
 
 const MAX_CITIES = 25;
@@ -55,16 +55,27 @@ export async function collectWeather(
 
 const YEAR_IN_SECONDS = 60 * 60 * 24 * 365;
 
-/** Remembers which units the summary speaks in (°C and m/s, or °F and mph). */
+/**
+ * Remembers the units the reader picked, for temperature or for wind: whichever the submitted
+ * button names. The page re-renders in them.
+ */
 export async function setUnits(formData: FormData): Promise<void> {
-  const units = parseUnitSystem(formData.get("units")?.toString());
-  (await cookies()).set(UNIT_COOKIE, units, {
+  const jar = await cookies();
+  const options = {
     path: "/",
     maxAge: YEAR_IN_SECONDS,
     sameSite: "lax",
-    // Only the server reads it: scripts in the page never need it.
+    // Only the server reads them: scripts in the page never need them.
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-  });
+  } as const;
+  const temperature = formData.get(UNIT_COOKIES.temperature);
+  if (typeof temperature === "string") {
+    jar.set(UNIT_COOKIES.temperature, parseTemperatureUnit(temperature), options);
+  }
+  const windSpeed = formData.get(UNIT_COOKIES.windSpeed);
+  if (typeof windSpeed === "string") {
+    jar.set(UNIT_COOKIES.windSpeed, parseWindSpeedUnit(windSpeed), options);
+  }
   refresh();
 }

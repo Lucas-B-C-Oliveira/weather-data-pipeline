@@ -44,6 +44,31 @@ class Metric(StrEnum):
         return _METRIC_LABELS[self]
 
 
+class TemperatureUnit(StrEnum):
+    """Which temperature columns to show. Named as Open-Meteo names them."""
+
+    CELSIUS = "celsius"
+    FAHRENHEIT = "fahrenheit"
+    BOTH = "both"
+
+
+class WindSpeedUnit(StrEnum):
+    """Which wind speed columns to show: m/s (`ms`, Open-Meteo's name), mph or both."""
+
+    MS = "ms"
+    MPH = "mph"
+    BOTH = "both"
+
+
+@dataclass(frozen=True, slots=True)
+class Units:
+    """The units a representation shows. `both` keeps every column; where a single value fits (a
+    chart bar), it means the metric unit."""
+
+    temperature: TemperatureUnit = TemperatureUnit.BOTH
+    wind_speed: WindSpeedUnit = WindSpeedUnit.BOTH
+
+
 _METRIC_FIELDS = {
     Metric.TEMPERATURE: "temperature_celsius",
     Metric.HUMIDITY: "humidity_percent",
@@ -77,6 +102,23 @@ class ReportRow:
     def value(self, metric: Metric) -> float:
         value: float = getattr(self, metric.field)
         return value
+
+    def value_in(self, metric: Metric, units: Units) -> float:
+        """The metric in the unit asked for; `both` gives the metric unit."""
+        if metric is Metric.TEMPERATURE and units.temperature is TemperatureUnit.FAHRENHEIT:
+            return self.temperature_fahrenheit
+        if metric is Metric.WIND_SPEED and units.wind_speed is WindSpeedUnit.MPH:
+            return self.wind_speed_mph
+        return self.value(metric)
+
+
+def metric_label(metric: Metric, units: Units) -> str:
+    """The metric's name and unit, such as `Temperature (F)` when Fahrenheit is asked for."""
+    if metric is Metric.TEMPERATURE and units.temperature is TemperatureUnit.FAHRENHEIT:
+        return "Temperature (F)"
+    if metric is Metric.WIND_SPEED and units.wind_speed is WindSpeedUnit.MPH:
+        return "Wind Speed (mph)"
+    return metric.label
 
 
 def build_report(readings: Sequence[WeatherReading]) -> list[ReportRow]:

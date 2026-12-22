@@ -2,16 +2,34 @@
   "$schema": "https://turborepo.com/schema.json",
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "outputs": [".next/**", "!.next/cache/**"]
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**"
+      ]
     },
     "lint": {},
     "typecheck": {},
     "test": {
-      "env": ["TEST_DATABASE_URL"]
+      "env": [
+        "TEST_DATABASE_URL"
+      ]
     },
     "openapi": {
-      "outputs": ["openapi.json", "src/lib/api/schema.d.ts"],
+      "outputs": [
+        "openapi.json"
+      ],
+      "cache": false
+    },
+    "web#openapi": {
+      "dependsOn": [
+        "api#openapi"
+      ],
+      "outputs": [
+        "src/lib/api/schema.d.ts"
+      ],
       "cache": false
     }
   }

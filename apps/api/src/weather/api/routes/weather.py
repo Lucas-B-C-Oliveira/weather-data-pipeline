@@ -12,7 +12,14 @@ from weather.api.problems import problem_response
 from weather.api.schemas import Order, RankedReading
 from weather.export import charts as weather_charts
 from weather.export.csv import to_csv
-from weather.process.report import Metric, ReportRow, rank_cities
+from weather.process.report import (
+    Metric,
+    ReportRow,
+    TemperatureUnit,
+    Units,
+    WindSpeedUnit,
+    rank_cities,
+)
 
 router = APIRouter(prefix="/v1", tags=["Weather"])
 
@@ -29,6 +36,23 @@ CitiesQuery = Annotated[
         description="Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
     ),
 ]
+
+
+def units_query(
+    temperature_unit: Annotated[
+        TemperatureUnit,
+        Query(description="`celsius`, `fahrenheit` or `both` (Open-Meteo's names)."),
+    ] = TemperatureUnit.BOTH,
+    wind_speed_unit: Annotated[
+        WindSpeedUnit,
+        Query(description="`ms` (metres per second), `mph` or `both` (Open-Meteo's names)."),
+    ] = WindSpeedUnit.BOTH,
+) -> Units:
+    """The units a CSV or a chart shows. A chart bar holds one value: `both` draws °C and m/s."""
+    return Units(temperature_unit, wind_speed_unit)
+
+
+UnitsQuery = Annotated[Units, Depends(units_query)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,15 +121,20 @@ def list_weather(
 def download_weather_csv(
     repository: Repository,
     ranking: Filter,
+    units: UnitsQuery,
     sort_by: Annotated[
         Metric, Query(description="The metric rows are ranked by.")
     ] = Metric.TEMPERATURE,
 ) -> Response:
-    """The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for."""
+    """The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.
+
+    By default it has the exercise's six columns. Ask for one unit (`temperature_unit=fahrenheit`,
+    `wind_speed_unit=ms`) to keep only its column.
+    """
     rows = _ranked_rows(repository, sort_by, ranking)
     file_name = generate_file_name("weather-csv", f"{sort_by}-ranked-{ranking.order}", "csv")
     return Response(
-        to_csv(rows),
+        to_csv(rows, units),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
     )
@@ -124,11 +153,12 @@ def download_weather_csv(
         404: problem_response(404, "No weather has been collected yet."),
     },
 )
-def render_weather_chart(
+def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
     repository: Repository,
     metric: Metric,
     chart_format: ImageFormat,
     ranking: Filter,
+    units: UnitsQuery,
     theme: Annotated[
         weather_charts.ChartTheme,
         Query(description="The page the chart sits on: `dark` or `light` colours around the bars."),
@@ -147,7 +177,11 @@ def render_weather_chart(
     )
     return Response(
         weather_charts.render_weather_chart(
-            rows, metric, chart_format, renderer=weather_charts.RENDERERS[theme]
+            rows,
+            metric,
+            chart_format,
+            renderer=weather_charts.RENDERERS[theme],
+            units=units,
         ),
         media_type=chart_format.media_type,
         # `inline` shows the chart; the name is what a browser saves it as.

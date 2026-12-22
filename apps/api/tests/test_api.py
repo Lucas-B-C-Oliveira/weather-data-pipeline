@@ -271,3 +271,30 @@ def test_serves_a_suspect_reading_with_its_issues(client, repository):
 
     assert item["humidity_percent"] == 140
     assert item["quality"] == {"status": "suspect", "issues": ["Humidity 140 % is implausible"]}
+
+
+@pytest.mark.usefixtures("collected")
+class TestUnits:
+    def test_the_csv_keeps_the_exercise_columns_by_default(self, client):
+        header = client.get("/v1/weather.csv").text.splitlines()[0]
+
+        assert header == (
+            "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)"
+        )
+
+    def test_the_csv_keeps_only_the_units_asked_for(self, client):
+        response = client.get("/v1/weather.csv?temperature_unit=fahrenheit&wind_speed_unit=ms")
+
+        assert response.text.splitlines()[0] == (
+            "City,Temperature (F),Humidity (%),Wind Speed (m/s)"
+        )
+
+    def test_a_chart_is_drawn_in_the_unit_asked_for(self, client):
+        fahrenheit = client.get("/v1/weather/charts/temperature.svg?temperature_unit=fahrenheit")
+        celsius = client.get("/v1/weather/charts/temperature.svg")
+
+        assert b"Temperature (F) by city" in fahrenheit.content
+        assert b"Temperature (C) by city" in celsius.content
+
+    def test_rejects_an_unknown_unit(self, client):
+        assert_problem(client.get("/v1/weather.csv?temperature_unit=kelvin"), 422)

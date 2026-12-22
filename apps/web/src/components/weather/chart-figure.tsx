@@ -2,6 +2,7 @@ import { DownloadIcon } from "lucide-react";
 import type { RankedReading } from "@/lib/api/client";
 import { METRICS, type Ranking } from "@/lib/ranking";
 import type { Theme } from "@/lib/theme";
+import { chartUnits, type Units } from "@/lib/units";
 import { cn } from "@/lib/utils";
 
 /**
@@ -14,15 +15,18 @@ import { cn } from "@/lib/utils";
 export function ChartFigure({
   ranking,
   readings,
+  units,
 }: {
   ranking: Ranking;
   readings: RankedReading[];
+  units: Units;
 }) {
   const metric = METRICS[ranking.sort];
   const chartUrl = (format: "png" | "svg", theme: Theme) =>
     `/charts/${ranking.sort}.${format}?${new URLSearchParams({
       order: ranking.order,
       theme,
+      ...chartUnits(units),
       v: dataVersion(readings),
     })}`;
   const onlyIn = (theme: Theme) => (theme === "dark" ? "light:hidden" : "hidden light:flex");

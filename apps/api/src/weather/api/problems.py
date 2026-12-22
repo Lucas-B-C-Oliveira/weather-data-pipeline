@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
+from starlette.routing import Match
 
 from weather.errors import RateLimitedError, RunNotFoundError
 
@@ -88,11 +89,38 @@ def problem_response_for(
 
 async def _http_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, HTTPException)  # noqa: S101 - narrows the type for mypy
-    return problem_response_for(request, error.status_code, str(error.detail))
+    response = problem_response_for(request, error.status_code, str(error.detail))
+    response.headers.update(error.headers or {})
+    if error.status_code == HTTPStatus.METHOD_NOT_ALLOWED:
+        # RFC 9110 requires `Allow`. Starlette lists only the first route with this path; this
+        # lists every method the path takes.
+        response.headers["Allow"] = ", ".join(_allowed_methods(request))
+    return response
+
+
+CANDIDATE_METHODS = ("DELETE", "GET", "PATCH", "POST", "PUT")
+
+
+def _allowed_methods(request: Request) -> list[str]:
+    """Every method the router would fully match for this path, asked one by one."""
+    routes = request.app.router.routes
+    methods = {
+        method
+        for method in CANDIDATE_METHODS
+        if any(
+            route.matches({**request.scope, "method": method})[0] is Match.FULL for route in routes
+        )
+    }
+    if "GET" in methods:
+        methods.add("HEAD")  # Answered as a GET (see http_semantics.py).
+    return sorted(methods)
 
 
 async def _validation_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, RequestValidationError)  # noqa: S101
+    if any(item["type"] == "json_invalid" for item in error.errors()):
+        # Not JSON at all: a malformed request (400), not well-formed content that is invalid (422).
+        return problem_response_for(request, HTTPStatus.BAD_REQUEST, "The body is not valid JSON.")
     invalid_params = [
         InvalidParam(location=".".join(str(part) for part in item["loc"]), message=item["msg"])
         for item in error.errors()

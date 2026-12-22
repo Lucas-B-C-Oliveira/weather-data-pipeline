@@ -85,6 +85,9 @@ export interface paths {
         /**
          * Download the weather as CSV
          * @description The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.
+         *
+         *     By default it has the exercise's six columns. Ask for one unit (`temperature_unit=fahrenheit`,
+         *     `wind_speed_unit=ms`) to keep only its column.
          */
         get: operations["download_weather_csv"];
         put?: never;
@@ -512,6 +515,18 @@ export interface components {
          * @enum {string}
          */
         RunStatus: "succeeded" | "partial" | "failed";
+        /**
+         * TemperatureUnit
+         * @description Which temperature columns to show. Named as Open-Meteo names them.
+         * @enum {string}
+         */
+        TemperatureUnit: "celsius" | "fahrenheit" | "both";
+        /**
+         * WindSpeedUnit
+         * @description Which wind speed columns to show: m/s (`ms`, Open-Meteo's name), mph or both.
+         * @enum {string}
+         */
+        WindSpeedUnit: "ms" | "mph" | "both";
         /** InvalidParam */
         InvalidParam: {
             /**
@@ -758,6 +773,10 @@ export interface operations {
                 limit?: number | null;
                 /** @description Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
+                /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
+                temperature_unit?: components["schemas"]["TemperatureUnit"];
+                /** @description `ms` (metres per second), `mph` or `both` (Open-Meteo's names). */
+                wind_speed_unit?: components["schemas"]["WindSpeedUnit"];
             };
             header?: never;
             path?: never;
@@ -800,6 +819,10 @@ export interface operations {
                 limit?: number | null;
                 /** @description Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
+                /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
+                temperature_unit?: components["schemas"]["TemperatureUnit"];
+                /** @description `ms` (metres per second), `mph` or `both` (Open-Meteo's names). */
+                wind_speed_unit?: components["schemas"]["WindSpeedUnit"];
             };
             header?: never;
             path: {

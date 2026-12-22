@@ -8,9 +8,12 @@ import { PageShell } from "@/components/page-shell";
 import { FreshnessBadge } from "@/components/weather/freshness-badge";
 import { HistoryChart, type HistoryPoint } from "@/components/weather/history-chart";
 import { QualityFlag } from "@/components/weather/quality-flag";
+import { UnitControls } from "@/components/weather/unit-controls";
 import type { Reading } from "@/lib/api/client";
 import { flag, formatNumber, formatUtcTime } from "@/lib/format";
 import { thermalColor } from "@/lib/thermal";
+import { temperatureParts, windParts } from "@/lib/units";
+import { getUnits } from "@/lib/units-server";
 import { getCityHistory } from "@/lib/weather";
 
 type Props = PageProps<"/cities/[city]">;
@@ -43,10 +46,14 @@ export default function CityPage({ params }: Props) {
 async function CityHistory({ params }: Pick<Props, "params">) {
   const city = decodeURIComponent((await params).city);
   await connection();
-  const history = await getCityHistory(city);
+  const [history, units] = await Promise.all([getCityHistory(city), getUnits()]);
   if (history.length === 0) notFound();
 
   const latest = history[0];
+  const fahrenheit = units.temperature === "fahrenheit";
+  const mph = units.windSpeed === "mph";
+  const temperature = temperatureParts(latest, units.temperature);
+  const wind = windParts(latest, units.windSpeed);
   const since = Date.parse(latest.observed_at) - DAY;
   const readings = history.filter((r) => Date.parse(r.observed_at) >= since);
   const series = (value: (r: Reading) => number): HistoryPoint[] =>
@@ -60,37 +67,36 @@ async function CityHistory({ params }: Pick<Props, "params">) {
   return (
     <>
       <section aria-labelledby="city-title" className="space-y-6">
-        <div className="space-y-3">
-          <h1
-            id="city-title"
-            className="font-display text-4xl leading-[1.05] font-semibold tracking-[-0.03em] sm:text-6xl"
-          >
-            <span aria-hidden className="mr-3">
-              {flag(latest.country_code)}
-            </span>
-            {latest.city}
-          </h1>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-            <span className="tabular-nums">
-              {formatNumber(latest.latitude, 2)}, {formatNumber(latest.longitude, 2)}
-            </span>
-            <FreshnessBadge observedAt={latest.observed_at} />
-            <QualityFlag quality={latest.quality} />
+        <div className="flex flex-col-reverse gap-6 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-3">
+            <h1
+              id="city-title"
+              className="font-display text-4xl leading-[1.05] font-semibold tracking-[-0.03em] sm:text-6xl"
+            >
+              <span aria-hidden className="mr-3">
+                {flag(latest.country_code)}
+              </span>
+              {latest.city}
+            </h1>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+              <span className="tabular-nums">
+                {formatNumber(latest.latitude, 2)}, {formatNumber(latest.longitude, 2)}
+              </span>
+              <FreshnessBadge observedAt={latest.observed_at} />
+              <QualityFlag quality={latest.quality} />
+            </div>
           </div>
+          <UnitControls units={units} className="justify-end self-end sm:self-start" />
         </div>
         <dl className="grid grid-cols-3 gap-4 sm:max-w-2xl">
           <Stat
             label="Temperature"
-            value={`${formatNumber(latest.temperature_celsius)} °C`}
-            detail={`${formatNumber(latest.temperature_fahrenheit)} °F`}
+            value={temperature.primary}
+            detail={temperature.secondary}
             color={thermalColor(latest.temperature_celsius)}
           />
           <Stat label="Humidity" value={`${formatNumber(latest.humidity_percent, 0)}%`} />
-          <Stat
-            label="Wind"
-            value={`${formatNumber(latest.wind_speed_mps)} m/s`}
-            detail={`${formatNumber(latest.wind_speed_mph)} mph`}
-          />
+          <Stat label="Wind" value={wind.primary} detail={wind.secondary} />
         </dl>
       </section>
 
@@ -108,9 +114,9 @@ async function CityHistory({ params }: Pick<Props, "params">) {
         <div className="grid gap-4 md:grid-cols-3">
           <HistoryChart
             title="Temperature"
-            unit=" °C"
-            minSpan={2}
-            points={series((r) => r.temperature_celsius)}
+            unit={fahrenheit ? " °F" : " °C"}
+            minSpan={fahrenheit ? 4 : 2}
+            points={series((r) => (fahrenheit ? r.temperature_fahrenheit : r.temperature_celsius))}
           />
           <HistoryChart
             title="Humidity"
@@ -121,9 +127,9 @@ async function CityHistory({ params }: Pick<Props, "params">) {
           />
           <HistoryChart
             title="Wind"
-            unit=" m/s"
-            minSpan={2}
-            points={series((r) => r.wind_speed_mps)}
+            unit={mph ? " mph" : " m/s"}
+            minSpan={mph ? 4 : 2}
+            points={series((r) => (mph ? r.wind_speed_mph : r.wind_speed_mps))}
           />
         </div>
       </section>
@@ -158,25 +164,30 @@ async function CityHistory({ params }: Pick<Props, "params">) {
                   <QualityFlag quality={r.quality} />
                 </td>
                 <td className="border-t border-border py-3 pr-4 text-right whitespace-nowrap">
-                  {formatNumber(r.temperature_celsius)} °C
-                  <span className="ml-2 hidden text-muted-foreground/70 sm:inline">
-                    {formatNumber(r.temperature_fahrenheit)} °F
-                  </span>
+                  <PartsCell parts={temperatureParts(r, units.temperature)} />
                 </td>
                 <td className="border-t border-border py-3 pr-4 text-right">
                   {formatNumber(r.humidity_percent, 0)}%
                 </td>
                 <td className="border-t border-border py-3 text-right whitespace-nowrap">
-                  {formatNumber(r.wind_speed_mps)} m/s
-                  <span className="ml-2 hidden text-muted-foreground/70 sm:inline">
-                    {formatNumber(r.wind_speed_mph)} mph
-                  </span>
+                  <PartsCell parts={windParts(r, units.windSpeed)} />
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </section>
+    </>
+  );
+}
+
+function PartsCell({ parts }: { parts: { primary: string; secondary?: string } }) {
+  return (
+    <>
+      {parts.primary}
+      {parts.secondary && (
+        <span className="ml-2 hidden text-muted-foreground/70 sm:inline">{parts.secondary}</span>
+      )}
     </>
   );
 }

@@ -1,26 +1,23 @@
-import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
-import { UnitToggle } from "@/components/weather/unit-toggle";
+import { UnitControls } from "@/components/weather/unit-controls";
 import type { RankedReading } from "@/lib/api/client";
 import { formatNumber } from "@/lib/format";
 import { thermalColor } from "@/lib/thermal";
-import {
-  formatTemperature,
-  formatWind,
-  parseUnitSystem,
-  UNIT_COOKIE,
-  type UnitSystem,
-} from "@/lib/units";
+import { inProse, temperatureParts, type Units, windParts } from "@/lib/units";
+import { getUnits } from "@/lib/units-server";
 import { getWeather } from "@/lib/weather";
 
 /**
- * The opening of the page: today's weather in one sentence, then every city on one spectrum.
- * It speaks the units picked with the °C/°F toggle; the ranking below always shows both.
+ * The opening of the page: today's weather in one sentence, then every city on one spectrum, in
+ * the units the reader picked.
  */
 export async function Conditions() {
+  // Request time only: nothing here may be fetched while the app is built (no API is running).
+  await connection();
   const [readings, units] = await Promise.all([
     getWeather({ sort: "temperature", order: "desc" }),
-    cookies().then((jar) => parseUnitSystem(jar.get(UNIT_COOKIE)?.value)),
+    getUnits(),
   ]);
   if (readings.length === 0) return <NoConditions />;
 
@@ -39,15 +36,16 @@ export async function Conditions() {
             className="font-display text-4xl leading-[1.05] font-semibold tracking-[-0.03em] text-balance sm:text-6xl"
           >
             {warmest.city} is the warmest of {readings.length} cities right now, at{" "}
-            {formatTemperature(warmest, units)}.
+            {inProse(temperatureParts(warmest, units.temperature))}.
           </h1>
           <p className="max-w-2xl text-lg leading-relaxed text-muted-foreground text-pretty">
-            {coldest.city} is the coldest at {formatTemperature(coldest, units)}, {mostHumid.city}{" "}
-            the most humid at {formatNumber(mostHumid.humidity_percent, 0)}%, and {windiest.city}{" "}
-            the windiest at {formatWind(windiest, units)}. Last observed <TimeAgo iso={latest} />.
+            {coldest.city} is the coldest at {inProse(temperatureParts(coldest, units.temperature))}
+            , {mostHumid.city} the most humid at {formatNumber(mostHumid.humidity_percent, 0)}%, and{" "}
+            {windiest.city} the windiest at {inProse(windParts(windiest, units.windSpeed))}. Last
+            observed <TimeAgo iso={latest} />.
           </p>
         </div>
-        <UnitToggle units={units} className="self-end sm:self-start" />
+        <UnitControls units={units} className="justify-end self-end sm:self-start" />
       </div>
       <Spectrum readings={readings} units={units} />
     </section>
@@ -55,7 +53,7 @@ export async function Conditions() {
 }
 
 /** Every city as one band of the thermal scale, coldest to warmest. */
-function Spectrum({ readings, units }: { readings: RankedReading[]; units: UnitSystem }) {
+function Spectrum({ readings, units }: { readings: RankedReading[]; units: Units }) {
   const coldestFirst = [...readings].reverse();
   const coldest = coldestFirst[0];
   const warmest = coldestFirst[coldestFirst.length - 1];
@@ -73,20 +71,20 @@ function Spectrum({ readings, units }: { readings: RankedReading[]; units: UnitS
             style={{
               backgroundColor: thermalColor(reading.temperature_celsius),
             }}
-            title={`${reading.city}: ${formatTemperature(reading, units)}`}
+            title={`${reading.city}: ${temperatureParts(reading, units.temperature).primary}`}
           >
             <span className="sr-only">
-              {reading.city}, {formatTemperature(reading, units)}
+              {reading.city}, {temperatureParts(reading, units.temperature).primary}
             </span>
           </li>
         ))}
       </ol>
       <figcaption className="flex justify-between text-sm text-muted-foreground tabular-nums">
         <span>
-          {coldest.city} {formatTemperature(coldest, units)}
+          {coldest.city} {temperatureParts(coldest, units.temperature).primary}
         </span>
         <span>
-          {warmest.city} {formatTemperature(warmest, units)}
+          {warmest.city} {temperatureParts(warmest, units.temperature).primary}
         </span>
       </figcaption>
     </figure>

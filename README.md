@@ -1,75 +1,139 @@
 # Weather Data Pipeline
 
-Collects the current weather of any city from [Open-Meteo](https://open-meteo.com), processes it
-with pandas and exports it as `weather_data.csv` and charts. A REST API serves it, a web app uses
-the API.
+A solution to the *Weather Data Scraping Exercise*: it collects the current weather of any city
+from [Open-Meteo](https://open-meteo.com), processes it with pandas and exports `weather_data.csv`
+and charts. On top of the exercise's script, a REST API serves the data and a web app shows it.
 
-## What you need
+1. [Run it](#1-run-it)
+2. [Use it](#2-use-it)
+3. [The exercise, item by item](#3-the-exercise-item-by-item)
+4. [Beyond the exercise](#4-beyond-the-exercise): how it works, and why
+
+## 1. Run it
+
+### What you need
 
 | Tool | Version | Used for |
 |---|---|---|
 | [Git](#git) | any | Cloning the repository |
 | [Docker](#docker) | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
-| [Node.js](#nodejs) (with npm) | 26.15.1, LTS (in `.node-version`) | Running the monorepo scripts |
+| [Node.js](#nodejs) | 26.15.1 (LTS) | Running the project's commands |
 | [pnpm](#pnpm) | 10.34.10 | Installing and running the workspaces |
-| [uv](#uv-and-python) (brings Python 3.14.11) | 0.14.0 | Only for `pnpm test`, `pnpm check` and the script outside Docker |
+| [uv](#uv-and-python) (brings Python) | 0.14.0 | Only for `pnpm test` and for the script without Docker |
 
-Each link goes to the install commands for macOS, Linux and Windows, in
-[Installing the tools](#installing-the-tools) at the end of this file.
+Each link goes to the install commands for macOS, Linux and Windows, [at the end](#appendix-installing-the-tools).
 
-## Run it
+### Start
 
 ```bash
 git clone https://github.com/Lucas-B-C-Oliveira/weather-data-pipeline.git
 cd weather-data-pipeline
+cp .env.example .env
 pnpm install
 pnpm start
 ```
 
-`pnpm start` does everything, and is safe to run every time:
+On Windows (PowerShell), copy the file with `Copy-Item .env.example .env`. `.env` holds the
+database password and never reaches Git: leave `POSTGRES_PASSWORD` empty and `pnpm start` fills
+in a random one.
 
-1. Creates `.env` from `.env.example` on the first run, with a random database password.
-2. Builds the images, rebuilding only what changed.
-3. Starts PostgreSQL.
-4. Applies the migrations still pending; none, when the database is up to date.
-5. Seeds the exercise's 10 cities, only while the database has no data.
-6. Starts the API and the web app, each on a free port of this machine only, with hot reload.
+`pnpm start` builds the images, starts PostgreSQL, applies the migrations, collects the exercise's
+10 cities when the database is empty, then starts the API and the web app. It is safe to run every
+time, and prints where everything is; usually:
 
-It prints where everything is; usually:
-
-| Service | URL |
+| Open | URL |
 |---|---|
 | Web app | <http://localhost:3000> |
-| API reference (Scalar) | <http://localhost:8000/docs> |
-| OpenAPI document | <http://localhost:8000/openapi.json> |
+| API reference | <http://localhost:8000/docs> |
 
-| Command | What it does |
-|---|---|
-| `pnpm dev` | Same as `pnpm start` |
-| `pnpm down` | Stops every service |
-| `pnpm --filter api dev` | Starts only the API and its database |
-| `pnpm test` | Every test, database tests included, on a throwaway PostgreSQL that is removed afterwards |
-| `pnpm check` | Lint, type check and tests of every workspace (database tests skipped without a database) |
-| `pnpm db:migrate` | Applies pending migrations (`pnpm start` already does) |
-| `pnpm db:rollback` | Undoes the last migration |
-| `pnpm db:status` | Shows the migration the database is at |
-| `pnpm db:seed` | Collects the exercise's 10 cities again: real, current readings |
-| `pnpm db:reset` | Deletes every row and table, then migrates again |
-| `pnpm db:shell` | Opens `psql` on the database |
+`pnpm down` stops everything. `pnpm test` runs every test, on a throwaway database.
 
-Every command runs in Docker and finds the services on whatever ports they took.
-
-Only the exercise's script, without Docker or a database ([uv](https://docs.astral.sh/uv/) needed):
+**Only the exercise's script**, without Docker or a database:
 
 ```bash
 cd apps/api && uv run weather
 ```
 
-## Overview
+## 2. Use it
+
+### The web app
+
+<http://localhost:3000>
+
+- **Collect**: name cities (Lisbon, Nairobi…) or leave the field empty for the exercise's 10.
+- **Rank** by temperature, humidity or wind, highest or lowest first; download the CSV or the chart.
+- **Units**: °C, °F or both; m/s, mph or both. They apply to the summary, tables, charts and CSV.
+- **Click a city** for its last 24 hours; **open a collection** to see what came back and why
+  anything failed.
+
+### The API
+
+**In the browser**, at <http://localhost:8000/docs> (Scalar, an interactive reference like Swagger
+UI):
+
+1. Pick an endpoint in the left menu, such as **Runs → Collect the current weather**.
+2. Click **Test**, change the body or the parameters if you like, and click **Send**.
+3. The response shows below, with its status (`201 Created`).
+
+**In Postman or Insomnia**, import <http://localhost:8000/openapi.json>. **From a terminal**:
+
+```bash
+curl -X POST localhost:8000/v1/runs                           # collect the exercise's 10 cities
+curl 'localhost:8000/v1/weather?sort_by=humidity&order=asc'   # least humid first
+curl -OJ localhost:8000/v1/weather.csv                        # the same, as the exercise's CSV
+curl -OJ localhost:8000/v1/weather/charts/temperature.png     # and as a chart
+```
+
+| Method and path | What it does |
+|---|---|
+| `POST /v1/runs` | Collects the named cities (`{"cities": ["Lisbon"]}`), or the exercise's 10 |
+| `GET /v1/runs`, `GET /v1/runs/{id}` | Past collections: status, cities, failures and why |
+| `GET /v1/weather` | Latest reading of each city, ranked (`sort_by`, `order`, `limit`, `city`) |
+| `GET /v1/weather.csv` | The same ranking as the exercise's CSV (`temperature_unit`, `wind_speed_unit`) |
+| `GET /v1/weather/charts/{metric}.{png,svg}` | Chart of `temperature`, `humidity` or `wind_speed` (`theme`, units) |
+| `GET /v1/readings` | Every stored reading, newest first, paginated |
+| `GET /v1/cities`, `GET /v1/locations?name=` | The exercise's cities; any city's coordinates |
+| `GET /health` | API and database readiness |
+
+### The script
+
+```bash
+cd apps/api
+uv run weather                                    # the exercise's 10 cities, hottest first
+uv run weather --cities Lisbon "New York" Nairobi # any city, located by name
+uv run weather --sort-by humidity --order asc     # least humid first
+```
+
+It prints the ranking and saves `output/weather_data.csv` and a chart.
+
+## 3. The exercise, item by item
+
+All paths are under `apps/api/src/weather/`.
+
+| Asked | Done | Where |
+|---|---|---|
+| Current temperature, wind speed and humidity from Open-Meteo | ✅ | `packages/connector-open-meteo`, `collect/adapters/open_meteo.py` |
+| Use `requests` | ✅ Through the connector SDK | `packages/connector-sdk/src/connector_sdk/http.py` |
+| At least 10 cities, from the attached list | ✅ The 10 attached cities, same coordinates | `collect/cities.py` |
+| Bonus: lat/long from the city name with an external API | ✅ Open-Meteo geocoding, for any city not in the list | `collect/collector.py` |
+| pandas DataFrame | ✅ | `process/report.py` |
+| Temperature in °F, wind in mph | ✅ `celsius_to_fahrenheit()`, `mps_to_mph()` | `process/report.py` |
+| Filter or rank cities (highest temperature, lowest humidity…) | ✅ By temperature, humidity or wind, either order, top N | `process/report.py` |
+| Export `weather_data.csv` | ✅ The example's exact columns | `export/csv.py` |
+| `dotenv` | ✅ `python-dotenv` reads `WEATHER_*` settings from `.env`; the one secret, the database URL, has no default and is never logged | `config.py`, [`apps/api/.env.example`](apps/api/.env.example) |
+| Program: user input → retrieve → process and display → save CSV | ✅ `weather --cities Lisbon "New York"` | `cli.py` |
+| Submit the CSV | ✅ From a real run | [`apps/api/output/weather_data.csv`](apps/api/output/weather_data.csv) |
+| Comments and a README | ✅ | Code, this file, [apps/api](apps/api/README.md) |
+| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, `packages/charts`, [`output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png`](apps/api/output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png) |
+| Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
+| Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
+
+## 4. Beyond the exercise
+
+### How it works
 
 An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pandas (`process/`),
-**load** it into a CSV and charts (`export/`) and PostgreSQL (`storage/`). The same steps serve two
-entry points: the exercise's script and the REST API.
+**load** it into a CSV and charts (`export/`) and PostgreSQL (`storage/`).
 
 ```mermaid
 flowchart LR
@@ -106,11 +170,9 @@ flowchart LR
     style API fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
 
-- **Script** (`uv run weather`): collect → process → export, straight to `weather_data.csv`.
-- **API**: `POST /v1/runs` collects and stores; every read ranks the stored readings with pandas,
-  and returns them as JSON, CSV or a chart.
-- **Web app**: not a step of the pipeline but its consumer, downstream. It reads only the API, and
-  starts collections, like the "Sync now" button of a data platform.
+- **Script**: collect → process → export, straight to `weather_data.csv`.
+- **API**: `POST /v1/runs` collects and stores; every read ranks the stored readings with pandas.
+- **Web app**: not a step of the pipeline but its consumer, downstream. It reads only the API.
 
 | Workspace | What it is |
 |---|---|
@@ -121,78 +183,7 @@ flowchart LR
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
 | [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter (below) |
 
-**File names.** Every file the project generates (CSV, PNG, SVG) is named by one rule, in
-`packages/file-naming`, so any file says what made it and when:
-
-```
-weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
-└─function──┘ └──date──┘ └─time─┘ └──────action─────┘ └─id─┘
-```
-
-| Part | Example | Meaning |
-|---|---|---|
-| function | `weather-chart` | What produced the file |
-| date, time | `2026-12-22_15-30-45` | When, in UTC; `-` instead of `:`, which Windows forbids |
-| action | `humidity-ranked-asc` | What the file holds |
-| id | `k3f9x2` | 6 random characters: two files from the same second never collide |
-
-The one exception is the script's `weather_data.csv`, whose name the exercise sets.
-
-**Swappable libraries.** Each third-party library sits behind one boundary, so replacing it touches
-one place:
-
-| Library | Boundary | Replacing it means |
-|---|---|---|
-| matplotlib | `ChartRenderer` port in `packages/charts`; `MatplotlibRenderer` is the adapter | Writing another adapter |
-| pandas | Used only inside `process/report.py` (and `export/csv.py`, which writes the DataFrame as the exercise asks); everything else gets typed `ReportRow`s | Rewriting those two files |
-| requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
-| PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
-
-**SDK, connectors and adapters.** Getting data from an external API takes three layers, each
-knowing a little more about this project, and nothing about the layer above it:
-
-```mermaid
-flowchart LR
-    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors</i>"]:::sdk
-    OMC["<b>packages/connector-open-meteo</b><br/>knows Open-Meteo<br/><i>URLs · parameters<br/>response contract · units</i>"]:::conn
-    AD["<b>collect/adapters/open_meteo.py</b><br/>knows this project<br/><i>City · WeatherReading<br/>data quality · run failures</i>"]:::adapter
-    NEXT["<b>connector-‹next source›</b><br/><i>another weather API</i>"]:::next
-    NAD["<b>its adapter</b>"]:::next
-
-    SDK --> OMC --> AD
-    SDK -.-> NEXT -.-> NAD
-
-    classDef sdk fill:#475569,stroke:#334155,color:#fff
-    classDef conn fill:#2563eb,stroke:#1d4ed8,color:#fff
-    classDef adapter fill:#059669,stroke:#047857,color:#fff
-    classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
-```
-
-A new data source is one connector package plus one adapter; the rest of the pipeline is unchanged.
-
-## The exercise, item by item
-
-All paths are under `apps/api/src/weather/`.
-
-| Asked | Done | Where |
-|---|---|---|
-| Current temperature, wind speed and humidity from Open-Meteo | ✅ | `packages/connector-open-meteo`, `collect/adapters/open_meteo.py` |
-| Use `requests` | ✅ Through the connector SDK | `packages/connector-sdk/src/connector_sdk/http.py` |
-| At least 10 cities, from the attached list | ✅ The 10 attached cities, same coordinates | `collect/cities.py` |
-| Bonus: lat/long from the city name with an external API | ✅ Open-Meteo geocoding, for any city not in the list | `collect/collector.py` |
-| pandas DataFrame | ✅ | `process/report.py` |
-| Temperature in °F, wind in mph | ✅ `celsius_to_fahrenheit()`, `mps_to_mph()` | `process/report.py` |
-| Filter or rank cities (highest temperature, lowest humidity…) | ✅ By temperature, humidity or wind, either order, top N | `process/report.py` |
-| Export `weather_data.csv` | ✅ The example's exact columns | `export/csv.py` |
-| `dotenv` | ✅ `python-dotenv` reads `WEATHER_*` settings from `.env`; the one secret, the database URL, has no default and is never logged | `config.py`, [`apps/api/.env.example`](apps/api/.env.example) |
-| Program: user input → retrieve → process and display → save CSV | ✅ `weather --cities Lisbon "New York"` | `cli.py` |
-| Submit the CSV | ✅ From a real run | [`apps/api/output/weather_data.csv`](apps/api/output/weather_data.csv) |
-| Comments and a README | ✅ | Code, this file, [apps/api](apps/api/README.md) |
-| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, `packages/charts`, [`output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png`](apps/api/output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png) |
-| Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
-| Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
-
-## Why it is built this way
+### Why it is built this way
 
 | Decision | Why |
 |---|---|
@@ -201,10 +192,10 @@ All paths are under `apps/api/src/weather/`.
 | **SDK → connector → adapter** | HTTP problems are solved once, in the SDK, for every API. A connector knows one API and fits any project. Only the adapter knows ours. A new source is one connector plus one adapter |
 | **Every library behind a port** | Swapping matplotlib, pandas, requests or PostgreSQL touches one place; tests use fakes, with no network |
 | **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned and reversible |
-| **One OpenAPI contract, typed client generated from it** | The API and the web app cannot drift apart: a breaking change fails the build, not production |
+| **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
 | **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |
 
-## Integration problems, handled
+### Integration problems, handled
 
 | Problem | How, and why | Where |
 |---|---|---|
@@ -218,7 +209,7 @@ All paths are under `apps/api/src/weather/`.
 | **Authentication** | The SDK takes any `requests` authentication: API key, bearer token, OAuth. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
 | **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
 | **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/runs` |
-| **Easy to integrate** | OpenAPI 3.1 with examples, Scalar reference, RFC 9457 errors listing every invalid field, versioned paths (`/v1`), CORS | `api/` |
+| **HTTP by the book** | Plural resources, `201` with `Location`, versioned paths (`/v1`), pagination. RFC 9457 errors: `400` malformed JSON, `413` body too large, `415` not JSON, `422` invalid fields (each one listed), `404`, `405` with `Allow`, `429` with `Retry-After`. `HEAD` wherever `GET`. OpenAPI 3.1 with examples, CORS | `api/` |
 | **Tested** | `pnpm test`: pytest for Python (no network; database tests on a real, throwaway PostgreSQL) and Vitest for the web app | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
 | **Security** | No secret in the repository: `.env` (git-ignored) holds the only one, generated on the first run; test databases have none. Every port listens on 127.0.0.1. Security headers and a Content Security Policy on the API and the web app; request bodies capped; parameterised SQL; non-root containers; the API reference's CDN script pinned and checked by hash (SRI). CI fails on any known vulnerability in a dependency | `api/security.py`, `apps/web/next.config.ts`, `.github/workflows/ci.yml` |
 | **Configuration** | Every setting from the environment, validated at start-up: `WEATHER_*` for the API (pydantic-settings), and T3 Env in the web app, which keeps server variables out of the browser | `config.py`, `apps/web/src/env.ts`, `.env.example` |
@@ -226,8 +217,7 @@ All paths are under `apps/api/src/weather/`.
 
 ### What is checked in every response
 
-Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either. Every
-answer lands in one of three cases; none of them stops the other cities or the request.
+Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either.
 
 ```mermaid
 flowchart LR
@@ -251,64 +241,77 @@ flowchart LR
 
 Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
 
-## The web app
+### The web app
 
-It reads only the API, with TypeScript types generated from its OpenAPI contract, and shows a clear
-page when the API is down.
-
-| What it shows | How |
+| What | How |
 |---|---|
-| **The moment, in one sentence** | The warmest, coldest, most humid and windiest city. A °C/°F toggle changes this summary only; the ranking always shows both units |
-| **The ranking** | By temperature, humidity or wind, either order; each city's bar in the colour of its temperature. Suspect readings are marked, with the reason |
-| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), then ageing, then stale after 3 hours, time to collect again |
-| **Collections, as audit records** | Open one to see each city it asked for, what came back and why anything failed |
-| **A page per city** | The last 24 hours as charts, and every reading behind them |
+| **Units** | °C, °F or both; m/s, mph or both, kept in cookies so pages render in them from the first byte. The API draws the chart and writes the CSV in them; the exercise's `weather_data.csv` always keeps its six columns |
+| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), ageing, then stale after 3 hours |
+| **Collections, as audit records** | Each city a collection asked for, what came back and why anything failed |
 | **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
-| **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the matplotlib chart for either theme (`?theme=light`) |
+| **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the chart for either theme |
 
-## Using the API
+### SDK, connectors and adapters
 
-### In the browser
+Getting data from an external API takes three layers, each knowing a little more about this
+project, and nothing about the layer above it. A new source is one connector plus one adapter.
 
-<http://localhost:8000/docs> is the interactive reference (Scalar, a modern take on Swagger UI). It
-sends real requests:
+```mermaid
+flowchart LR
+    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors</i>"]:::sdk
+    OMC["<b>packages/connector-open-meteo</b><br/>knows Open-Meteo<br/><i>URLs · parameters<br/>response contract · units</i>"]:::conn
+    AD["<b>collect/adapters/open_meteo.py</b><br/>knows this project<br/><i>City · WeatherReading<br/>data quality · run failures</i>"]:::adapter
+    NEXT["<b>connector-‹next source›</b><br/><i>another weather API</i>"]:::next
+    NAD["<b>its adapter</b>"]:::next
 
-1. Open <http://localhost:8000/docs>.
-2. In the left menu, pick an endpoint, such as **Runs → Collect the current weather**.
-3. Click **Test**: a panel opens with an example request ready.
-4. Change what you want: the JSON body (`{"cities": ["Lisbon", "Tokyo"]}`) or the query parameters.
-5. Click **Send**. The response shows below, with its status (`201 Created`).
-6. Then try **Weather → Rank the latest weather of each city** with `sort_by=humidity`.
+    SDK --> OMC --> AD
+    SDK -.-> NEXT -.-> NAD
 
-### From Postman, Insomnia or the terminal
-
-In **Postman** or **Insomnia**, import <http://localhost:8000/openapi.json> to get every endpoint
-ready to call.
-
-```bash
-# Collect the 10 cities from the exercise (or name others: {"cities": ["Lisbon", "Tokyo"]})
-curl -X POST localhost:8000/v1/runs
-
-# The latest weather of each city, least humid first
-curl 'localhost:8000/v1/weather?sort_by=humidity&order=asc'
-
-# The same as a CSV and as a chart, saved under the names the API gives them
-curl -OJ localhost:8000/v1/weather.csv
-curl -OJ localhost:8000/v1/weather/charts/temperature.png
+    classDef sdk fill:#475569,stroke:#334155,color:#fff
+    classDef conn fill:#2563eb,stroke:#1d4ed8,color:#fff
+    classDef adapter fill:#059669,stroke:#047857,color:#fff
+    classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
 
-| Method and path | What it does |
-|---|---|
-| `POST /v1/runs` | Collect the current weather of the named cities, or of the 10 predefined ones |
-| `GET /v1/runs`, `GET /v1/runs/{id}` | Past collections: status, cities, failures and why |
-| `GET /v1/weather` | Latest reading of each city, ranked (`sort_by`, `order`, `limit`, `city`) |
-| `GET /v1/weather.csv` | The same ranking as `weather_data.csv` |
-| `GET /v1/weather/charts/{metric}.{png,svg}` | Chart of `temperature`, `humidity` or `wind_speed`, for a dark or light page (`theme`) |
-| `GET /v1/readings` | Every stored reading, newest first, paginated |
-| `GET /v1/cities`, `GET /v1/locations?name=` | The predefined cities; any city's coordinates |
-| `GET /health` | API and database readiness |
+### Swappable libraries
 
-## Installing the tools
+| Library | Boundary | Replacing it means |
+|---|---|---|
+| matplotlib | `ChartRenderer` port in `packages/charts`; `MatplotlibRenderer` is the adapter | Writing another adapter |
+| pandas | Used only inside `process/report.py` (and `export/csv.py`, which writes the DataFrame as the exercise asks); everything else gets typed `ReportRow`s | Rewriting those two files |
+| requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
+| PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
+
+### File names
+
+Every generated file (CSV, PNG, SVG) is named by one rule, in `packages/file-naming`:
+
+```
+weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
+└─function──┘ └──date──┘ └─time─┘ └──────action─────┘ └─id─┘
+```
+
+| Part | Example | Meaning |
+|---|---|---|
+| function | `weather-chart` | What produced the file |
+| date, time | `2026-12-22_15-30-45` | When, in UTC; `-` instead of `:`, which Windows forbids |
+| action | `humidity-ranked-asc` | What the file holds |
+| id | `k3f9x2` | 6 random characters: two files from the same second never collide |
+
+The one exception is the script's `weather_data.csv`, whose name the exercise sets.
+
+### Every command
+
+| Command | What it does |
+|---|---|
+| `pnpm start` (or `pnpm dev`) | Every service, with hot reload |
+| `pnpm down` | Stops every service |
+| `pnpm test` | Every test, database tests included, on a throwaway PostgreSQL |
+| `pnpm check` | Lint, type check and tests (database tests skipped without a database) |
+| `pnpm db:migrate`, `db:rollback`, `db:status` | Migrations: apply, undo the last, show the current one |
+| `pnpm db:seed`, `db:reset`, `db:shell` | Collect the 10 cities again; empty the database; open `psql` |
+
+## Appendix: installing the tools
 
 Every version in this repository is pinned: npm and Python packages, Docker images (by version and
 digest), GitHub Actions (by commit) and the runtimes. Dependabot proposes updates as pull requests.

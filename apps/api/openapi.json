@@ -297,7 +297,7 @@
           "Weather"
         ],
         "summary": "Download the weather as CSV",
-        "description": "The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.",
+        "description": "The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.\n\nBy default it has the exercise's six columns. Ask for one unit (`temperature_unit=fahrenheit`,\n`wind_speed_unit=ms`) to keep only its column.",
         "operationId": "download_weather_csv",
         "parameters": [
           {
@@ -356,6 +356,28 @@
               "title": "City"
             },
             "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+          },
+          {
+            "name": "temperature_unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TemperatureUnit",
+              "description": "`celsius`, `fahrenheit` or `both` (Open-Meteo's names).",
+              "default": "both"
+            },
+            "description": "`celsius`, `fahrenheit` or `both` (Open-Meteo's names)."
+          },
+          {
+            "name": "wind_speed_unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WindSpeedUnit",
+              "description": "`ms` (metres per second), `mph` or `both` (Open-Meteo's names).",
+              "default": "both"
+            },
+            "description": "`ms` (metres per second), `mph` or `both` (Open-Meteo's names)."
           }
         ],
         "responses": {
@@ -461,6 +483,28 @@
               "title": "City"
             },
             "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+          },
+          {
+            "name": "temperature_unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TemperatureUnit",
+              "description": "`celsius`, `fahrenheit` or `both` (Open-Meteo's names).",
+              "default": "both"
+            },
+            "description": "`celsius`, `fahrenheit` or `both` (Open-Meteo's names)."
+          },
+          {
+            "name": "wind_speed_unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WindSpeedUnit",
+              "description": "`ms` (metres per second), `mph` or `both` (Open-Meteo's names).",
+              "default": "both"
+            },
+            "description": "`ms` (metres per second), `mph` or `both` (Open-Meteo's names)."
           }
         ],
         "responses": {
@@ -1263,6 +1307,26 @@
           "failed"
         ],
         "title": "RunStatus"
+      },
+      "TemperatureUnit": {
+        "type": "string",
+        "enum": [
+          "celsius",
+          "fahrenheit",
+          "both"
+        ],
+        "title": "TemperatureUnit",
+        "description": "Which temperature columns to show. Named as Open-Meteo names them."
+      },
+      "WindSpeedUnit": {
+        "type": "string",
+        "enum": [
+          "ms",
+          "mph",
+          "both"
+        ],
+        "title": "WindSpeedUnit",
+        "description": "Which wind speed columns to show: m/s (`ms`, Open-Meteo's name), mph or both."
       },
       "InvalidParam": {
         "properties": {

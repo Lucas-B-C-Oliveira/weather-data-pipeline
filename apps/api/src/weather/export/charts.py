@@ -15,7 +15,7 @@ from charts import (
     MatplotlibRenderer,
 )
 
-from weather.process.report import Metric, ReportRow
+from weather.process.report import Metric, ReportRow, Units, metric_label
 
 # Each bar takes the colour of its own value on a fixed scale per metric, so a colour means the
 # same value in every chart. Temperature uses the web app's thermal scale, ice blue to ember.
@@ -42,13 +42,26 @@ RENDERERS: dict[ChartTheme, ChartRenderer] = {
 DEFAULT_RENDERER = RENDERERS[ChartTheme.DARK]
 
 
-def weather_chart(rows: Sequence[ReportRow], metric: Metric) -> BarChart:
-    """One bar per city, in the rows' order, coloured by its value."""
+def weather_chart(
+    rows: Sequence[ReportRow],
+    metric: Metric,
+    units: Units = Units(),  # noqa: B008 - Units is frozen
+) -> BarChart:
+    """One bar per city, in the rows' order, as long as its value in the unit asked for.
+
+    The colour always comes from the metric unit (°C, m/s), so a colour means the same weather
+    whatever unit the bars are drawn in.
+    """
     scale = COLOR_SCALES[metric]
     return BarChart(
-        title=f"{metric.label} by city",
+        title=f"{metric_label(metric, units)} by city",
         bars=tuple(
-            Bar(row.city, row.value(metric), scale.color_for(row.value(metric))) for row in rows
+            Bar(
+                row.city,
+                row.value_in(metric, units),
+                scale.color_for(row.value(metric)),
+            )
+            for row in rows
         ),
     )
 
@@ -58,5 +71,6 @@ def render_weather_chart(
     metric: Metric,
     image_format: ImageFormat = ImageFormat.PNG,
     renderer: ChartRenderer = DEFAULT_RENDERER,
+    units: Units = Units(),  # noqa: B008 - Units is frozen
 ) -> bytes:
-    return renderer.render(weather_chart(rows, metric), image_format)
+    return renderer.render(weather_chart(rows, metric, units), image_format)

@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import pandas as pd
 
-from weather.process.report import ReportRow
+from weather.process.report import ReportRow, TemperatureUnit, Units, WindSpeedUnit
 
 CSV_FILENAME = "weather_data.csv"
 
@@ -20,9 +20,24 @@ CSV_HEADERS = {
 }
 
 
-def to_csv(rows: Sequence[ReportRow]) -> str:
-    """The rows, in their order, with the exercise's columns and headers."""
-    return _exercise_table(rows).to_csv(index=False)
+# The columns each unit choice leaves out. `both`, the default, keeps the exercise's six.
+_DROPPED_FOR = {
+    TemperatureUnit.CELSIUS: ["Temperature (F)"],
+    TemperatureUnit.FAHRENHEIT: ["Temperature (C)"],
+    TemperatureUnit.BOTH: [],
+    WindSpeedUnit.MS: ["Wind Speed (mph)"],
+    WindSpeedUnit.MPH: ["Wind Speed (m/s)"],
+    WindSpeedUnit.BOTH: [],
+}
+
+
+def to_csv(rows: Sequence[ReportRow], units: Units = Units()) -> str:  # noqa: B008 - frozen
+    """The rows, in their order, with the exercise's columns and headers.
+
+    Asking for one unit drops the other's column; by default every column is kept.
+    """
+    dropped = _DROPPED_FOR[units.temperature] + _DROPPED_FOR[units.wind_speed]
+    return _exercise_table(rows).drop(columns=dropped).to_csv(index=False)
 
 
 def to_text_table(rows: Sequence[ReportRow]) -> str:
