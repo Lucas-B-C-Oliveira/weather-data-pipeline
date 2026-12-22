@@ -40,7 +40,10 @@ as JSON, as the exercise's `weather_data.csv` and as charts.
 ## Conventions
 
 - **Units.** Every reading has metric values and their imperial conversion, side by side.
-- **Time.** Timestamps are ISO 8601 in UTC.
+- **Time.** Timestamps are ISO 8601 in UTC. Every reading carries its `freshness`, judged at the
+  moment of the request: a reading hours old is marked `stale`, never served as current.
+- **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.
+  `"Springfield, Illinois"` picks one when collecting; `city_id` picks one when reading.
 - **Pagination.** Lists that grow without bound take `limit` and `offset` and return `total`.
 - **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
   (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.

@@ -1,14 +1,15 @@
 import logging
 from datetime import UTC, datetime
 
+import requests
 import responses
 from open_meteo import FORECAST_URL, GEOCODING_URL
 
 from tests.conftest import SPRINGFIELD_IL, SPRINGFIELD_MO
 from tests.open_meteo_answers import forecast
-from weather.cli import main
+from weather.cli import main, summarize_failures
 from weather.collect.cities import DEFAULT_CITIES
-from weather.models import City
+from weather.models import City, CityFailure
 
 
 @responses.activate
@@ -73,3 +74,29 @@ def test_says_which_namesake_it_collected_and_how_to_name_the_others(tmp_path, c
         "Springfield → Springfield, Missouri, United States. Also: Illinois, US. "
         'Name one as "Springfield, Illinois".'
     ) in caplog.text
+
+
+def test_an_outage_is_one_short_line_saying_how_many_cities_it_hit():
+    failures = [
+        CityFailure(f"{city.name}, Somewhere", "Could not reach x: timed out")
+        for city in DEFAULT_CITIES
+    ]
+
+    assert summarize_failures([*failures, CityFailure("Xanadu", "City not found")]) == [
+        "Skipped 10 cities (New York, Tokyo, London and 7 more): Could not reach x: timed out",
+        "Skipped Xanadu: City not found",
+    ]
+
+
+@responses.activate
+def test_an_outage_prints_one_warning_for_the_whole_batch(tmp_path, caplog):
+    responses.get(FORECAST_URL, body=requests.ConnectionError("HTTPSConnectionPool: url: /v1/x?y"))
+
+    with caplog.at_level(logging.INFO):
+        assert main(["--output-dir", str(tmp_path)]) == 1
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [
+        "Skipped 10 cities (New York, Tokyo, London and 7 more): "
+        "Could not reach api.open-meteo.com: connection failed (after 3 retries)"
+    ]

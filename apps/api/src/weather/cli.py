@@ -10,6 +10,7 @@ No database needed: it calls Open-Meteo and writes files.
 
 import argparse
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 from file_naming import generate_file_name
@@ -23,7 +24,7 @@ from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.export.charts import render_weather_chart
 from weather.export.csv import CSV_FILENAME, to_csv, to_text_table
-from weather.models import CityResolution
+from weather.models import CityFailure, CityResolution
 from weather.process.report import Metric, rank_cities
 
 logger = logging.getLogger("weather")
@@ -33,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     """Run the script and return the process exit code: 1 when no city could be collected."""
     arguments = _parse_arguments(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    # The script reports outcomes, not HTTP calls: what failed becomes one line per reason below.
+    # The SDK's line per call (the API logs it) and urllib3's line per retry would repeat it.
+    logging.getLogger("connector_sdk").setLevel(logging.WARNING)
+    logging.getLogger("urllib3").setLevel(logging.ERROR)
 
     settings = Settings()
     client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
@@ -44,8 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     # Which place each name became: a namesake is never picked silently.
     for resolution in collection.resolutions if arguments.cities else []:
         logger.info("%s", describe_resolution(resolution))
-    for failure in collection.failures:
-        logger.warning("Skipped %s: %s", failure.city, failure.reason)
+    for line in summarize_failures(collection.failures):
+        logger.warning("%s", line)
     if not collection.readings:
         logger.error("No city could be collected.")
         return 1
@@ -68,6 +73,23 @@ def main(argv: list[str] | None = None) -> int:
     chart_path.write_bytes(render_weather_chart(rows, metric))
     logger.info("Saved %s and %s", csv_path, chart_path)
     return 0
+
+
+def summarize_failures(failures: Sequence[CityFailure]) -> list[str]:
+    """One line per reason: an outage that sinks every city is one line saying how many, not one
+    identical line per city."""
+    by_reason: dict[str, list[str]] = {}
+    for failure in failures:
+        by_reason.setdefault(failure.reason, []).append(failure.city)
+    lines = []
+    for reason, cities in by_reason.items():
+        if len(cities) == 1:
+            lines.append(f"Skipped {cities[0]}: {reason}")
+        else:
+            shown = ", ".join(city.split(",")[0] for city in cities[:3])
+            more = f" and {len(cities) - 3} more" if len(cities) > 3 else ""  # noqa: PLR2004
+            lines.append(f"Skipped {len(cities)} cities ({shown}{more}): {reason}")
+    return lines
 
 
 def describe_resolution(resolution: CityResolution) -> str:

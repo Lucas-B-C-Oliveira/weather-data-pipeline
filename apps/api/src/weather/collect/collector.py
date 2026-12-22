@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Sequence
 
-from connector_sdk import ConnectorError
+from connector_sdk import ConnectorError, UpstreamUnavailableError
 
 from weather.collect.cities import DEFAULT_CITIES, CityDirectory, CityQuery, normalize
 from weather.collect.ports import Geocoder, WeatherProvider
@@ -25,7 +25,6 @@ class WeatherCollector:
         self._provider = provider
         self._geocoder = geocoder
         self._known_cities = known_cities
-        self._searches: dict[tuple[str, str | None], list[City]] = {}
 
     def collect(self, city_names: Sequence[str] = ()) -> Collection:
         """Collect the named cities, or the predefined ones when no name is given.
@@ -60,21 +59,20 @@ class WeatherCollector:
 
     def _resolve(self, names: Sequence[str]) -> tuple[list[CityResolution], list[CityFailure]]:
         directory = CityDirectory([*DEFAULT_CITIES, *self._known_cities()])
-        # One geocoding per name and country in a run: "Springfield" and "Springfield, Ohio"
-        # share it.
-        self._searches = {}
+        geocoding = _Geocoding(self._geocoder)
         resolutions: list[CityResolution] = []
         failures: list[CityFailure] = []
         for name in names:
-            outcome = self._resolve_one(CityQuery.parse(name), directory)
+            outcome = self._resolve_one(CityQuery.parse(name), directory, geocoding)
             if isinstance(outcome, CityResolution):
                 resolutions.append(outcome)
             else:
                 failures.append(outcome)
         return resolutions, failures
 
+    @staticmethod
     def _resolve_one(
-        self, query: CityQuery, directory: CityDirectory
+        query: CityQuery, directory: CityDirectory, geocoding: _Geocoding
     ) -> CityResolution | CityFailure:
         """The best place for the query, and the others it could mean.
 
@@ -84,13 +82,13 @@ class WeatherCollector:
         if city := directory.predefined(query):
             return CityResolution(query.text, city)
         try:
-            places = self._search(query.name)
-            candidates = self._fitting(query, places, directory)
+            places = geocoding.search(query.name)
+            candidates = _fitting(query, places, directory)
             # A namesake beyond the first matches: search its country only. Not at first, as "IL" or
             # "CA" may be a state ("Springfield, IL") rather than Israel or Canada.
             if not candidates and query.country_code:
-                in_country = self._search(query.name, query.country_code)
-                candidates = self._fitting(query, in_country, directory)
+                in_country = geocoding.search(query.name, query.country_code)
+                candidates = _fitting(query, in_country, directory)
         except ConnectorError as error:
             # Without the geocoder, a city collected before can still be collected, if one fits.
             known = directory.known(query)
@@ -103,21 +101,41 @@ class WeatherCollector:
         chosen, *others = candidates
         return CityResolution(query.text, chosen, tuple(others[:MAX_ALTERNATIVES]))
 
-    def _search(self, name: str, country_code: str | None = None) -> list[City]:
+
+class _Geocoding:
+    """The geocoder for one run (the collector itself is shared by concurrent runs).
+
+    One search per name and country: "Springfield" and "Springfield, Ohio" share it. Once the
+    geocoder is unreachable (its retries spent), every other name fails at once with the same
+    reason, instead of each one waiting through retries of its own.
+    """
+
+    def __init__(self, geocoder: Geocoder) -> None:
+        self._geocoder = geocoder
+        self._searches: dict[tuple[str, str | None], list[City]] = {}
+        self._down: UpstreamUnavailableError | None = None
+
+    def search(self, name: str, country_code: str | None = None) -> list[City]:
+        if self._down:
+            raise self._down
         key = (normalize(name), country_code)
         if key not in self._searches:
-            self._searches[key] = self._geocoder.search(name, CANDIDATES, country_code)
+            try:
+                self._searches[key] = self._geocoder.search(name, CANDIDATES, country_code)
+            except UpstreamUnavailableError as error:
+                self._down = error
+                raise
         return self._searches[key]
 
-    @staticmethod
-    def _fitting(query: CityQuery, places: Sequence[City], directory: CityDirectory) -> list[City]:
-        """The places the qualifiers fit, as known cities when they are, without repeats."""
-        fitting: dict[str, City] = {}
-        for place in places:
-            if query.matches(place):
-                city = directory.canonical(place)
-                fitting.setdefault(city.id, city)
-        return list(fitting.values())
+
+def _fitting(query: CityQuery, places: Sequence[City], directory: CityDirectory) -> list[City]:
+    """The places the qualifiers fit, as known cities when they are, without repeats."""
+    fitting: dict[str, City] = {}
+    for place in places:
+        if query.matches(place):
+            city = directory.canonical(place)
+            fitting.setdefault(city.id, city)
+    return list(fitting.values())
 
 
 def _not_found(query: CityQuery, places: Sequence[City]) -> str:

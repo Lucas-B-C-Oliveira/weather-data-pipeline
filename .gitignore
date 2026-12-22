@@ -12,5 +12,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# The script's output: every run writes here. The sample the exercise asks for is in
+# docs/sample-output.
+output/
+
 # Local tools
 .serena/

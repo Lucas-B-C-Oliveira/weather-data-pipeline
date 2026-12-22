@@ -166,3 +166,12 @@ def test_never_guesses_between_known_namesakes_without_the_geocoder():
     assert collector.collect(["Springfield, Illinois"]).resolutions == [
         CityResolution("Springfield, Illinois", SPRINGFIELD_IL)
     ]
+
+
+def test_stops_geocoding_once_the_geocoder_is_unreachable():
+    geocoder = FakeGeocoder(down=True)
+
+    collection = WeatherCollector(FakeProvider(), geocoder).collect(["Lisbon", "Nairobi", "Quito"])
+
+    assert geocoder.searches == 1
+    assert [f.reason for f in collection.failures] == ["Could not reach the geocoder"] * 3

@@ -58,12 +58,36 @@ def test_never_retries_a_rejection(status):
     assert len(responses.calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (requests.ConnectionError("refused"), "connection failed"),
+        (requests.exceptions.ProxyError("refused"), "the proxy refused the connection"),
+        (requests.ConnectTimeout("slow"), "timed out"),
+        (requests.exceptions.SSLError("bad certificate"), "the TLS handshake failed"),
+    ],
+)
 @responses.activate
-def test_reports_an_unreachable_host():
+def test_reports_an_unreachable_host_in_a_few_words(failure, reason, caplog):
+    # requests' own text repeats the whole URL, query included: none of it reaches the reason.
+    failure.args = (f"HTTPSConnectionPool(host='api.example.com'): Max retries: {URL}?q=secret",)
+    responses.get(URL, body=failure)
+
+    with caplog.at_level(logging.INFO), pytest.raises(UpstreamUnavailableError) as raised:
+        client().get_json(URL, {"q": "secret"})
+
+    assert str(raised.value) == f"Could not reach api.example.com: {reason}"
+    assert "secret" not in caplog.text
+
+
+@responses.activate
+def test_says_how_many_retries_failed():
     responses.get(URL, body=requests.ConnectionError("refused"))
 
-    with pytest.raises(UpstreamUnavailableError, match="Could not reach"):
-        client().get_json(URL)
+    with pytest.raises(UpstreamUnavailableError) as raised:
+        client(max_retries=2).get_json(URL)
+
+    assert str(raised.value).endswith("connection failed (after 2 retries)")
 
 
 @responses.activate

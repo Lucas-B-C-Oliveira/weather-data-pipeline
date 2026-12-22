@@ -12,7 +12,8 @@ cd apps/api && uv run weather
 ```
 
 It prints the exercise's 10 cities, hottest first, and writes `apps/api/output/weather_data.csv`
-and a chart. Options: [The script](#use-it).
+and a chart. That folder is ignored by Git, so running the script never changes the repository; the
+sample output the exercise asks for is in [`docs/sample-output`](docs/sample-output). Options: [The script](#use-it).
 
 **Contents.** Every section opens on click.
 
@@ -333,9 +334,9 @@ All paths are under `apps/api/src/weather/`.
 | Export `weather_data.csv` | ✅ The example's six columns, same names and order, then `Observed At (UTC)` | `export/csv.py` |
 | `dotenv` | ✅ `python-dotenv` reads `WEATHER_*` settings from `.env`; the one secret, the database URL, has no default and is never logged | `config.py`, [`apps/api/.env.example`](apps/api/.env.example) |
 | Program: user input → retrieve → process and display → save CSV | ✅ `weather --cities Lisbon "New York"` | `cli.py` |
-| Submit the CSV | ✅ From a real run | [`apps/api/output/weather_data.csv`](apps/api/output/weather_data.csv) |
+| Submit the CSV | ✅ From a real run | [`docs/sample-output/weather_data.csv`](docs/sample-output/weather_data.csv) |
 | Comments and a README | ✅ | Code, this file, [apps/api](apps/api/README.md) |
-| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, `packages/charts`, [`output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png`](apps/api/output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png) |
+| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, `packages/charts`, [`docs/sample-output/weather-chart_2026-12-22_23-35-40_temperature-ranked-desc_a3k3ha.png`](docs/sample-output/weather-chart_2026-12-22_23-35-40_temperature-ranked-desc_a3k3ha.png) |
 | Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
 | Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
 
@@ -430,7 +431,7 @@ flowchart LR
 | **Cities by id, not by name** | Every city has its GeoNames id: two Springfields are two cities, in the database, the API, the CSV and the web app. A name is geocoded and the best match collected; the run records which place it became and the other places of that name. "Springfield, Illinois" or "Cambridge, US" picks one. A predefined name skips geocoding, and a geocoded place with a predefined id ("Moskva") is that city | `collect/cities.py`, `collect/collector.py` |
 | **Authentication** | The SDK takes any `requests` authentication (API key, bearer token) and has OAuth 2.0 built in: client credentials and refresh token, renewed before expiry and after a 401. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
 | **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
-| **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/collection-runs` |
+| **Observability, auditing** | One log line per outgoing call (method, URL, status, duration); a failure in a few words, never the full URL and query. The script prints outcomes, one line per failure reason with how many cities it hit. Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/collection-runs` |
 | **HTTP by the book** | Plural resources, `201` with `Location`, versioned paths (`/v1`), pagination. RFC 9457 errors: `400` malformed JSON, `413` body too large, `415` not JSON, `422` invalid fields (each one listed), `404`, `405` with `Allow`, `429` with `Retry-After`. `HEAD` wherever `GET`. OpenAPI 3.1 with examples, CORS | `api/` |
 | **Tested** | `pnpm test`: pytest for Python (no network; database tests on a real, throwaway PostgreSQL) and Vitest for the web app | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
 | **Security** | No secret in the repository: `.env` (git-ignored) holds the only one, generated on the first run; test databases have none. Every port listens on 127.0.0.1. Security headers and a Content Security Policy on the API and the web app; request bodies capped; parameterised SQL; non-root containers; the API reference's CDN script pinned and checked by hash (SRI). CI fails on any known vulnerability in a dependency | `api/security.py`, `apps/web/next.config.ts`, `.github/workflows/ci.yml` |

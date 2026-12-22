@@ -13,6 +13,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -59,6 +60,7 @@ class HttpClient:
     ) -> None:
         """`auth` plugs in any `requests` authentication (API key, bearer token, OAuth…)."""
         self._timeout_seconds = timeout_seconds
+        self._max_retries = retry.max_retries
         self._rate_limiter = (
             RateLimiter(max_requests_per_second) if max_requests_per_second else None
         )
@@ -94,8 +96,14 @@ class HttpClient:
         try:
             response = self._session.get(url, params=params, timeout=self._timeout_seconds)
         except requests.RequestException as error:
-            logger.warning("GET %s failed: %s", url, error)
-            raise UpstreamUnavailableError(f"Could not reach {url}: {error}") from error
+            # requests' own text repeats the full URL, query included, and the connection pool's
+            # internals: what failed, and where, is all a reader needs.
+            reason = f"Could not reach {urlsplit(url).netloc}: {_unreachable(error)}"
+            if self._max_retries:
+                reason += f" (after {self._max_retries} retries)"
+            # The per-call line, like a success's; raising is how the caller learns it failed.
+            logger.info("GET %s failed: %s", url, reason)
+            raise UpstreamUnavailableError(reason) from error
 
         elapsed_ms = round((time.perf_counter() - started) * 1000)
         logger.info("GET %s → %s in %d ms", response.url, response.status_code, elapsed_ms)
@@ -109,6 +117,21 @@ class HttpClient:
         except requests.JSONDecodeError as error:
             raise InvalidResponseError(f"{url} did not answer with JSON") from error
         return JsonResponse(body=body, headers=response.headers, url=response.url)
+
+
+def _unreachable(error: requests.RequestException) -> str:
+    """What kept the request from an answer, in a few words."""
+    match error:
+        case requests.exceptions.ProxyError():
+            return "the proxy refused the connection"
+        case requests.exceptions.SSLError():
+            return "the TLS handshake failed"
+        case requests.Timeout():
+            return "timed out"
+        case requests.ConnectionError():
+            return "connection failed"
+        case _:
+            return type(error).__name__
 
 
 def _describe(url: str, response: requests.Response) -> str:
