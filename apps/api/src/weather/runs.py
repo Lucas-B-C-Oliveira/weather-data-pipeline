@@ -4,10 +4,10 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from uuid import uuid7
 
-from weather.cities import DEFAULT_CITIES
-from weather.collector import WeatherCollector
+from weather.collect.cities import DEFAULT_CITIES
+from weather.collect.collector import WeatherCollector
 from weather.models import CollectionRun
-from weather.repository import WeatherRepository
+from weather.storage.repository import WeatherRepository
 
 
 def utc_now() -> datetime:

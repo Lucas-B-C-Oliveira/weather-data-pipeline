@@ -2,7 +2,7 @@ import pytest
 import requests
 import responses
 
-from weather.connectors.http import USER_AGENT, JsonHttpClient
+from weather.collect.connectors.http import USER_AGENT, JsonHttpClient
 from weather.errors import ConnectorError
 
 URL = "https://api.example.com/data"

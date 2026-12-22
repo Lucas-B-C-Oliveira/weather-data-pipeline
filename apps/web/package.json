@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node ../../scripts/dev.mjs web",
+    "dev": "node ../../scripts/compose.mjs up --build --watch web",
     "build": "next build",
     "start": "next start",
     "lint": "biome check",

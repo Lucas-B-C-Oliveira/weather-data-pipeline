@@ -2,8 +2,8 @@ import pandas as pd
 import pytest
 from matplotlib.colors import to_hex
 
-from weather.charts import bar_colors
-from weather.report import Metric
+from weather.export.charts import bar_colors
+from weather.process.report import Metric
 
 
 @pytest.mark.parametrize(

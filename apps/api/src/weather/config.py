@@ -13,3 +13,7 @@ class Settings(BaseSettings):
     )
     request_timeout_seconds: PositiveFloat = 10
     max_retries: NonNegativeInt = 3
+    cors_origins: list[str] = Field(
+        default=["*"],
+        description="Browser origins allowed to call the API. Open by default: it has no auth.",
+    )

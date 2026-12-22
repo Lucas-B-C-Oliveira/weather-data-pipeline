@@ -5,17 +5,18 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, RedirectResponse
 from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
 
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.routes import cities, health, readings, runs, weather
-from weather.collector import WeatherCollector
+from weather.collect.collector import WeatherCollector
+from weather.collect.connectors.http import JsonHttpClient
+from weather.collect.connectors.open_meteo import OpenMeteoGeocoder, OpenMeteoWeatherProvider
 from weather.config import Settings
-from weather.connectors.http import JsonHttpClient
-from weather.connectors.open_meteo import OpenMeteoGeocoder, OpenMeteoWeatherProvider
-from weather.repository import PostgresWeatherRepository, create_pool
+from weather.storage.repository import PostgresWeatherRepository, create_pool
 
 DESCRIPTION = """
 Collects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it
@@ -56,7 +57,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         geocoder = OpenMeteoGeocoder(http_client)
         with create_pool(settings.database_url) as pool:
             repository = PostgresWeatherRepository(pool)
-            repository.create_schema()
             app.state.repository = repository
             app.state.geocoder = geocoder
             app.state.collector = WeatherCollector(
@@ -79,6 +79,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
     )
     install_problem_handlers(app)
+    # Browser apps on other origins can call the API; `Location` stays readable after a POST.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+        expose_headers=["Location"],
+    )
     for module in (runs, weather, readings, cities, health):
         app.include_router(module.router)
 

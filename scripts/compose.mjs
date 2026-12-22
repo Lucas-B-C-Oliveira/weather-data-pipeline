@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * Starts the Docker services with hot reload, on host ports that are free on this machine.
+ * Runs `docker compose` with host ports that are free on this machine.
  *
- *   node scripts/dev.mjs            every service
- *   node scripts/dev.mjs api        the API and what it depends on
+ *   node scripts/compose.mjs up --build --watch        every service (pnpm dev)
+ *   node scripts/compose.mjs up --build --watch api    the API and what it depends on
+ *   node scripts/compose.mjs run --rm migrate          the migrations (pnpm db:migrate)
  *
  * Each service tries its usual port first and moves to the next free one. A service that is
- * already running keeps its port. A port set in the environment (WEB_PORT=4000) always wins.
+ * already running keeps its port, so it is never recreated. A port set in the environment
+ * (WEB_PORT=4000) always wins.
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -88,7 +90,7 @@ console.log();
 
 const compose = spawn(
   "docker",
-  ["compose", "up", "--build", "--watch", ...process.argv.slice(2)],
+  ["compose", ...process.argv.slice(2)],
   { cwd: ROOT, stdio: "inherit", env: { ...process.env, ...ports } },
 );
 compose.on("exit", (code) => process.exit(code ?? 0));

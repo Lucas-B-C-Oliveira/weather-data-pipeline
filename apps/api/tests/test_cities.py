@@ -1,6 +1,6 @@
 import pytest
 
-from weather.cities import DEFAULT_CITIES, CityDirectory, distance_km
+from weather.collect.cities import DEFAULT_CITIES, CityDirectory, distance_km
 from weather.models import City
 
 PARIS = City("Paris", 48.8566, 2.3522, "FR")

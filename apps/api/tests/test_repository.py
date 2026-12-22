@@ -12,7 +12,8 @@ import pytest
 
 from tests.conftest import LONDON, OBSERVED_AT, TOKYO, reading
 from weather.models import CityFailure, CollectionRun
-from weather.repository import PostgresWeatherRepository, create_pool
+from weather.storage.migrate import downgrade_database, upgrade_database
+from weather.storage.repository import PostgresWeatherRepository, create_pool
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -26,11 +27,9 @@ pytestmark = [
 def repository() -> Iterator[PostgresWeatherRepository]:
     assert DATABASE_URL
     with create_pool(DATABASE_URL) as pool:
-        with pool.connection() as connection:
-            connection.execute("DROP TABLE IF EXISTS weather_readings, collection_runs")
-        repository = PostgresWeatherRepository(pool)
-        repository.create_schema()
-        yield repository
+        downgrade_database(DATABASE_URL)
+        upgrade_database(DATABASE_URL)
+        yield PostgresWeatherRepository(pool)
 
 
 def make_run(failures: list[CityFailure] | None = None, offset_minutes: int = 0) -> CollectionRun:
@@ -92,3 +91,12 @@ def test_lists_known_cities_with_their_latest_coordinates(repository):
     repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3), reading(LONDON, 12, 70, 4)])
 
     assert {city.name for city in repository.known_cities()} == {"Tokyo", "London"}
+
+
+def test_migrations_apply_and_roll_back_cleanly(repository):
+    assert DATABASE_URL
+    downgrade_database(DATABASE_URL)
+    upgrade_database(DATABASE_URL)
+
+    repository.ping()
+    assert repository.known_cities() == []

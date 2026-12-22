@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query
 from weather.api.dependencies import GeocoderDep
 from weather.api.problems import problem_response
 from weather.api.schemas import Location
-from weather.cities import DEFAULT_CITIES
+from weather.collect.cities import DEFAULT_CITIES
 from weather.models import City
 
 router = APIRouter(prefix="/v1", tags=["Cities"])

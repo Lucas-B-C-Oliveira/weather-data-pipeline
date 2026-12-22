@@ -12,14 +12,13 @@ import argparse
 import logging
 from pathlib import Path
 
-from weather.charts import render_bar_chart
-from weather.collector import WeatherCollector
+from weather.collect.collector import WeatherCollector
+from weather.collect.connectors.http import JsonHttpClient
+from weather.collect.connectors.open_meteo import OpenMeteoGeocoder, OpenMeteoWeatherProvider
 from weather.config import Settings
-from weather.connectors.http import JsonHttpClient
-from weather.connectors.open_meteo import OpenMeteoGeocoder, OpenMeteoWeatherProvider
-from weather.report import CSV_HEADERS, Metric, build_report, rank_cities, to_csv
-
-CSV_FILENAME = "weather_data.csv"
+from weather.export.charts import render_bar_chart
+from weather.export.csv import CSV_FILENAME, CSV_HEADERS, to_csv
+from weather.process.report import Metric, build_report, rank_cities
 
 logger = logging.getLogger("weather")
 

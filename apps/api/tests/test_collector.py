@@ -1,7 +1,7 @@
 from tests.conftest import LISBON, TOKYO, reading
 from tests.fakes import FakeGeocoder, FakeProvider
-from weather.cities import DEFAULT_CITIES
-from weather.collector import WeatherCollector
+from weather.collect.cities import DEFAULT_CITIES
+from weather.collect.collector import WeatherCollector
 from weather.models import City, CityFailure
 
 

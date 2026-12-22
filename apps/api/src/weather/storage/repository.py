@@ -3,7 +3,6 @@
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
-from importlib.resources import files
 from typing import Any, LiteralString, Protocol
 from uuid import UUID
 
@@ -114,12 +113,6 @@ type DictConnection = Connection[dict[str, Any]]
 class PostgresWeatherRepository:
     def __init__(self, pool: ConnectionPool[DictConnection]) -> None:
         self._pool = pool
-
-    def create_schema(self) -> None:
-        # Bytes: psycopg accepts only literal strings as queries, and this is a trusted file.
-        schema = files("weather").joinpath("schema.sql").read_bytes()
-        with self._connect() as connection:
-            connection.execute(schema)
 
     def save_run(self, run: CollectionRun, readings: Sequence[WeatherReading]) -> None:
         with self._connect() as connection, connection.cursor() as cursor:

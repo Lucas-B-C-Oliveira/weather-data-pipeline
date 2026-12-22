@@ -4,8 +4,8 @@ import pytest
 
 from tests.conftest import TOKYO, reading
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
-from weather.cities import DEFAULT_CITIES
-from weather.collector import WeatherCollector
+from weather.collect.cities import DEFAULT_CITIES
+from weather.collect.collector import WeatherCollector
 from weather.models import RunStatus
 from weather.runs import execute_run
 

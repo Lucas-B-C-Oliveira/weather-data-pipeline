@@ -50,7 +50,7 @@ The committed [`output/weather_data.csv`](output/weather_data.csv) and
 | `GET /v1/runs/{id}` | One collection: status, counts and every failed city with its reason |
 | `GET /v1/weather` | Latest reading of each city, ranked by `sort_by` and `order`, optionally `limit`ed |
 | `GET /v1/weather.csv` | The same ranking as `weather_data.csv` |
-| `GET /v1/weather/charts/{metric}.png` | Bar chart of `temperature`, `humidity` or `wind_speed` |
+| `GET /v1/weather/charts/{metric}.{png,svg}` | Bar chart of `temperature`, `humidity` or `wind_speed`, as an image or a plot |
 | `GET /v1/readings` | Every stored reading, newest first, paginated, filterable by `city` |
 | `GET /v1/cities` | The 10 predefined cities |
 | `GET /v1/locations?name=` | Coordinates of any city, from Open-Meteo geocoding |
@@ -68,41 +68,35 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problems (`applica
 
 ```
 src/weather/
-├── connectors/      Adapters to external APIs
-│   ├── base.py        the ports: WeatherProvider, Geocoder
-│   ├── http.py        shared HTTP client: timeout, retries with backoff, error translation
-│   └── open_meteo.py  Open-Meteo adapters and the contract their responses must meet
-├── collector.py     city names → coordinates → readings, every problem reported per city
-├── report.py        pandas: °F, mph, ranking, CSV
-├── charts.py        matplotlib charts
-├── repository.py    PostgreSQL storage (schema in schema.sql)
-├── runs.py          one collection, persisted with its audit record
-├── api/             FastAPI: routes, schemas, problem details
-└── cli.py           the exercise's script
+├── collect/            1. Collect: city names → coordinates → current weather
+│   ├── connectors/        adapters to external APIs, behind ports
+│   │   ├── base.py          the ports: WeatherProvider, Geocoder
+│   │   ├── http.py          shared HTTP client: timeout, retries with backoff, Retry-After
+│   │   └── open_meteo.py    Open-Meteo adapters and the contract their responses must meet
+│   ├── cities.py          the exercise's 10 cities; known-city lookup by name or distance
+│   └── collector.py       resolves cities and collects them; every problem becomes a failure
+├── process/report.py   2. Process: pandas DataFrame, °F and mph, ranking
+├── export/             3. Export: csv.py (weather_data.csv), charts.py (matplotlib PNG/SVG)
+├── storage/            PostgreSQL: repository.py (raw SQL), migrations/ (Alembic)
+├── runs.py             a collection, stored with its audit record
+├── api/                FastAPI: routes, schemas, RFC 9457 errors, OpenAPI
+└── cli.py              the exercise's script
 ```
 
-- **Adapters behind ports.** The collector depends on `WeatherProvider` and `Geocoder`, not on
-  Open-Meteo. Another provider is one new class; nothing else changes.
-- **One request for every city.** Open-Meteo accepts many coordinates per call, which spares its
-  rate limit.
-- **Retries only what can recover.** 429 and 5xx are retried with exponential backoff, honouring
-  `Retry-After`. Other errors fail at once, with the API's own message.
-- **Responses are validated, units included.** If Open-Meteo changes a field, a value or a unit,
-  that city is reported as failed instead of exported wrong.
-- **One bad city never sinks a run.** Unknown names, invalid data and outages become `failures` on
-  the run, so its status says `succeeded`, `partial` or `failed`.
-- **Idempotent storage.** Readings are keyed by city and observation time: collecting twice in the
-  same 15-minute window updates instead of duplicating.
+The script runs collect → process → export. The API adds storage in between, so it can serve the
+latest reading of every city ever collected.
 
 ## Development
 
 ```bash
 uv sync
-uv run pytest            # database tests run when TEST_DATABASE_URL is set
+uv run pytest                     # database tests run when TEST_DATABASE_URL is set
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
-pnpm openapi             # regenerate openapi.json after changing the API
+uv run alembic upgrade head       # apply migrations to WEATHER_DATABASE_URL
+uv run alembic revision -m "..."  # new migration in src/weather/storage/migrations/versions
+pnpm openapi                      # regenerate openapi.json after changing the API
 ```
 
 Tests never touch the network. Settings (`WEATHER_DATABASE_URL`, `WEATHER_REQUEST_TIMEOUT_SECONDS`,
-`WEATHER_MAX_RETRIES`) are read from the environment or a `.env` file.
+`WEATHER_MAX_RETRIES`, `WEATHER_CORS_ORIGINS`) come from the environment or a `.env` file.

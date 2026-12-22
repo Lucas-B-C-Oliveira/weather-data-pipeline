@@ -1,4 +1,4 @@
-"""Data processing with pandas: the report table, unit conversions, ranking and CSV export."""
+"""Data processing with pandas: the report table, unit conversions and ranking."""
 
 from collections.abc import Sequence
 from enum import StrEnum
@@ -22,16 +22,6 @@ REPORT_COLUMNS = [
     "wind_speed_mph",
 ]
 
-# The CSV keeps exactly the columns and headers of the exercise's example output.
-CSV_HEADERS = {
-    "city": "City",
-    "temperature_celsius": "Temperature (C)",
-    "temperature_fahrenheit": "Temperature (F)",
-    "humidity_percent": "Humidity (%)",
-    "wind_speed_mps": "Wind Speed (m/s)",
-    "wind_speed_mph": "Wind Speed (mph)",
-}
-
 
 class Metric(StrEnum):
     """What cities can be ranked and charted by."""
@@ -46,8 +36,14 @@ class Metric(StrEnum):
 
     @property
     def label(self) -> str:
-        return CSV_HEADERS[self.column]
+        return _METRIC_LABELS[self]
 
+
+_METRIC_LABELS = {
+    Metric.TEMPERATURE: "Temperature (C)",
+    Metric.HUMIDITY: "Humidity (%)",
+    Metric.WIND_SPEED: "Wind Speed (m/s)",
+}
 
 _METRIC_COLUMNS = {
     Metric.TEMPERATURE: "temperature_celsius",
@@ -102,8 +98,3 @@ def rank_cities(
         ranked = ranked.head(limit)
     ranked.insert(0, "rank", range(1, len(ranked) + 1))
     return ranked
-
-
-def to_csv(report: pd.DataFrame) -> str:
-    """The report in the exercise's CSV format."""
-    return report[list(CSV_HEADERS)].rename(columns=CSV_HEADERS).to_csv(index=False)

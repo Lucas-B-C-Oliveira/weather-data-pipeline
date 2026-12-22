@@ -4,8 +4,8 @@ import pytest
 import responses
 
 from tests.conftest import LONDON, OBSERVED_AT, TOKYO
-from weather.connectors.http import JsonHttpClient
-from weather.connectors.open_meteo import (
+from weather.collect.connectors.http import JsonHttpClient
+from weather.collect.connectors.open_meteo import (
     FORECAST_URL,
     GEOCODING_URL,
     OpenMeteoGeocoder,

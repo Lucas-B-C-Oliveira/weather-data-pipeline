@@ -3,12 +3,14 @@
   "private": true,
   "description": "Weather API (Python). These scripts let Turborepo run it like any other workspace.",
   "scripts": {
-    "dev": "node ../../scripts/dev.mjs api",
+    "dev": "node ../../scripts/compose.mjs up --build --watch api",
     "collect": "uv run weather",
     "lint": "uv run ruff check . && uv run ruff format --check .",
     "format": "uv run ruff format . && uv run ruff check --fix .",
     "typecheck": "uv run mypy",
     "test": "uv run pytest",
-    "openapi": "uv run python -m weather.api.openapi > openapi.json"
+    "openapi": "uv run python -m weather.api.openapi > openapi.json",
+    "db:migrate": "uv run alembic upgrade head",
+    "db:revision": "uv run alembic revision -m"
   }
 }

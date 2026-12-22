@@ -24,7 +24,7 @@ CMD ["uvicorn", "--factory", "weather.api.app:create_app", "--host", "0.0.0.0", 
 FROM base AS runtime
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
-COPY README.md ./
+COPY README.md alembic.ini ./
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-editable
 USER nobody

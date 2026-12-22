@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query
 
 from weather.api.dependencies import Repository
 from weather.api.schemas import Reading, ReadingPage
-from weather.report import build_report
+from weather.process.report import build_report
 
 router = APIRouter(prefix="/v1/readings", tags=["Readings"])
 

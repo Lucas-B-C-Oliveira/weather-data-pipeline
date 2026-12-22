@@ -6,8 +6,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "node scripts/dev.mjs",
+    "dev": "node scripts/compose.mjs up --build --watch",
     "down": "docker compose down",
+    "db:migrate": "node scripts/compose.mjs run --rm migrate",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",

@@ -2,7 +2,8 @@ import pandas as pd
 import pytest
 
 from tests.conftest import TOKYO, reading
-from weather.report import Metric, build_report, rank_cities, to_csv
+from weather.export.csv import to_csv
+from weather.process.report import Metric, build_report, rank_cities
 
 
 def test_converts_units_like_the_exercise_example(readings):

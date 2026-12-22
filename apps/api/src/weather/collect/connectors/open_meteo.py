@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from weather.connectors.http import JsonHttpClient
+from weather.collect.connectors.http import JsonHttpClient
 from weather.errors import ConnectorError
 from weather.models import City, CityFailure, Collection, WeatherReading
 

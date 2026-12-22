@@ -8,7 +8,7 @@ from tests.conftest import LISBON, LONDON, NEW_YORK, OBSERVED_AT, TOKYO, reading
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
 from weather.api.app import create_app
 from weather.api.dependencies import get_collector, get_geocoder, get_repository
-from weather.collector import WeatherCollector
+from weather.collect.collector import WeatherCollector
 from weather.models import CityFailure, CollectionRun
 
 
@@ -222,3 +222,13 @@ def test_serves_the_scalar_reference(client):
     assert response.status_code == 200
     assert "@scalar/api-reference" in response.text
     assert client.get("/redoc").status_code == 404
+
+
+def test_allows_browser_apps_on_other_origins(client):
+    response = client.options(
+        "/v1/runs",
+        headers={"Origin": "https://example.com", "Access-Control-Request-Method": "POST"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "*"

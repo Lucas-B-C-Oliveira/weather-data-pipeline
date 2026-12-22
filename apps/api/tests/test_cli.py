@@ -2,7 +2,7 @@ import responses
 
 from tests.test_open_meteo import forecast
 from weather.cli import main
-from weather.connectors.open_meteo import FORECAST_URL, GEOCODING_URL
+from weather.collect.connectors.open_meteo import FORECAST_URL, GEOCODING_URL
 
 
 @responses.activate

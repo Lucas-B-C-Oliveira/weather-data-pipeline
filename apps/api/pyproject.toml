@@ -5,6 +5,7 @@ description = "Collects current weather from Open-Meteo, processes it with panda
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.16",
     "fastapi>=0.168",
     "matplotlib>=3.11",
     "pandas>=3.1",
@@ -13,6 +14,7 @@ dependencies = [
     "pydantic-settings>=2.16",
     "requests>=2.34",
     "scalar-fastapi>=1.15",
+    "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.58",
 ]
 
@@ -50,6 +52,8 @@ select = ["E", "F", "I", "B", "UP", "SIM", "N", "RUF", "PL", "PT", "S", "FAST"]
 strict = true
 packages = ["weather"]
 mypy_path = "src"
+# Alembic loads migrations by path; their file names are not importable module names.
+exclude = ["src/weather/storage/migrations/"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

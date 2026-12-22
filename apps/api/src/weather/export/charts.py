@@ -7,7 +7,7 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.figure import Figure
 
-from weather.report import Metric
+from weather.process.report import Metric
 
 BACKGROUND = "#0c1020"
 TEXT_COLOR = "#e9edf7"
