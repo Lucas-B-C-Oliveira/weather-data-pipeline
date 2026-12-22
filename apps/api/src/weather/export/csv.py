@@ -5,7 +5,13 @@ from dataclasses import asdict
 
 import pandas as pd
 
-from weather.process.report import ReportRow, TemperatureUnit, Units, WindSpeedUnit
+from weather.process.report import (
+    ReportRow,
+    TemperatureUnit,
+    Units,
+    WindSpeedUnit,
+    display_names,
+)
 
 CSV_FILENAME = "weather_data.csv"
 
@@ -47,4 +53,6 @@ def to_text_table(rows: Sequence[ReportRow]) -> str:
 
 def _exercise_table(rows: Sequence[ReportRow]) -> pd.DataFrame:
     table = pd.DataFrame([asdict(row) for row in rows], columns=list(CSV_HEADERS))
+    # Namesakes get their region and country, so two Springfields never read as one.
+    table["city"] = display_names(rows)
     return table.rename(columns=CSV_HEADERS)

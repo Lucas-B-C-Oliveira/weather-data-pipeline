@@ -6,6 +6,7 @@ import { ChartFigure } from "@/components/weather/chart-figure";
 import { FreshnessBadge } from "@/components/weather/freshness-badge";
 import { QualityFlag } from "@/components/weather/quality-flag";
 import type { Metric, Order, RankedReading } from "@/lib/api/client";
+import { placeOf, qualifier } from "@/lib/cities";
 import { flag, formatNumber } from "@/lib/format";
 import { barLengths, cityHref, METRICS, type Ranking, rankingHref } from "@/lib/ranking";
 import { thermalColor } from "@/lib/thermal";
@@ -25,12 +26,14 @@ export async function RankingTable({
   collected,
 }: {
   ranking: Ranking;
-  /** Cities of the collection that just ran, lower-cased: they are highlighted. */
+  /** Cities of the collection that just ran, by id or lower-cased name: they are highlighted. */
   collected: Set<string>;
 }) {
   await connection();
   const [readings, units] = await Promise.all([getWeather(ranking), getUnits()]);
-  const firstCollected = readings.find((r) => collected.has(r.city.toLowerCase()))?.city;
+  const wasCollected = (r: RankedReading) =>
+    collected.has(r.city_id) || collected.has(r.city.toLowerCase());
+  const firstCollected = readings.find(wasCollected)?.city_id;
   const metric = METRICS[ranking.sort];
   const lengths = barLengths(readings.map(metric.value));
   const others = (Object.keys(METRICS) as Metric[]).filter((m) => m !== ranking.sort);
@@ -87,10 +90,11 @@ export async function RankingTable({
           </thead>
           <tbody>
             {readings.map((reading, index) => {
-              const justCollected = collected.has(reading.city.toLowerCase());
+              const justCollected = wasCollected(reading);
+              const place = qualifier(placeOf(reading));
               return (
                 <tr
-                  key={reading.city}
+                  key={reading.city_id}
                   className={cn(
                     "transition-colors duration-700",
                     justCollected && "bg-secondary/70",
@@ -100,14 +104,21 @@ export async function RankingTable({
                   <Td>
                     <div className="flex flex-wrap items-center gap-x-2 font-medium">
                       <Link
-                        href={cityHref(reading.city)}
+                        href={cityHref(reading.city_id)}
                         className="whitespace-nowrap underline-offset-4 hover:underline focus-visible:underline"
                       >
                         <span aria-hidden className="mr-2">
                           {flag(reading.country_code)}
                         </span>
                         {reading.city}
+                        {/* A name alone does not say which Springfield: the place always shows. */}
+                        {place && <span className="sr-only">, {place}</span>}
                       </Link>
+                      {place && (
+                        <span aria-hidden className="text-xs font-normal text-muted-foreground">
+                          {place}
+                        </span>
+                      )}
                       <QualityFlag quality={reading.quality} />
                       {justCollected && (
                         <span className="text-xs font-normal text-status-succeeded">
@@ -118,7 +129,7 @@ export async function RankingTable({
                     <p className="mt-0.5 text-xs text-muted-foreground sm:hidden">
                       {others.map((m) => valueParts(reading, m, units).primary).join(" · ")}
                     </p>
-                    {reading.city === firstCollected && <ScrollIntoView />}
+                    {reading.city_id === firstCollected && <ScrollIntoView />}
                   </Td>
                   <Td className="hidden w-[30%] sm:table-cell">
                     <div

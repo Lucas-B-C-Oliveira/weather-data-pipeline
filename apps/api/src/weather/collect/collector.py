@@ -1,12 +1,17 @@
-"""Collection: turn city names into coordinates, then fetch their current weather."""
+"""Collection: turn requested names into places, then fetch their current weather."""
 
 from collections.abc import Callable, Iterable, Sequence
 
 from connector_sdk import ConnectorError
 
-from weather.collect.cities import DEFAULT_CITIES, CityDirectory
+from weather.collect.cities import DEFAULT_CITIES, CityDirectory, CityQuery, normalize
 from weather.collect.ports import Geocoder, WeatherProvider
-from weather.models import City, CityFailure, Collection
+from weather.models import City, CityFailure, CityResolution, Collection
+
+# Places asked of the geocoder per name: enough for a qualifier ("Springfield, Oregon") to find its
+# place among namesakes, and for the alternatives shown with the chosen one.
+CANDIDATES = 10
+MAX_ALTERNATIVES = 4
 
 
 class WeatherCollector:
@@ -20,6 +25,7 @@ class WeatherCollector:
         self._provider = provider
         self._geocoder = geocoder
         self._known_cities = known_cities
+        self._searches: dict[tuple[str, str | None], list[City]] = {}
 
     def collect(self, city_names: Sequence[str] = ()) -> Collection:
         """Collect the named cities, or the predefined ones when no name is given.
@@ -27,40 +33,95 @@ class WeatherCollector:
         Never raises for a bad city or an unavailable API: every problem becomes a failure, so the
         caller always gets a complete account of what happened.
         """
-        cities, failures = self._resolve(city_names) if city_names else (list(DEFAULT_CITIES), [])
+        if city_names:
+            resolutions, failures = self._resolve(city_names)
+        else:
+            resolutions, failures = [CityResolution(c.name, c) for c in DEFAULT_CITIES], []
+        # One place requested twice ("Tokyo", "tokyo") is collected once.
+        cities: dict[str, City] = {}
+        for resolution in resolutions:
+            cities.setdefault(resolution.city.id, resolution.city)
+        return self._fetch(list(cities.values()), failures, resolutions)
+
+    def _fetch(
+        self, cities: list[City], failures: list[CityFailure], resolutions: list[CityResolution]
+    ) -> Collection:
         if not cities:
-            return Collection(failures=failures)
+            return Collection(failures=failures, resolutions=resolutions)
 
         try:
             collection = self._provider.fetch_current(cities)
         except ConnectorError as error:
             return Collection(
-                failures=[*failures, *(CityFailure(c.name, str(error)) for c in cities)]
+                failures=[*failures, *(CityFailure(c.label, str(error)) for c in cities)],
+                resolutions=resolutions,
             )
-        return Collection(collection.readings, [*failures, *collection.failures])
+        return Collection(collection.readings, [*failures, *collection.failures], resolutions)
 
-    def _resolve(self, names: Sequence[str]) -> tuple[list[City], list[CityFailure]]:
-        """Find each city's coordinates, reusing a known city whenever it is the same one.
-
-        A name already known (predefined or collected before) needs no geocoding. A geocoded place
-        that is a known city under another name, such as "Moskva", becomes that city.
-        """
+    def _resolve(self, names: Sequence[str]) -> tuple[list[CityResolution], list[CityFailure]]:
         directory = CityDirectory([*DEFAULT_CITIES, *self._known_cities()])
-        cities: dict[str, City] = {}
+        # One geocoding per name and country in a run: "Springfield" and "Springfield, Ohio"
+        # share it.
+        self._searches = {}
+        resolutions: list[CityResolution] = []
         failures: list[CityFailure] = []
         for name in names:
-            try:
-                city = directory.find(name) or self._locate(name, directory)
-            except ConnectorError as error:
-                failures.append(CityFailure(name, str(error)))
-                continue
-            if city is None:
-                failures.append(CityFailure(name, "City not found"))
-                continue
-            # Keyed by the resolved name, so "tokyo" and "Tokyo" are collected once.
-            cities.setdefault(city.name, city)
-        return list(cities.values()), failures
+            outcome = self._resolve_one(CityQuery.parse(name), directory)
+            if isinstance(outcome, CityResolution):
+                resolutions.append(outcome)
+            else:
+                failures.append(outcome)
+        return resolutions, failures
 
-    def _locate(self, name: str, directory: CityDirectory) -> City | None:
-        matches = self._geocoder.search(name, limit=1)
-        return directory.same_place_as(matches[0]) if matches else None
+    def _resolve_one(
+        self, query: CityQuery, directory: CityDirectory
+    ) -> CityResolution | CityFailure:
+        """The best place for the query, and the others it could mean.
+
+        A predefined name needs no geocoding. Any other is geocoded, and the qualifiers pick among
+        the matches; without them the geocoder's best match wins and the rest are alternatives.
+        """
+        if city := directory.predefined(query):
+            return CityResolution(query.text, city)
+        try:
+            places = self._search(query.name)
+            candidates = self._fitting(query, places, directory)
+            # A namesake beyond the first matches: search its country only. Not at first, as "IL" or
+            # "CA" may be a state ("Springfield, IL") rather than Israel or Canada.
+            if not candidates and query.country_code:
+                in_country = self._search(query.name, query.country_code)
+                candidates = self._fitting(query, in_country, directory)
+        except ConnectorError as error:
+            # Without the geocoder, a city collected before can still be collected, if one fits.
+            known = directory.known(query)
+            if len(known) == 1:
+                return CityResolution(query.text, known[0])
+            return CityFailure(query.text, str(error))
+
+        if not candidates:
+            return CityFailure(query.text, _not_found(query, places))
+        chosen, *others = candidates
+        return CityResolution(query.text, chosen, tuple(others[:MAX_ALTERNATIVES]))
+
+    def _search(self, name: str, country_code: str | None = None) -> list[City]:
+        key = (normalize(name), country_code)
+        if key not in self._searches:
+            self._searches[key] = self._geocoder.search(name, CANDIDATES, country_code)
+        return self._searches[key]
+
+    @staticmethod
+    def _fitting(query: CityQuery, places: Sequence[City], directory: CityDirectory) -> list[City]:
+        """The places the qualifiers fit, as known cities when they are, without repeats."""
+        fitting: dict[str, City] = {}
+        for place in places:
+            if query.matches(place):
+                city = directory.canonical(place)
+                fitting.setdefault(city.id, city)
+        return list(fitting.values())
+
+
+def _not_found(query: CityQuery, places: Sequence[City]) -> str:
+    if not places:
+        return "City not found"
+    found = "; ".join(place.label for place in places[:3])
+    return f"No {query.name} in {', '.join(query.qualifiers)}. Found: {found}"

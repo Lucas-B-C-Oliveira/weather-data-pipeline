@@ -54,14 +54,26 @@ export async function getRecentCollectionRuns(limit = 6): Promise<CollectionRun[
   return page.items;
 }
 
-/** The last day of readings of one city (one per 15-minute window), newest first. */
-export async function getCityHistory(city: string): Promise<Reading[]> {
+/** The last day of readings of one city (one per 15-minute window), newest first. By id: a name may
+ * belong to several cities. */
+export async function getCityHistory(cityId: string): Promise<Reading[]> {
   "use cache";
   cacheTag(WEATHER_TAG);
   cacheLife(WEATHER_CACHE);
   const ONE_DAY_OF_WINDOWS = 96;
   const page = await request(() =>
-    api.GET("/v1/readings", { params: { query: { city: [city], limit: ONE_DAY_OF_WINDOWS } } }),
+    api.GET("/v1/readings", {
+      params: { query: { city_id: [cityId], limit: ONE_DAY_OF_WINDOWS } },
+    }),
   );
   return page.items;
+}
+
+/** The ids of the known cities with this name (any case): one, several namesakes, or none. */
+export async function getCityIdsNamed(name: string): Promise<string[]> {
+  "use cache";
+  cacheTag(WEATHER_TAG);
+  cacheLife(WEATHER_CACHE);
+  const cities = await request(() => api.GET("/v1/cities"));
+  return cities.filter((c) => c.name.toLowerCase() === name.toLowerCase()).map((c) => c.id);
 }

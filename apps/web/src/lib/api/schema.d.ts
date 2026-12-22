@@ -131,6 +131,8 @@ export interface paths {
         /**
          * List the reading history, newest first
          * @description Every reading ever stored, one per city and 15-minute window. Paginate with `offset`.
+         *
+         *     `city` matches every namesake; `city_id` picks one city.
          */
         get: operations["list_readings"];
         put?: never;
@@ -150,7 +152,7 @@ export interface paths {
         };
         /**
          * List every known city
-         * @description The predefined cities and every city collected before, by name.
+         * @description The predefined cities and every city collected before, by name, namesakes apart.
          *
          *     `predefined` marks the 10 cities a run collects when it names none.
          */
@@ -194,7 +196,8 @@ export interface paths {
          * Find a city's coordinates by name
          * @description Places matching the name, best match first, from Open-Meteo's geocoding API.
          *
-         *     A run uses the first match, so this shows what a name will resolve to before collecting it.
+         *     A run collects the first match, so this shows what a name will resolve to, and how to name the
+         *     others (`"Springfield, Illinois"`), before collecting it.
          */
         get: operations["search_locations"];
         put?: never;
@@ -235,24 +238,42 @@ export interface components {
         /** City */
         City: {
             /**
+             * Id
+             * @description The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.
+             * @example geonames:4250542
+             */
+            id: string;
+            /**
              * Name
-             * @example Lisbon
+             * @example Springfield
              */
             name: string;
             /**
+             * Region
+             * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
+             * @example Illinois
+             */
+            region: string | null;
+            /**
+             * Country
+             * @description Country name, when known.
+             * @example United States
+             */
+            country: string | null;
+            /**
              * Country Code
              * @description ISO 3166-1 alpha-2 code, when known.
-             * @example PT
+             * @example US
              */
             country_code: string | null;
             /**
              * Latitude
-             * @example 38.71667
+             * @example 39.80172
              */
             latitude: number;
             /**
              * Longitude
-             * @example -9.13333
+             * @example -89.64371
              */
             longitude: number;
             /**
@@ -274,6 +295,25 @@ export interface components {
              * @example City not found
              */
             reason: string;
+        };
+        /**
+         * CityResolution
+         * @description Which place a requested name became, and the others it could have meant.
+         */
+        CityResolution: {
+            /**
+             * Query
+             * @description The name as requested.
+             * @example Springfield
+             */
+            query: string;
+            /** @description The place collected: the best match for `query`. */
+            city: components["schemas"]["Location"];
+            /**
+             * Alternatives
+             * @description Other places with that name, best match first. To collect one, name it with its region or country: `"Springfield, Illinois"`, `"Springfield, US"`.
+             */
+            alternatives: components["schemas"]["Location"][];
         };
         /**
          * CollectionRun
@@ -308,6 +348,11 @@ export interface components {
              * @description Every city not collected, and why.
              */
             failures: components["schemas"]["CityFailure"][];
+            /**
+             * Resolutions
+             * @description Which place each requested name became, in request order. A failed city is named in `failures` by its request (not found) or by its full name (no weather).
+             */
+            resolutions: components["schemas"]["CityResolution"][];
             /**
              * Started At
              * Format: date-time
@@ -353,11 +398,11 @@ export interface components {
         CollectionRunRequest: {
             /**
              * Cities
-             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.
+             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and the best match is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.
              * @example [
              *       "Tokyo",
              *       "Lisbon",
-             *       "Buenos Aires"
+             *       "Springfield, Illinois"
              *     ]
              */
             cities?: string[];
@@ -386,24 +431,42 @@ export interface components {
         /** Location */
         Location: {
             /**
+             * Id
+             * @description The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.
+             * @example geonames:4250542
+             */
+            id: string;
+            /**
              * Name
-             * @example Lisbon
+             * @example Springfield
              */
             name: string;
             /**
+             * Region
+             * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
+             * @example Illinois
+             */
+            region: string | null;
+            /**
+             * Country
+             * @description Country name, when known.
+             * @example United States
+             */
+            country: string | null;
+            /**
              * Country Code
              * @description ISO 3166-1 alpha-2 code, when known.
-             * @example PT
+             * @example US
              */
             country_code: string | null;
             /**
              * Latitude
-             * @example 38.71667
+             * @example 39.80172
              */
             latitude: number;
             /**
              * Longitude
-             * @example -9.13333
+             * @example -89.64371
              */
             longitude: number;
         };
@@ -442,10 +505,29 @@ export interface components {
         /** RankedReading */
         RankedReading: {
             /**
+             * City Id
+             * @description The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.
+             * @example geonames:4250542
+             */
+            city_id: string;
+            /**
              * City
+             * @description The city's name. Not unique: see `city_id`.
              * @example Tokyo
              */
             city: string;
+            /**
+             * Region
+             * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
+             * @example Illinois
+             */
+            region: string | null;
+            /**
+             * Country
+             * @description Country name, when known.
+             * @example Japan
+             */
+            country: string | null;
             /**
              * Country Code
              * @description ISO 3166-1 alpha-2 code.
@@ -507,10 +589,29 @@ export interface components {
          */
         Reading: {
             /**
+             * City Id
+             * @description The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.
+             * @example geonames:4250542
+             */
+            city_id: string;
+            /**
              * City
+             * @description The city's name. Not unique: see `city_id`.
              * @example Tokyo
              */
             city: string;
+            /**
+             * Region
+             * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
+             * @example Illinois
+             */
+            region: string | null;
+            /**
+             * Country
+             * @description Country name, when known.
+             * @example Japan
+             */
+            country: string | null;
             /**
              * Country Code
              * @description ISO 3166-1 alpha-2 code.
@@ -809,8 +910,10 @@ export interface operations {
                 order?: components["schemas"]["Order"];
                 /** @description Keep only the first N cities after ranking. */
                 limit?: number | null;
-                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                /** @description Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
+                /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
+                city_id?: string[];
             };
             header?: never;
             path?: never;
@@ -847,8 +950,10 @@ export interface operations {
                 order?: components["schemas"]["Order"];
                 /** @description Keep only the first N cities after ranking. */
                 limit?: number | null;
-                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                /** @description Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
+                /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
+                city_id?: string[];
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
                 /** @description `ms` (metres per second), `mph` or `both` (Open-Meteo's names). */
@@ -893,8 +998,10 @@ export interface operations {
                 order?: components["schemas"]["Order"];
                 /** @description Keep only the first N cities after ranking. */
                 limit?: number | null;
-                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                /** @description Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
+                /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
+                city_id?: string[];
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
                 /** @description `ms` (metres per second), `mph` or `both` (Open-Meteo's names). */
@@ -930,7 +1037,7 @@ export interface operations {
                      *       "type": "about:blank",
                      *       "title": "Not Found",
                      *       "status": 404,
-                     *       "detail": "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city`.",
+                     *       "detail": "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city` and `city_id`.",
                      *       "instance": "/v1/…"
                      *     }
                      */
@@ -951,8 +1058,10 @@ export interface operations {
     list_readings: {
         parameters: {
             query?: {
-                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                /** @description Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
+                /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
+                city_id?: string[];
                 /** @description Page size. */
                 limit?: number;
                 /** @description Items to skip, for the next page. */

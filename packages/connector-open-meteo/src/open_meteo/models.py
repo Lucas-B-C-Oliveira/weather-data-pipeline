@@ -28,8 +28,12 @@ class CurrentConditions:
 
 @dataclass(frozen=True, slots=True)
 class Place:
-    """A geocoding match."""
+    """A geocoding match. Many places share a name: `geonames_id` tells them apart."""
 
+    geonames_id: int
     name: str
     coordinates: Coordinates
     country_code: str | None
+    country: str | None = None
+    # The first-level division: a state, province or region, such as "Illinois".
+    region: str | None = None

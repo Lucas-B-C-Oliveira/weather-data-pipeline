@@ -2,6 +2,7 @@ import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
 import type { CollectionRun } from "@/lib/api/client";
+import { failureOf, fullName, qualifier } from "@/lib/cities";
 import { formatDuration, formatUtcTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getRecentCollectionRuns } from "@/lib/weather";
@@ -40,6 +41,13 @@ export async function RunLog() {
 
 function RunItem({ run }: { run: CollectionRun }) {
   const status = STATUS[run.status];
+  const queries = new Set(run.resolutions.map((r) => r.query));
+  // Names that became no place at all ("Xanadu Prime"): they have a failure but no resolution.
+  const unresolved = run.failures.filter(
+    (f) => !queries.has(f.city) && !run.resolutions.some((r) => fullName(r.city) === f.city),
+  );
+  // Runs recorded before places were (migration 0004) have names only.
+  const namesOnly = run.resolutions.length === 0;
   const failures = new Map(run.failures.map((f) => [f.city, f.reason]));
 
   return (
@@ -69,26 +77,22 @@ function RunItem({ run }: { run: CollectionRun }) {
 
         <div className="mt-3 space-y-3 pl-4">
           <ul className="space-y-1.5">
-            {run.requested_cities.map((city) => {
-              const reason = failures.get(city);
-              return (
-                <li key={city} className="flex gap-2">
-                  {reason ? (
-                    <XIcon className="mt-0.5 size-3.5 shrink-0 text-status-failed" aria-hidden />
-                  ) : (
-                    <CheckIcon
-                      className="mt-0.5 size-3.5 shrink-0 text-status-succeeded"
-                      aria-hidden
-                    />
-                  )}
-                  <span>
-                    <span className="sr-only">{reason ? "Failed: " : "Collected: "}</span>
-                    {city}
-                    {reason && <span className="block text-muted-foreground">{reason}</span>}
-                  </span>
-                </li>
-              );
-            })}
+            {run.resolutions.map((resolution) => (
+              <CityOutcome
+                key={`${resolution.query}|${resolution.city.id}`}
+                name={resolution.city.name}
+                place={qualifier(resolution.city)}
+                reason={failureOf(run, resolution)}
+                alternatives={resolution.alternatives.map(qualifier)}
+              />
+            ))}
+            {namesOnly
+              ? run.requested_cities.map((city) => (
+                  <CityOutcome key={city} name={city} reason={failures.get(city)} />
+                ))
+              : unresolved.map((failure) => (
+                  <CityOutcome key={failure.city} name={failure.city} reason={failure.reason} />
+                ))}
           </ul>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <dt>Started</dt>
@@ -100,6 +104,41 @@ function RunItem({ run }: { run: CollectionRun }) {
           </dl>
         </div>
       </details>
+    </li>
+  );
+}
+
+/** One requested city: which place it became (and which others it could have been), and whether
+ * its weather came back. */
+function CityOutcome({
+  name,
+  place,
+  reason,
+  alternatives = [],
+}: {
+  name: string;
+  place?: string;
+  reason?: string;
+  alternatives?: string[];
+}) {
+  return (
+    <li className="flex gap-2">
+      {reason ? (
+        <XIcon className="mt-0.5 size-3.5 shrink-0 text-status-failed" aria-hidden />
+      ) : (
+        <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-status-succeeded" aria-hidden />
+      )}
+      <span>
+        <span className="sr-only">{reason ? "Failed: " : "Collected: "}</span>
+        {name}
+        {place && <span className="text-muted-foreground">, {place}</span>}
+        {alternatives.length > 0 && (
+          <span className="block text-xs text-muted-foreground">
+            Others with this name: {alternatives.join("; ")}
+          </span>
+        )}
+        {reason && <span className="block text-muted-foreground">{reason}</span>}
+      </span>
     </li>
   );
 }

@@ -10,6 +10,7 @@ How the Weather Data Pipeline is built, and why. Start with the [README](../READ
 | **Store what was collected, transform on read** | A new ranking, unit or format works on every past reading, with no need to collect again |
 | **SDK → connector → adapter** | HTTP problems are solved once, in the SDK, for every API. A connector knows one API and fits any project. Only the adapter knows ours. A new source is one connector plus one adapter |
 | **Every library behind a port** | Swapping matplotlib, pandas, requests or PostgreSQL touches one place; tests use fakes, with no network |
+| **A city is its GeoNames id, never its name** | Names repeat (ten Cambridges, a dozen Springfields). `cities` is keyed by `geonames:<id>`, readings point to it, and each run keeps which place every name became and the other places it could have meant. Without a qualifier the geocoder's best match wins, visibly, rather than failing: the exercise asks for any city by name, and the run says how to pick another ("Springfield, Illinois") |
 | **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned and reversible |
 | **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
 | **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |

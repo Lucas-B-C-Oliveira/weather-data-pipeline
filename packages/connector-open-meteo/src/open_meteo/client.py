@@ -80,9 +80,12 @@ class OpenMeteoClient:
             for point, payload in zip(points, payloads, strict=True)
         ]
 
-    def search_places(self, name: str, limit: int) -> list[Place]:
-        """Places matching the name, best match first."""
-        response = self._http_client.get_json(GEOCODING_URL, params={"name": name, "count": limit})
+    def search_places(self, name: str, limit: int, country_code: str | None = None) -> list[Place]:
+        """Places matching the name, best match first, only in one country when it is given."""
+        params: dict[str, str | int] = {"name": name, "count": limit}
+        if country_code:
+            params["countryCode"] = country_code
+        response = self._http_client.get_json(GEOCODING_URL, params=params)
         try:
             matches = GeocodingPayload.model_validate(response).results
         except ValidationError as error:
@@ -90,7 +93,14 @@ class OpenMeteoClient:
                 f"Unexpected response from Open-Meteo geocoding: {_describe(error)}"
             ) from error
         return [
-            Place(match.name, Coordinates(match.latitude, match.longitude), match.country_code)
+            Place(
+                geonames_id=match.id,
+                name=match.name,
+                coordinates=Coordinates(match.latitude, match.longitude),
+                country_code=match.country_code,
+                country=match.country,
+                region=match.admin1,
+            )
             for match in matches
         ]
 

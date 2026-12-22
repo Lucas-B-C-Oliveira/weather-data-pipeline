@@ -31,6 +31,7 @@ def execute_run(
         failures=collection.failures,
         started_at=started_at,
         finished_at=clock(),
+        resolutions=collection.resolutions,
     )
     repository.save_run(run, collection.readings)
     return run

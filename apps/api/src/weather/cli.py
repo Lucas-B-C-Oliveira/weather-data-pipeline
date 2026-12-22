@@ -4,6 +4,7 @@ No database needed: it calls Open-Meteo and writes files.
 
     weather                                       # the 10 predefined cities, hottest first
     weather --cities Lisbon "New York" Nairobi    # any city, located by name
+    weather --cities "Springfield, Illinois"      # one of several namesakes
     weather --sort-by humidity --order asc        # least humid first
 """
 
@@ -22,6 +23,7 @@ from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.export.charts import render_weather_chart
 from weather.export.csv import CSV_FILENAME, to_csv, to_text_table
+from weather.models import CityResolution
 from weather.process.report import Metric, rank_cities
 
 logger = logging.getLogger("weather")
@@ -39,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     # Exercise steps a and b: the user's cities (or the predefined 10) and their weather. A city
     # that fails is reported and skipped, so one bad name never loses the others.
     collection = collector.collect(arguments.cities or [])
+    # Which place each name became: a namesake is never picked silently.
+    for resolution in collection.resolutions if arguments.cities else []:
+        logger.info("%s", describe_resolution(resolution))
     for failure in collection.failures:
         logger.warning("Skipped %s: %s", failure.city, failure.reason)
     if not collection.readings:
@@ -65,6 +70,22 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def describe_resolution(resolution: CityResolution) -> str:
+    """`Springfield → Springfield, Missouri, United States. Also: Illinois, US; Ohio, US. Name one
+    as "Springfield, Illinois".`, so a namesake is never picked silently."""
+    city = resolution.city
+    text = f"{resolution.query} → {city.label}"
+    if not resolution.alternatives:
+        return text
+    others = "; ".join(
+        ", ".join(part for part in (other.region, other.country_code) if part) or other.label
+        for other in resolution.alternatives
+    )
+    example = resolution.alternatives[0]
+    hint = f"{example.name}, {example.region or example.country_code}"
+    return f'{text}. Also: {others}. Name one as "{hint}".'
+
+
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="weather",
@@ -74,7 +95,8 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         "--cities",
         nargs="+",
         metavar="CITY",
-        help="city names, quoted when they have spaces (default: the 10 predefined cities)",
+        help="city names, quoted when they have spaces; narrow one down with its region or "
+        'country: "Springfield, Illinois" (default: the 10 predefined cities)',
     )
     parser.add_argument(
         "--sort-by",

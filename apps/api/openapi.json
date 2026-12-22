@@ -260,11 +260,26 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`.",
               "default": [],
               "title": "City"
             },
-            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
+            "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`."
+          },
+          {
+            "name": "city_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`.",
+              "default": [],
+              "title": "City Id"
+            },
+            "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`."
           }
         ],
         "responses": {
@@ -355,11 +370,26 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`.",
               "default": [],
               "title": "City"
             },
-            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
+            "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`."
+          },
+          {
+            "name": "city_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`.",
+              "default": [],
+              "title": "City Id"
+            },
+            "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`."
           },
           {
             "name": "temperature_unit",
@@ -482,11 +512,26 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`.",
               "default": [],
               "title": "City"
             },
-            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
+            "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`."
+          },
+          {
+            "name": "city_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`.",
+              "default": [],
+              "title": "City Id"
+            },
+            "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`."
           },
           {
             "name": "temperature_unit",
@@ -530,7 +575,7 @@
                   "type": "about:blank",
                   "title": "Not Found",
                   "status": 404,
-                  "detail": "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city`.",
+                  "detail": "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city` and `city_id`.",
                   "instance": "/v1/…"
                 }
               }
@@ -555,7 +600,7 @@
           "Readings"
         ],
         "summary": "List the reading history, newest first",
-        "description": "Every reading ever stored, one per city and 15-minute window. Paginate with `offset`.",
+        "description": "Every reading ever stored, one per city and 15-minute window. Paginate with `offset`.\n\n`city` matches every namesake; `city_id` picks one city.",
         "operationId": "list_readings",
         "parameters": [
           {
@@ -567,11 +612,26 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`.",
               "default": [],
               "title": "City"
             },
-            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
+            "description": "Only the cities with these names, in any case; every namesake matches (see `city_id`). Repeat it for more: `?city=Tokyo&city=Paris`."
+          },
+          {
+            "name": "city_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`.",
+              "default": [],
+              "title": "City Id"
+            },
+            "description": "Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`."
           },
           {
             "name": "limit",
@@ -631,7 +691,7 @@
           "Cities"
         ],
         "summary": "List every known city",
-        "description": "The predefined cities and every city collected before, by name.\n\n`predefined` marks the 10 cities a run collects when it names none.",
+        "description": "The predefined cities and every city collected before, by name, namesakes apart.\n\n`predefined` marks the 10 cities a run collects when it names none.",
         "operationId": "list_cities",
         "responses": {
           "200": {
@@ -683,7 +743,7 @@
           "Cities"
         ],
         "summary": "Find a city's coordinates by name",
-        "description": "Places matching the name, best match first, from Open-Meteo's geocoding API.\n\nA run uses the first match, so this shows what a name will resolve to before collecting it.",
+        "description": "Places matching the name, best match first, from Open-Meteo's geocoding API.\n\nA run collects the first match, so this shows what a name will resolve to, and how to name the\nothers (`\"Springfield, Illinois\"`), before collecting it.",
         "operationId": "search_locations",
         "parameters": [
           {
@@ -812,11 +872,49 @@
       },
       "City": {
         "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.",
+            "examples": [
+              "geonames:4250542"
+            ]
+          },
           "name": {
             "type": "string",
             "title": "Name",
             "examples": [
-              "Lisbon"
+              "Springfield"
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "description": "State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.",
+            "examples": [
+              "Illinois"
+            ]
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country",
+            "description": "Country name, when known.",
+            "examples": [
+              "United States"
             ]
           },
           "country_code": {
@@ -831,7 +929,7 @@
             "title": "Country Code",
             "description": "ISO 3166-1 alpha-2 code, when known.",
             "examples": [
-              "PT"
+              "US"
             ]
           },
           "latitude": {
@@ -840,7 +938,7 @@
             "minimum": -90.0,
             "title": "Latitude",
             "examples": [
-              38.71667
+              39.80172
             ]
           },
           "longitude": {
@@ -849,7 +947,7 @@
             "minimum": -180.0,
             "title": "Longitude",
             "examples": [
-              -9.13333
+              -89.64371
             ]
           },
           "predefined": {
@@ -863,7 +961,10 @@
         },
         "type": "object",
         "required": [
+          "id",
           "name",
+          "region",
+          "country",
           "country_code",
           "latitude",
           "longitude",
@@ -894,6 +995,38 @@
           "reason"
         ],
         "title": "CityFailure"
+      },
+      "CityResolution": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "Query",
+            "description": "The name as requested.",
+            "examples": [
+              "Springfield"
+            ]
+          },
+          "city": {
+            "$ref": "#/components/schemas/Location",
+            "description": "The place collected: the best match for `query`."
+          },
+          "alternatives": {
+            "items": {
+              "$ref": "#/components/schemas/Location"
+            },
+            "type": "array",
+            "title": "Alternatives",
+            "description": "Other places with that name, best match first. To collect one, name it with its region or country: `\"Springfield, Illinois\"`, `\"Springfield, US\"`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "query",
+          "city",
+          "alternatives"
+        ],
+        "title": "CityResolution",
+        "description": "Which place a requested name became, and the others it could have meant."
       },
       "CollectionRun": {
         "properties": {
@@ -938,6 +1071,14 @@
             "title": "Failures",
             "description": "Every city not collected, and why."
           },
+          "resolutions": {
+            "items": {
+              "$ref": "#/components/schemas/CityResolution"
+            },
+            "type": "array",
+            "title": "Resolutions",
+            "description": "Which place each requested name became, in request order. A failed city is named in `failures` by its request (not found) or by its full name (no weather)."
+          },
           "started_at": {
             "type": "string",
             "format": "date-time",
@@ -966,6 +1107,7 @@
           "requested_cities",
           "readings_collected",
           "failures",
+          "resolutions",
           "started_at",
           "finished_at",
           "duration_ms"
@@ -1020,12 +1162,12 @@
             "type": "array",
             "maxItems": 25,
             "title": "Cities",
-            "description": "City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.",
+            "description": "City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and the best match is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `\"Springfield, Illinois\"`, `\"Cambridge, US\"`. Leave empty to collect the 10 predefined cities.",
             "examples": [
               [
                 "Tokyo",
                 "Lisbon",
-                "Buenos Aires"
+                "Springfield, Illinois"
               ]
             ]
           }
@@ -1064,11 +1206,49 @@
       },
       "Location": {
         "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.",
+            "examples": [
+              "geonames:4250542"
+            ]
+          },
           "name": {
             "type": "string",
             "title": "Name",
             "examples": [
-              "Lisbon"
+              "Springfield"
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "description": "State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.",
+            "examples": [
+              "Illinois"
+            ]
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country",
+            "description": "Country name, when known.",
+            "examples": [
+              "United States"
             ]
           },
           "country_code": {
@@ -1083,7 +1263,7 @@
             "title": "Country Code",
             "description": "ISO 3166-1 alpha-2 code, when known.",
             "examples": [
-              "PT"
+              "US"
             ]
           },
           "latitude": {
@@ -1092,7 +1272,7 @@
             "minimum": -90.0,
             "title": "Latitude",
             "examples": [
-              38.71667
+              39.80172
             ]
           },
           "longitude": {
@@ -1101,13 +1281,16 @@
             "minimum": -180.0,
             "title": "Longitude",
             "examples": [
-              -9.13333
+              -89.64371
             ]
           }
         },
         "type": "object",
         "required": [
+          "id",
           "name",
+          "region",
+          "country",
           "country_code",
           "latitude",
           "longitude"
@@ -1170,11 +1353,50 @@
       },
       "RankedReading": {
         "properties": {
+          "city_id": {
+            "type": "string",
+            "title": "City Id",
+            "description": "The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.",
+            "examples": [
+              "geonames:4250542"
+            ]
+          },
           "city": {
             "type": "string",
             "title": "City",
+            "description": "The city's name. Not unique: see `city_id`.",
             "examples": [
               "Tokyo"
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "description": "State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.",
+            "examples": [
+              "Illinois"
+            ]
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country",
+            "description": "Country name, when known.",
+            "examples": [
+              "Japan"
             ]
           },
           "country_code": {
@@ -1252,7 +1474,10 @@
         },
         "type": "object",
         "required": [
+          "city_id",
           "city",
+          "region",
+          "country",
           "country_code",
           "latitude",
           "longitude",
@@ -1269,11 +1494,50 @@
       },
       "Reading": {
         "properties": {
+          "city_id": {
+            "type": "string",
+            "title": "City Id",
+            "description": "The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique (there are many Springfields); ids are. Cities stored before ids existed have `legacy:<name>`.",
+            "examples": [
+              "geonames:4250542"
+            ]
+          },
           "city": {
             "type": "string",
             "title": "City",
+            "description": "The city's name. Not unique: see `city_id`.",
             "examples": [
               "Tokyo"
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "description": "State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.",
+            "examples": [
+              "Illinois"
+            ]
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country",
+            "description": "Country name, when known.",
+            "examples": [
+              "Japan"
             ]
           },
           "country_code": {
@@ -1345,7 +1609,10 @@
         },
         "type": "object",
         "required": [
+          "city_id",
           "city",
+          "region",
+          "country",
           "country_code",
           "latitude",
           "longitude",

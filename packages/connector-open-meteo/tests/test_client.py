@@ -138,15 +138,41 @@ def test_asks_nothing_for_no_point(client):
     assert client.current_conditions([]) == []
 
 
-@responses.activate
-def test_finds_places_by_name(client):
-    match = {"name": "Lisbon", "latitude": 38.71667, "longitude": -9.13333, "country_code": "PT"}
-    responses.get(GEOCODING_URL, json={"results": [match]})
+SPRINGFIELD_IL = {
+    "id": 4250542,
+    "name": "Springfield",
+    "latitude": 39.80172,
+    "longitude": -89.64371,
+    "country_code": "US",
+    "country": "United States",
+    "admin1": "Illinois",
+}
 
-    assert client.search_places("lisbon", limit=1) == [
-        Place("Lisbon", Coordinates(38.71667, -9.13333), "PT")
+
+@responses.activate
+def test_finds_places_by_name_with_what_tells_namesakes_apart(client):
+    responses.get(GEOCODING_URL, json={"results": [SPRINGFIELD_IL]})
+
+    assert client.search_places("springfield", limit=1) == [
+        Place(
+            geonames_id=4250542,
+            name="Springfield",
+            coordinates=Coordinates(39.80172, -89.64371),
+            country_code="US",
+            country="United States",
+            region="Illinois",
+        )
     ]
-    assert responses.calls[0].request.params == {"name": "lisbon", "count": "1"}
+    assert responses.calls[0].request.params == {"name": "springfield", "count": "1"}
+
+
+@responses.activate
+def test_searches_one_country_when_asked(client):
+    responses.get(GEOCODING_URL, json={"results": [SPRINGFIELD_IL]})
+
+    client.search_places("Springfield", limit=5, country_code="US")
+
+    assert responses.calls[0].request.params["countryCode"] == "US"
 
 
 @responses.activate

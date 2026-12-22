@@ -8,10 +8,28 @@ from uuid import UUID
 
 @dataclass(frozen=True, slots=True)
 class City:
+    """A place weather is collected for. `id` is its identity: many places share a name."""
+
+    # `geonames:<id>`, the GeoNames id Open-Meteo's geocoding gives. Cities stored before ids
+    # existed keep `legacy:<name>` (migration 0004).
+    id: str
     name: str
     latitude: float
     longitude: float
     country_code: str | None = None
+    country: str | None = None
+    # The first-level division: a state, province or region, such as "Illinois".
+    region: str | None = None
+
+    @property
+    def label(self) -> str:
+        """`Springfield, Illinois, United States`: the name, plus what tells it from namesakes."""
+        parts = [self.name]
+        if self.region and self.region.casefold() != self.name.casefold():
+            parts.append(self.region)
+        if self.country or self.country_code:
+            parts.append(self.country or self.country_code or "")
+        return ", ".join(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,11 +54,22 @@ class CityFailure:
 
 
 @dataclass(frozen=True, slots=True)
+class CityResolution:
+    """Which place a requested name became, and the other places it could have meant."""
+
+    query: str
+    city: City
+    alternatives: tuple[City, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Collection:
-    """What a collection produced: valid readings, plus the cities that failed."""
+    """What a collection produced: valid readings, the cities that failed, and how each requested
+    name was resolved to a place."""
 
     readings: list[WeatherReading] = field(default_factory=list)
     failures: list[CityFailure] = field(default_factory=list)
+    resolutions: list[CityResolution] = field(default_factory=list)
 
 
 class RunStatus(StrEnum):
@@ -59,6 +88,7 @@ class CollectionRun:
     failures: list[CityFailure]
     started_at: datetime
     finished_at: datetime
+    resolutions: list[CityResolution] = field(default_factory=list)
 
     @property
     def status(self) -> RunStatus:

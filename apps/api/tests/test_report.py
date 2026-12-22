@@ -1,12 +1,14 @@
 import pytest
 
-from tests.conftest import TOKYO, reading
+from tests.conftest import SPRINGFIELD_IL, SPRINGFIELD_MO, TOKYO, reading
 from weather.export.csv import to_csv, to_text_table
+from weather.models import City
 from weather.process.report import (
     Metric,
     ReportRow,
     build_report,
     celsius_to_fahrenheit,
+    display_names,
     mps_to_mph,
     rank_cities,
 )
@@ -98,3 +100,29 @@ def test_prints_the_same_table_for_a_terminal(readings):
     table = to_text_table(rank_cities(readings, Metric.TEMPERATURE))
 
     assert table.splitlines()[1].split() == ["Tokyo", "15.0", "59.0", "60.0", "3.0", "6.7"]
+
+
+def test_a_city_without_region_or_country_keeps_them_empty(readings):
+    # pandas holds a missing text as NaN: it must come back as None, never as a number.
+    legacy = City("legacy:lisbon", "Lisbon", 38.7, -9.1, "PT")
+
+    rows = rank_cities([*readings, reading(legacy, 14, 70, 3)], Metric.TEMPERATURE)
+
+    lisbon = next(row for row in rows if row.city == "Lisbon")
+    assert (lisbon.region, lisbon.country) == (None, None)
+
+
+def test_names_namesakes_with_their_region_and_country():
+    rows = build_report(
+        [
+            reading(SPRINGFIELD_MO, 20, 50, 2),
+            reading(SPRINGFIELD_IL, 18, 55, 6),
+            reading(TOKYO, 15, 60, 3),
+        ]
+    )
+
+    assert display_names(rows) == [
+        "Springfield (Missouri, US)",
+        "Springfield (Illinois, US)",
+        "Tokyo",
+    ]

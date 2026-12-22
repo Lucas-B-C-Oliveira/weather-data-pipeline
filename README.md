@@ -194,6 +194,13 @@ Any city, located by name:
 uv run weather --cities Lisbon "New York" Nairobi
 ```
 
+A name may belong to several cities: the best match is collected, and the script says which one and
+how to name the others. Add the state, region or country to pick one:
+
+```bash
+uv run weather --cities "Springfield, Illinois" "Cambridge, US"
+```
+
 Least humid first:
 
 ```bash
@@ -259,16 +266,16 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 
 | Endpoint | Returns | Main parameters |
 |---|---|---|
-| `POST /v1/collection-runs` | The new collection run (`201`, with `Location`): status, cities collected, failures and why | Body `{"cities": ["Lisbon"]}`; no body collects the exercise's 10 |
+| `POST /v1/collection-runs` | The new collection run (`201`, with `Location`): status, cities collected, failures and why, and which place each name became (with the other places of that name) | Body `{"cities": ["Lisbon", "Springfield, Illinois"]}`; no body collects the exercise's 10 |
 | `GET /v1/collection-runs` | Past collection runs, newest first, paginated | `limit`, `offset` |
 | `GET /v1/collection-runs/{id}` | One collection run | `id` |
-| `GET /v1/weather` | The latest reading of each city, ranked, with °F and mph | `sort_by`, `order`, `limit`, `city` |
+| `GET /v1/weather` | The latest reading of each city, ranked, with °F and mph | `sort_by`, `order`, `limit`, `city`, `city_id` |
 | `GET /v1/weather.csv` | The same ranking, as the exercise's CSV | As above, plus `temperature_unit`, `wind_speed_unit` |
-| `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `theme`, `temperature_unit`, `wind_speed_unit` |
-| `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `limit`, `offset` |
-| `GET /v1/cities` | Every known city, with coordinates; `predefined` marks the exercise's 10 | None |
-| `GET /v1/predefined-cities` | The exercise's 10 cities, with coordinates | None |
-| `GET /v1/locations` | Places matching a name, with coordinates (Open-Meteo geocoding) | `name`, `limit` |
+| `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `city_id`, `theme`, `temperature_unit`, `wind_speed_unit` |
+| `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `city_id`, `limit`, `offset` |
+| `GET /v1/cities` | Every known city, with its id, region, country and coordinates; `predefined` marks the exercise's 10 | None |
+| `GET /v1/predefined-cities` | The exercise's 10 cities, with ids and coordinates | None |
+| `GET /v1/locations` | Places matching a name, with id, region, country and coordinates (Open-Meteo geocoding) | `name`, `limit` |
 | `GET /health` | Whether the API and its database are up | None |
 
 </dd></dl>
@@ -282,7 +289,8 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 
 <http://localhost:3000>. It works on phones, tablets and wide screens, in a dark or a light theme.
 
-- **Collect**: name cities (Lisbon, Nairobi…) or leave the field empty for the exercise's 10.
+- **Collect**: name cities (Lisbon, Nairobi, Springfield, Illinois…), one per Enter, or leave the
+  field empty for the exercise's 10. Each collection shows which place every name became.
 - **Rank** by temperature, humidity or wind, highest or lowest first; download the CSV or the chart.
 - **Units**: °C, °F or both; m/s, mph or both. They apply to the summary, tables, charts and CSV.
 - **Click a city** for its last 24 hours; **open a collection** to see what came back and why
@@ -418,7 +426,7 @@ flowchart LR
 | **Data freshness** | A reading too old, or from the future, is flagged. One row per city and 15-minute observation, Open-Meteo's own refresh rate | `collect/quality.py`, `storage/` |
 | **Partial failures** | One bad city never sinks the rest: unknown names, invalid data and outages become the run's `failures`, with the reason | `collect/collector.py` |
 | **Idempotent loads** | Re-collecting, or retrying a collection, updates the reading instead of duplicating it (`ON CONFLICT` upsert) | `storage/repository.py` |
-| **No duplicate cities** | A known name skips geocoding; a place within 25 km of a known city becomes it | `collect/cities.py` |
+| **Cities by id, not by name** | Every city has its GeoNames id: two Springfields are two cities, in the database, the API, the CSV and the web app. A name is geocoded and the best match collected; the run records which place it became and the other places of that name. "Springfield, Illinois" or "Cambridge, US" picks one. A predefined name skips geocoding, and a geocoded place with a predefined id ("Moskva") is that city | `collect/cities.py`, `collect/collector.py` |
 | **Authentication** | The SDK takes any `requests` authentication: API key, bearer token, OAuth. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
 | **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
 | **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/collection-runs` |

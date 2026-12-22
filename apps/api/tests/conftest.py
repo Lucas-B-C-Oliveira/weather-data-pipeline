@@ -2,14 +2,26 @@ from datetime import UTC, datetime
 
 import pytest
 
+from weather.collect.cities import DEFAULT_CITIES
 from weather.models import City, WeatherReading
 
 OBSERVED_AT = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 
-NEW_YORK = City("New York", 40.7128, -74.0060, "US")
-TOKYO = City("Tokyo", 35.6895, 139.6917, "JP")
-LONDON = City("London", 51.5074, -0.1278, "GB")
-LISBON = City("Lisbon", 38.71667, -9.13333, "PT")
+PREDEFINED = {city.name: city for city in DEFAULT_CITIES}
+NEW_YORK = PREDEFINED["New York"]
+TOKYO = PREDEFINED["Tokyo"]
+LONDON = PREDEFINED["London"]
+LISBON = City("geonames:2267057", "Lisbon", 38.71667, -9.13333, "PT", "Portugal", "Lisbon District")
+# Namesakes: one name, three cities.
+SPRINGFIELD_MO = City(
+    "geonames:4409896", "Springfield", 37.21533, -93.29824, "US", "United States", "Missouri"
+)
+SPRINGFIELD_IL = City(
+    "geonames:4250542", "Springfield", 39.80172, -89.64371, "US", "United States", "Illinois"
+)
+SPRINGFIELD_MA = City(
+    "geonames:4951788", "Springfield", 42.10148, -72.58981, "US", "United States", "Massachusetts"
+)
 
 
 def reading(

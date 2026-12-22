@@ -4,6 +4,8 @@ pandas does the work here, and callers get `ReportRow`s, plain typed rows. The o
 that uses pandas is `export/csv.py`, which writes the exercise's CSV from a DataFrame.
 """
 
+import math
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime
@@ -84,8 +86,11 @@ _METRIC_LABELS = {
 class ReportRow:
     """One city in the report: metric values, their imperial conversions and its position."""
 
+    city_id: str
     city: str
     country_code: str | None
+    country: str | None
+    region: str | None
     latitude: float
     longitude: float
     observed_at: datetime
@@ -119,6 +124,21 @@ def metric_label(metric: Metric, units: Units) -> str:
     return metric.label
 
 
+def display_names(rows: Sequence[ReportRow]) -> list[str]:
+    """Each row's city name, with its region and country when another row has the same name:
+    "Springfield (Missouri, US)" next to "Springfield (Illinois, US)", but plain "Tokyo"."""
+    counts = Counter(row.city.casefold() for row in rows)
+    return [
+        f"{row.city} ({_qualifier(row)})" if counts[row.city.casefold()] > 1 else row.city
+        for row in rows
+    ]
+
+
+def _qualifier(row: ReportRow) -> str:
+    parts = [part for part in (row.region, row.country_code) if part]
+    return ", ".join(parts) or row.city_id
+
+
 def build_report(readings: Sequence[WeatherReading]) -> list[ReportRow]:
     """One row per reading, in the given order, with °F and mph calculated from °C and m/s."""
     return _to_rows(_frame(readings))
@@ -133,10 +153,10 @@ def rank_cities(
 ) -> list[ReportRow]:
     """Sort cities by a metric (highest first by default), keep the top `limit`, number from 1.
 
-    Ties are broken by city name, so the order is the same on every call.
+    Ties are broken by city name, then id, so the order is the same on every call.
     """
     ranked = _frame(readings).sort_values(
-        [metric.field, "city"], ascending=[ascending, True], ignore_index=True
+        [metric.field, "city", "city_id"], ascending=[ascending, True, True], ignore_index=True
     )
     if limit is not None:
         ranked = ranked.head(limit)
@@ -147,8 +167,11 @@ def rank_cities(
 def _frame(readings: Sequence[WeatherReading]) -> pd.DataFrame:
     frame = pd.DataFrame(
         {
+            "city_id": [r.city.id for r in readings],
             "city": [r.city.name for r in readings],
             "country_code": [r.city.country_code for r in readings],
+            "country": [r.city.country for r in readings],
+            "region": [r.city.region for r in readings],
             "latitude": [r.city.latitude for r in readings],
             "longitude": [r.city.longitude for r in readings],
             "observed_at": [r.observed_at for r in readings],
@@ -175,8 +198,11 @@ def _to_rows(frame: pd.DataFrame) -> list[ReportRow]:
 
 
 def _plain(value: object) -> Any:
-    """numpy scalars and pandas timestamps become plain Python values."""
+    """numpy scalars and pandas timestamps become plain Python values, and a missing text (which
+    pandas' string columns hold as NaN) becomes None again."""
     if isinstance(value, pd.Timestamp):
         return value.to_pydatetime()
+    if isinstance(value, float) and math.isnan(value):
+        return None
     item = getattr(value, "item", None)
     return item() if callable(item) else value

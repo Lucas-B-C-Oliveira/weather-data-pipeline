@@ -17,7 +17,7 @@ class InMemoryRepository:
     def save_run(self, run: CollectionRun, readings: Sequence[WeatherReading]) -> None:
         self.runs[run.id] = run
         for reading in readings:
-            self.readings[(reading.city.name, reading.observed_at)] = reading
+            self.readings[(reading.city.id, reading.observed_at)] = reading
 
     def get_run(self, run_id: UUID) -> CollectionRun | None:
         return self.runs.get(run_id)
@@ -26,17 +26,24 @@ class InMemoryRepository:
         runs = sorted(self.runs.values(), key=lambda run: run.started_at, reverse=True)
         return Page(runs[offset : offset + limit], len(runs))
 
-    def latest_readings(self, cities: Sequence[str] = ()) -> list[WeatherReading]:
+    def latest_readings(
+        self, cities: Sequence[str] = (), city_ids: Sequence[str] = ()
+    ) -> list[WeatherReading]:
         latest: dict[str, WeatherReading] = {}
         for reading in sorted(self.readings.values(), key=lambda r: r.observed_at):
-            latest[reading.city.name] = reading
-        return [r for name, r in sorted(latest.items()) if _matches(name, cities)]
+            latest[reading.city.id] = reading
+        return [r for _, r in sorted(latest.items()) if _matches(r.city, cities, city_ids)]
 
     def list_readings(
-        self, *, cities: Sequence[str] = (), limit: int, offset: int
+        self,
+        *,
+        cities: Sequence[str] = (),
+        city_ids: Sequence[str] = (),
+        limit: int,
+        offset: int,
     ) -> Page[WeatherReading]:
         readings = sorted(
-            (r for r in self.readings.values() if _matches(r.city.name, cities)),
+            (r for r in self.readings.values() if _matches(r.city, cities, city_ids)),
             key=lambda r: (r.observed_at, r.city.name),
             reverse=True,
         )
@@ -52,13 +59,15 @@ class InMemoryRepository:
             raise OperationalError("connection refused")
 
 
-def _matches(name: str, cities: Sequence[str]) -> bool:
-    return not cities or name.lower() in {city.strip().lower() for city in cities}
+def _matches(city: City, names: Sequence[str], ids: Sequence[str]) -> bool:
+    if not names and not ids:
+        return True
+    return city.name.lower() in {name.strip().lower() for name in names} or city.id in ids
 
 
 class FakeProvider:
     def __init__(self, readings: Sequence[WeatherReading] = (), *, down: bool = False) -> None:
-        self._by_city = {reading.city.name: reading for reading in readings}
+        self._by_city = {reading.city.id: reading for reading in readings}
         self._down = down
         self.requested: list[City] = []
 
@@ -67,10 +76,8 @@ class FakeProvider:
         if self._down:
             raise UpstreamUnavailableError("Open-Meteo answered 503")
         return Collection(
-            readings=[self._by_city[c.name] for c in cities if c.name in self._by_city],
-            failures=[
-                CityFailure(c.name, "Invalid") for c in cities if c.name not in self._by_city
-            ],
+            readings=[self._by_city[c.id] for c in cities if c.id in self._by_city],
+            failures=[CityFailure(c.label, "Invalid") for c in cities if c.id not in self._by_city],
         )
 
 
@@ -78,8 +85,15 @@ class FakeGeocoder:
     def __init__(self, *places: City, down: bool = False) -> None:
         self._places = places
         self._down = down
+        self.searches = 0
 
-    def search(self, name: str, limit: int) -> list[City]:
+    def search(self, name: str, limit: int, country_code: str | None = None) -> list[City]:
+        self.searches += 1
         if self._down:
             raise UpstreamUnavailableError("Could not reach the geocoder")
-        return [p for p in self._places if p.name.casefold() == name.casefold()][:limit]
+        return [
+            place
+            for place in self._places
+            if place.name.casefold() == name.casefold()
+            and (country_code is None or place.country_code == country_code)
+        ][:limit]

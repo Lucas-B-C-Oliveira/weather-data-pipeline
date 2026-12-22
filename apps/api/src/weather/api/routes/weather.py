@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from file_naming import generate_file_name
 
 from weather.api.dependencies import Repository
-from weather.api.parameters import CitiesQuery
+from weather.api.parameters import CitiesQuery, CityIdsQuery
 from weather.api.problems import problem_response
 from weather.api.schemas import Order, RankedReading
 from weather.export import charts as weather_charts
@@ -24,7 +24,10 @@ from weather.process.report import (
 
 router = APIRouter(prefix="/v1", tags=["Weather"])
 
-NO_READINGS = "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city`."
+NO_READINGS = (
+    "No reading to chart: collect first (`POST /v1/collection-runs`), "
+    "or check `city` and `city_id`."
+)
 
 OrderQuery = Annotated[
     Order, Query(description="`desc` puts the highest value first, `asc` the lowest.")
@@ -58,14 +61,16 @@ class RankingFilter:
     order: Order
     limit: int | None
     cities: list[str]
+    city_ids: list[str]
 
 
 def ranking_filter(
     order: OrderQuery = Order.DESC,
     limit: LimitQuery = None,
     cities: CitiesQuery = [],  # noqa: B006 - FastAPI copies defaults, so this list is never shared
+    city_ids: CityIdsQuery = [],  # noqa: B006
 ) -> RankingFilter:
-    return RankingFilter(order, limit, cities)
+    return RankingFilter(order, limit, cities, city_ids)
 
 
 Filter = Annotated[RankingFilter, Depends(ranking_filter)]
@@ -73,7 +78,7 @@ Filter = Annotated[RankingFilter, Depends(ranking_filter)]
 
 def _ranked_rows(repository: Repository, metric: Metric, ranking: RankingFilter) -> list[ReportRow]:
     return rank_cities(
-        repository.latest_readings(ranking.cities),
+        repository.latest_readings(ranking.cities, ranking.city_ids),
         metric,
         ascending=ranking.order is Order.ASC,
         limit=ranking.limit,

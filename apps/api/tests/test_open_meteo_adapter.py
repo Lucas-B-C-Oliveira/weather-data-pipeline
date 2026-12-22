@@ -39,7 +39,7 @@ class FakeClient:
         self.asked = list(points)
         return self._answers
 
-    def search_places(self, name, limit):
+    def search_places(self, name, limit, country_code=None):
         return self._places[:limit]
 
 
@@ -66,7 +66,9 @@ def test_reports_an_unusable_answer_as_a_failure_and_keeps_the_rest():
     collection = weather.fetch_current([TOKYO, LONDON])
 
     assert [r.city for r in collection.readings] == [LONDON]
-    assert collection.failures == [CityFailure("Tokyo", "Open-Meteo used an unknown unit: kn/h")]
+    assert collection.failures == [
+        CityFailure("Tokyo, Japan", "Open-Meteo used an unknown unit: kn/h")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -93,8 +95,12 @@ def test_keeps_a_suspect_reading_and_says_why(overrides, issue):
     assert issue in reading.issues[0]
 
 
-def test_maps_places_to_cities():
-    places = [Place("Lisbon", Coordinates(38.71667, -9.13333), "PT")]
+def test_maps_places_to_cities_identified_by_their_geonames_id():
+    places = [
+        Place(4250542, "Springfield", Coordinates(39.8, -89.6), "US", "United States", "Illinois")
+    ]
     geocoder = OpenMeteoGeocoder(FakeClient(places=places))  # type: ignore[arg-type]
 
-    assert geocoder.search("lisbon", limit=1) == [City("Lisbon", 38.71667, -9.13333, "PT")]
+    assert geocoder.search("springfield", limit=1, country_code="US") == [
+        City("geonames:4250542", "Springfield", 39.8, -89.6, "US", "United States", "Illinois")
+    ]

@@ -6,7 +6,16 @@ from uuid import uuid7
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import LISBON, LONDON, NEW_YORK, OBSERVED_AT, TOKYO, reading
+from tests.conftest import (
+    LISBON,
+    LONDON,
+    NEW_YORK,
+    OBSERVED_AT,
+    SPRINGFIELD_IL,
+    SPRINGFIELD_MO,
+    TOKYO,
+    reading,
+)
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
 from weather.api.app import create_app
 from weather.api.dependencies import get_collector, get_geocoder, get_repository
@@ -21,13 +30,19 @@ def repository() -> InMemoryRepository:
 
 @pytest.fixture
 def geocoder() -> FakeGeocoder:
-    return FakeGeocoder(LISBON)
+    return FakeGeocoder(LISBON, SPRINGFIELD_MO, SPRINGFIELD_IL)
 
 
 @pytest.fixture
 def client(repository, geocoder) -> TestClient:
     provider = FakeProvider(
-        [reading(NEW_YORK, 10, 80, 5), reading(TOKYO, 15, 60, 3), reading(LONDON, 12, 70, 4)]
+        [
+            reading(NEW_YORK, 10, 80, 5),
+            reading(TOKYO, 15, 60, 3),
+            reading(LONDON, 12, 70, 4),
+            reading(SPRINGFIELD_MO, 20, 50, 2),
+            reading(SPRINGFIELD_IL, 18, 55, 6),
+        ]
     )
     app = create_app()
     app.dependency_overrides[get_repository] = lambda: repository
@@ -224,7 +239,10 @@ def test_lists_the_predefined_cities(client):
 
     assert len(cities) == 10
     assert cities[0] == {
+        "id": "geonames:5128581",
         "name": "New York",
+        "region": "New York",
+        "country": "United States",
         "country_code": "US",
         "latitude": 40.7128,
         "longitude": -74.006,
@@ -233,8 +251,76 @@ def test_lists_the_predefined_cities(client):
 
 def test_finds_locations(client):
     assert client.get("/v1/locations", params={"name": "lisbon"}).json() == [
-        {"name": "Lisbon", "country_code": "PT", "latitude": 38.71667, "longitude": -9.13333}
+        {
+            "id": "geonames:2267057",
+            "name": "Lisbon",
+            "region": "Lisbon District",
+            "country": "Portugal",
+            "country_code": "PT",
+            "latitude": 38.71667,
+            "longitude": -9.13333,
+        }
     ]
+
+
+class TestNamesakes:
+    """Two cities with one name: each collected, stored and served as itself."""
+
+    def test_a_run_says_which_place_it_collected_and_the_alternatives(self, client):
+        run = client.post("/v1/collection-runs", json={"cities": ["Springfield"]}).json()
+
+        (resolution,) = run["resolutions"]
+        assert resolution["query"] == "Springfield"
+        assert resolution["city"]["id"] == SPRINGFIELD_MO.id
+        assert resolution["city"]["region"] == "Missouri"
+        assert [a["region"] for a in resolution["alternatives"]] == ["Illinois"]
+
+    def test_a_qualifier_collects_the_other_namesake(self, client):
+        run = client.post("/v1/collection-runs", json={"cities": ["Springfield, IL"]}).json()
+
+        assert run["failures"] == [
+            {
+                "city": "Springfield, IL",
+                "reason": "No Springfield in IL. Found: Springfield, Missouri, United States; "
+                "Springfield, Illinois, United States",
+            }
+        ]
+        run = client.post("/v1/collection-runs", json={"cities": ["Springfield, Illinois"]}).json()
+        assert run["resolutions"][0]["city"]["id"] == SPRINGFIELD_IL.id
+
+    def test_namesakes_coexist_and_a_name_filter_matches_both(self, client):
+        client.post(
+            "/v1/collection-runs", json={"cities": ["Springfield", "Springfield, Illinois"]}
+        )
+
+        weather = client.get("/v1/weather", params={"city": "springfield"}).json()
+        assert {(r["city_id"], r["region"]) for r in weather} == {
+            (SPRINGFIELD_MO.id, "Missouri"),
+            (SPRINGFIELD_IL.id, "Illinois"),
+        }
+        cities = [c for c in client.get("/v1/cities").json() if c["name"] == "Springfield"]
+        assert [c["region"] for c in cities] == ["Illinois", "Missouri"]
+
+    def test_a_city_id_filter_picks_one_namesake(self, client):
+        client.post(
+            "/v1/collection-runs", json={"cities": ["Springfield", "Springfield, Illinois"]}
+        )
+
+        weather = client.get("/v1/weather", params={"city_id": SPRINGFIELD_IL.id}).json()
+        readings = client.get("/v1/readings", params={"city_id": SPRINGFIELD_IL.id}).json()
+
+        assert [r["temperature_celsius"] for r in weather] == [18]
+        assert [r["region"] for r in readings["items"]] == ["Illinois"]
+
+    def test_the_csv_tells_namesakes_apart(self, client):
+        client.post(
+            "/v1/collection-runs", json={"cities": ["Springfield", "Springfield, Illinois"]}
+        )
+
+        csv = client.get("/v1/weather.csv").text
+
+        assert '"Springfield (Missouri, US)",20.0' in csv
+        assert '"Springfield (Illinois, US)",18.0' in csv
 
 
 def test_answers_502_when_the_geocoder_is_down(client, geocoder):

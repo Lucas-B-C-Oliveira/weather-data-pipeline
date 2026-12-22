@@ -30,10 +30,13 @@ class ForecastPayload(BaseModel):
 
 
 class GeocodingMatch(BaseModel):
+    id: int
     name: str
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     country_code: str | None = None
+    country: str | None = None
+    admin1: str | None = None
 
 
 class GeocodingPayload(BaseModel):

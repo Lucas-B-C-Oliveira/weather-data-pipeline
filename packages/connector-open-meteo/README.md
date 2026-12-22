@@ -14,6 +14,7 @@ models in an adapter.
 | The response contract: fields and types | Whether values are plausible: the project decides |
 | Units: asks for °C and m/s, converts °F, km/h, mph and knots | The project's models (`City`, `WeatherReading`) |
 | One request for many points; one unusable answer never discards the others | |
+| Geocoding: the GeoNames id, country and region of each match, so namesakes stay apart | |
 
 ```python
 from open_meteo import Coordinates, OpenMeteoClient, create_http_client

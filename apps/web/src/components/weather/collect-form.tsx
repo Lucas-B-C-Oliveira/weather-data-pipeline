@@ -6,13 +6,14 @@ import { type KeyboardEvent, useActionState, useEffect, useRef, useState } from 
 import { toast } from "sonner";
 import { type CollectState, collectWeather } from "@/app/actions";
 import { Button } from "@/components/ui/button";
-import type { CollectionRun } from "@/lib/api/client";
+import { collectedPlaces } from "@/lib/cities";
 
 const MAX_CITIES = 25;
 
 /**
- * Names cities as chips: Enter or a comma adds one, Backspace on an empty field removes the last.
- * With no city named, the API collects the 10 cities from the exercise.
+ * Names cities as chips: Enter adds one, Backspace on an empty field removes the last. A comma
+ * belongs to the name: "Springfield, Illinois" picks one of several Springfields. With no city
+ * named, the API collects the 10 cities from the exercise.
  */
 export function CollectForm() {
   const [state, formAction, pending] = useActionState(collectWeather, {
@@ -33,7 +34,12 @@ export function CollectForm() {
       setDraft("");
       // Point the ranking at the cities that were just collected.
       const params = new URLSearchParams(window.location.search);
-      params.set("collected", collectedCities(state.run).join(","));
+      params.set(
+        "collected",
+        collectedPlaces(state.run)
+          .map((place) => place.id)
+          .join(","),
+      );
       router.replace(`/?${params}`, { scroll: false });
     }
   }, [state, router]);
@@ -46,7 +52,7 @@ export function CollectForm() {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter" || event.key === ",") {
+    if (event.key === "Enter") {
       if (!draft.trim()) return; // An empty Enter submits the form.
       event.preventDefault();
       addDraft();
@@ -90,7 +96,7 @@ export function CollectForm() {
               if (!pressingSubmit.current) addDraft();
               pressingSubmit.current = false;
             }}
-            placeholder={cities.length ? "Add another city" : "Lisbon, Buenos Aires, Nairobi…"}
+            placeholder={cities.length ? "Add another city" : "Lisbon, or Springfield, Illinois…"}
             autoComplete="off"
             maxLength={100}
             className="min-w-40 flex-1 bg-transparent py-1 text-base outline-none placeholder:text-muted-foreground/70"
@@ -109,7 +115,7 @@ export function CollectForm() {
       </div>
       <p id="collect-hint" className="text-sm text-muted-foreground">
         {cities.length || draft
-          ? "Any city works: names the exercise does not list are located with Open-Meteo."
+          ? "Enter adds a city. Add a state or country to pick one of several: Springfield, Illinois."
           : "Leave it empty to collect the 10 cities from the exercise."}
       </p>
     </form>
@@ -126,15 +132,11 @@ function announce(state: CollectState) {
       toast.error("Collected no city.", { description: failures });
       return;
     }
-    const summary = `Collected ${listCities(collectedCities(run))}. Highlighted in the ranking.`;
+    const names = collectedPlaces(run).map((place) => place.name);
+    const summary = `Collected ${listCities(names)}. Highlighted in the ranking.`;
     if (run.status === "succeeded") toast.success(summary);
     else toast.warning(summary, { description: failures });
   }
-}
-
-function collectedCities(run: CollectionRun): string[] {
-  const failed = new Set(run.failures.map((failure) => failure.city));
-  return run.requested_cities.filter((city) => !failed.has(city));
 }
 
 /** "Lisbon", "Lisbon and Tokyo", or "10 cities". */

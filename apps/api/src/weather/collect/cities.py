@@ -1,50 +1,125 @@
-"""The city list attached to the exercise, and the lookup of cities already known."""
+"""The exercise's city list, how a requested name is read, and the cities already known.
 
+A name is not an identity: there are ten Cambridges and a dozen Springfields. Every city carries its
+GeoNames id, and a request can say which one it means: "Springfield, Illinois", "Cambridge, US".
+"""
+
+import unicodedata
 from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from math import asin, cos, radians, sin, sqrt
 
 from weather.models import City
 
+# The coordinates attached to the exercise, with the GeoNames ids Open-Meteo's geocoding gives
+# these cities, so a geocoded "Moskva" or "London, GB" is recognised as the same city.
 DEFAULT_CITIES = (
-    City("New York", 40.7128, -74.0060, "US"),
-    City("Tokyo", 35.6895, 139.6917, "JP"),
-    City("London", 51.5074, -0.1278, "GB"),
-    City("Paris", 48.8566, 2.3522, "FR"),
-    City("Berlin", 52.5200, 13.4050, "DE"),
-    City("Sydney", -33.8688, 151.2093, "AU"),
-    City("Mumbai", 19.0760, 72.8777, "IN"),
-    City("Cape Town", -33.9249, 18.4241, "ZA"),
-    City("Moscow", 55.7558, 37.6173, "RU"),
-    City("Rio de Janeiro", -22.9068, -43.1729, "BR"),
+    City("geonames:5128581", "New York", 40.7128, -74.0060, "US", "United States", "New York"),
+    City("geonames:1850147", "Tokyo", 35.6895, 139.6917, "JP", "Japan", "Tokyo"),
+    City("geonames:2643743", "London", 51.5074, -0.1278, "GB", "United Kingdom", "England"),
+    City("geonames:2988507", "Paris", 48.8566, 2.3522, "FR", "France", "Île-de-France Region"),
+    City("geonames:2950159", "Berlin", 52.5200, 13.4050, "DE", "Germany", "State of Berlin"),
+    City("geonames:2147714", "Sydney", -33.8688, 151.2093, "AU", "Australia", "New South Wales"),
+    City("geonames:1275339", "Mumbai", 19.0760, 72.8777, "IN", "India", "Maharashtra"),
+    City("geonames:3369157", "Cape Town", -33.9249, 18.4241, "ZA", "South Africa", "Western Cape"),
+    City("geonames:524901", "Moscow", 55.7558, 37.6173, "RU", "Russia", "Moscow"),
+    City(
+        "geonames:3451190", "Rio de Janeiro", -22.9068, -43.1729, "BR", "Brazil", "Rio de Janeiro"
+    ),
 )
 
-# Two places closer than this are the same city: a geocoder's centre and the exercise's
-# coordinates for one city differ by a few kilometres, while distinct cities are much further apart.
+# A city stored before ids existed (`legacy:<name>`) is the geocoded place with its name within
+# this distance: a geocoder's centre and stored coordinates differ by a few kilometres.
 SAME_CITY_KM = 25
 
 EARTH_RADIUS_KM = 6371
 
 
+def geonames_id(geonames: int) -> str:
+    return f"geonames:{geonames}"
+
+
+def normalize(text: str) -> str:
+    """Case, accents and surrounding spaces ignored: "  SÃO paulo " reads as "sao paulo"."""
+    decomposed = unicodedata.normalize("NFKD", text.strip().casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+@dataclass(frozen=True, slots=True)
+class CityQuery:
+    """A requested city: "Springfield, Illinois, US" is the name plus what narrows it down."""
+
+    text: str
+    name: str
+    qualifiers: tuple[str, ...] = ()
+
+    @classmethod
+    def parse(cls, text: str) -> CityQuery:
+        name, *qualifiers = (part.strip() for part in text.split(","))
+        return cls(text.strip(), name, tuple(q for q in qualifiers if q))
+
+    @property
+    def country_code(self) -> str | None:
+        """A two-letter qualifier, such as `US`: the geocoder can search that country only."""
+        return next((q.upper() for q in self.qualifiers if len(q) == 2 and q.isalpha()), None)  # noqa: PLR2004
+
+    def matches(self, city: City) -> bool:
+        """Every qualifier names the city's country (code or name) or region ("Illinois" fits
+        "State of Illinois")."""
+        return all(_qualifies(normalize(qualifier), city) for qualifier in self.qualifiers)
+
+
+def _qualifies(qualifier: str, city: City) -> bool:
+    exact = {normalize(value) for value in (city.country_code, city.country) if value}
+    region = f" {normalize(city.region)} " if city.region else ""
+    return qualifier in exact or f" {qualifier} " in region
+
+
 class CityDirectory:
-    """Cities already known, so a city is never collected twice under two names or coordinates."""
+    """Cities already known (the predefined ones, then those collected before), by id and name."""
 
     def __init__(self, cities: Iterable[City]) -> None:
-        self._cities: dict[str, City] = {}
+        self._by_id: dict[str, City] = {}
         for city in cities:
-            self._cities.setdefault(city.name.casefold(), city)
+            self._by_id.setdefault(city.id, city)
 
-    def find(self, name: str) -> City | None:
-        """The known city with this name, ignoring case and surrounding spaces."""
-        return self._cities.get(name.strip().casefold())
+    def predefined(self, query: CityQuery) -> City | None:
+        """A predefined city named without qualifiers: "tokyo" needs no geocoding."""
+        if query.qualifiers:
+            return None
+        name = normalize(query.name)
+        return next((c for c in DEFAULT_CITIES if normalize(c.name) == name), None)
 
-    def same_place_as(self, city: City) -> City:
-        """The known city at the same place, or this city when it is new."""
-        nearest = min(
-            self._cities.values(), key=lambda known: distance_km(known, city), default=None
+    def known(self, query: CityQuery) -> list[City]:
+        """The known cities the query fits, for when the geocoder cannot be reached."""
+        name = normalize(query.name)
+        return [
+            city
+            for city in self._by_id.values()
+            if normalize(city.name) == name and query.matches(city)
+        ]
+
+    def canonical(self, city: City) -> City:
+        """The known city this geocoded place is, or the place itself when it is new.
+
+        Same id: the known city (a predefined one keeps the exercise's coordinates). A legacy city
+        of the same name nearby: the place, under the legacy id, so its history continues and it
+        gains the region and country it was stored without.
+        """
+        if known := self._by_id.get(city.id):
+            return known
+        name = normalize(city.name)
+        legacy = next(
+            (
+                known
+                for known in self._by_id.values()
+                if known.id.startswith("legacy:")
+                and normalize(known.name) == name
+                and distance_km(known, city) <= SAME_CITY_KM
+            ),
+            None,
         )
-        if nearest is not None and distance_km(nearest, city) <= SAME_CITY_KM:
-            return nearest
-        return city
+        return replace(city, id=legacy.id) if legacy else city
 
 
 def distance_km(a: City, b: City) -> float:

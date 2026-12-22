@@ -26,13 +26,41 @@ class Schema(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
+CITY_ID = Field(
+    description="The city's identity: `geonames:<id>`, its GeoNames id. Names are not unique "
+    "(there are many Springfields); ids are. Cities stored before ids existed have "
+    "`legacy:<name>`.",
+    examples=["geonames:4250542"],
+)
+REGION = Field(
+    description="State, province or region (GeoNames' first-level division), when known. With "
+    "`country`, it tells namesakes apart.",
+    examples=["Illinois"],
+)
+
+
 class Location(Schema):
-    name: str = Field(examples=["Lisbon"])
+    id: str = CITY_ID
+    name: str = Field(examples=["Springfield"])
+    region: str | None = REGION
+    country: str | None = Field(description="Country name, when known.", examples=["United States"])
     country_code: str | None = Field(
-        description="ISO 3166-1 alpha-2 code, when known.", examples=["PT"]
+        description="ISO 3166-1 alpha-2 code, when known.", examples=["US"]
     )
-    latitude: float = Field(ge=-90, le=90, examples=[38.71667])
-    longitude: float = Field(ge=-180, le=180, examples=[-9.13333])
+    latitude: float = Field(ge=-90, le=90, examples=[39.80172])
+    longitude: float = Field(ge=-180, le=180, examples=[-89.64371])
+
+    @classmethod
+    def from_domain(cls, city: models.City) -> Self:
+        return cls(
+            id=city.id,
+            name=city.name,
+            region=city.region,
+            country=city.country,
+            country_code=city.country_code,
+            latitude=city.latitude,
+            longitude=city.longitude,
+        )
 
 
 class City(Location):
@@ -66,7 +94,10 @@ class Quality(Schema):
 class Reading(Schema):
     """One observation of one city. Fahrenheit and mph are calculated from the metric values."""
 
-    city: str = Field(examples=["Tokyo"])
+    city_id: str = CITY_ID
+    city: str = Field(description="The city's name. Not unique: see `city_id`.", examples=["Tokyo"])
+    region: str | None = REGION
+    country: str | None = Field(description="Country name, when known.", examples=["Japan"])
     country_code: str | None = Field(description="ISO 3166-1 alpha-2 code.", examples=["JP"])
     latitude: float = Field(examples=[35.6895])
     longitude: float = Field(examples=[139.6917])
@@ -96,6 +127,25 @@ class CityFailure(Schema):
     reason: str = Field(examples=["City not found"])
 
 
+class CityResolution(Schema):
+    """Which place a requested name became, and the others it could have meant."""
+
+    query: str = Field(description="The name as requested.", examples=["Springfield"])
+    city: Location = Field(description="The place collected: the best match for `query`.")
+    alternatives: list[Location] = Field(
+        description="Other places with that name, best match first. To collect one, name it "
+        'with its region or country: `"Springfield, Illinois"`, `"Springfield, US"`.'
+    )
+
+    @classmethod
+    def from_domain(cls, resolution: models.CityResolution) -> Self:
+        return cls(
+            query=resolution.query,
+            city=Location.from_domain(resolution.city),
+            alternatives=[Location.from_domain(city) for city in resolution.alternatives],
+        )
+
+
 class CollectionRun(Schema):
     """The record of one collection: what was asked, what came back and what failed."""
 
@@ -110,6 +160,10 @@ class CollectionRun(Schema):
     )
     readings_collected: int = Field(ge=0, description="Cities collected.", examples=[2])
     failures: list[CityFailure] = Field(description="Every city not collected, and why.")
+    resolutions: list[CityResolution] = Field(
+        description="Which place each requested name became, in request order. A failed city "
+        "is named in `failures` by its request (not found) or by its full name (no weather)."
+    )
     started_at: datetime = Field(description="UTC.")
     finished_at: datetime = Field(description="UTC.")
     duration_ms: int = Field(ge=0, examples=[412])
@@ -122,6 +176,7 @@ class CollectionRun(Schema):
             requested_cities=run.requested_cities,
             readings_collected=run.readings_collected,
             failures=[CityFailure(city=f.city, reason=f.reason) for f in run.failures],
+            resolutions=[CityResolution.from_domain(r) for r in run.resolutions],
             started_at=run.started_at,
             finished_at=run.finished_at,
             duration_ms=round((run.finished_at - run.started_at).total_seconds() * 1000),
@@ -133,8 +188,10 @@ class CollectionRunRequest(Schema):
         default_factory=list,
         max_length=MAX_CITIES_PER_RUN,
         description="City names. Predefined cities use their known coordinates; any other name is "
-        "geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.",
-        examples=[["Tokyo", "Lisbon", "Buenos Aires"]],
+        "geocoded with Open-Meteo, and the best match is collected (see `resolutions` in the "
+        'answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, '
+        '`"Cambridge, US"`. Leave empty to collect the 10 predefined cities.',
+        examples=[["Tokyo", "Lisbon", "Springfield, Illinois"]],
     )
 
 

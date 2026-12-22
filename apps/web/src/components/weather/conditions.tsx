@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
 import { UnitControls } from "@/components/weather/unit-controls";
 import type { RankedReading } from "@/lib/api/client";
+import { distinctName, placeOf, repeatedNames } from "@/lib/cities";
 import { formatNumber } from "@/lib/format";
 import { thermalColor } from "@/lib/thermal";
 import { inProse, temperatureParts, type Units, windParts } from "@/lib/units";
@@ -21,6 +22,7 @@ export async function Conditions() {
   ]);
   if (readings.length === 0) return <NoConditions />;
 
+  const name = cityNamer(readings);
   const warmest = readings[0];
   const coldest = readings[readings.length - 1];
   const mostHumid = maxBy(readings, (r) => r.humidity_percent);
@@ -35,14 +37,15 @@ export async function Conditions() {
             id="conditions-title"
             className="font-display text-4xl leading-[1.05] font-semibold tracking-[-0.03em] text-balance sm:text-6xl"
           >
-            {warmest.city} is the warmest of {readings.length} cities right now, at{" "}
+            {name(warmest)} is the warmest of {readings.length} cities right now, at{" "}
             {inProse(temperatureParts(warmest, units.temperature))}.
           </h1>
           <p className="max-w-2xl text-lg leading-relaxed text-muted-foreground text-pretty">
-            {coldest.city} is the coldest at {inProse(temperatureParts(coldest, units.temperature))}
-            , {mostHumid.city} the most humid at {formatNumber(mostHumid.humidity_percent, 0)}%, and{" "}
-            {windiest.city} the windiest at {inProse(windParts(windiest, units.windSpeed))}. Last
-            observed <TimeAgo iso={latest} />.
+            {name(coldest)} is the coldest at{" "}
+            {inProse(temperatureParts(coldest, units.temperature))}, {name(mostHumid)} the most
+            humid at {formatNumber(mostHumid.humidity_percent, 0)}%, and {name(windiest)} the
+            windiest at {inProse(windParts(windiest, units.windSpeed))}. Last observed{" "}
+            <TimeAgo iso={latest} />.
           </p>
         </div>
         <UnitControls units={units} className="justify-end self-end sm:self-start" />
@@ -54,6 +57,7 @@ export async function Conditions() {
 
 /** Every city as one band of the thermal scale, coldest to warmest. */
 function Spectrum({ readings, units }: { readings: RankedReading[]; units: Units }) {
+  const name = cityNamer(readings);
   const coldestFirst = [...readings].reverse();
   const coldest = coldestFirst[0];
   const warmest = coldestFirst[coldestFirst.length - 1];
@@ -66,25 +70,25 @@ function Spectrum({ readings, units }: { readings: RankedReading[]; units: Units
       >
         {coldestFirst.map((reading) => (
           <li
-            key={reading.city}
+            key={reading.city_id}
             className="group relative flex-1"
             style={{
               backgroundColor: thermalColor(reading.temperature_celsius),
             }}
-            title={`${reading.city}: ${temperatureParts(reading, units.temperature).primary}`}
+            title={`${name(reading)}: ${temperatureParts(reading, units.temperature).primary}`}
           >
             <span className="sr-only">
-              {reading.city}, {temperatureParts(reading, units.temperature).primary}
+              {name(reading)}, {temperatureParts(reading, units.temperature).primary}
             </span>
           </li>
         ))}
       </ol>
       <figcaption className="flex justify-between text-sm text-muted-foreground tabular-nums">
         <span>
-          {coldest.city} {temperatureParts(coldest, units.temperature).primary}
+          {name(coldest)} {temperatureParts(coldest, units.temperature).primary}
         </span>
         <span>
-          {warmest.city} {temperatureParts(warmest, units.temperature).primary}
+          {name(warmest)} {temperatureParts(warmest, units.temperature).primary}
         </span>
       </figcaption>
     </figure>
@@ -117,6 +121,12 @@ export function ConditionsSkeleton() {
       <div className="h-14 animate-pulse rounded-xl bg-muted" />
     </div>
   );
+}
+
+/** Names for prose: a name shown twice gets its region and country, "Springfield (Missouri, …)". */
+function cityNamer(readings: RankedReading[]): (reading: RankedReading) => string {
+  const repeated = repeatedNames(readings.map(placeOf));
+  return (reading) => distinctName(placeOf(reading), repeated);
 }
 
 function maxBy<T>(items: T[], value: (item: T) => number): T {

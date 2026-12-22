@@ -1,7 +1,7 @@
 import { ArrowLeftIcon } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageShell } from "@/components/page-shell";
@@ -10,19 +10,23 @@ import { HistoryChart, type HistoryPoint } from "@/components/weather/history-ch
 import { QualityFlag } from "@/components/weather/quality-flag";
 import { UnitControls } from "@/components/weather/unit-controls";
 import type { Reading } from "@/lib/api/client";
+import { placeOf, qualifier } from "@/lib/cities";
 import { flag, formatNumber, formatUtcTime } from "@/lib/format";
+import { cityHref } from "@/lib/ranking";
 import { thermalColor } from "@/lib/thermal";
 import { temperatureParts, windParts } from "@/lib/units";
 import { getUnits } from "@/lib/units-server";
-import { getCityHistory } from "@/lib/weather";
+import { getCityHistory, getCityIdsNamed } from "@/lib/weather";
 
 type Props = PageProps<"/cities/[city]">;
 
 const DAY = 24 * 60 * 60 * 1000;
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { city } = await params;
-  return { title: `${decodeURIComponent(city)} · Weather Pipeline` };
+  await connection();
+  const history = await getCityHistory(decodeURIComponent((await params).city));
+  const name = history[0]?.city ?? "City";
+  return { title: `${name} · Weather Pipeline` };
 }
 
 /** One city: its latest reading, how it moved over the last day, and every reading behind it. */
@@ -43,13 +47,20 @@ export default function CityPage({ params }: Props) {
   );
 }
 
+/** The URL holds the city's id (`/cities/geonames:4250542`): a name may belong to several cities. */
 async function CityHistory({ params }: Pick<Props, "params">) {
-  const city = decodeURIComponent((await params).city);
+  const cityId = decodeURIComponent((await params).city);
   await connection();
-  const [history, units] = await Promise.all([getCityHistory(city), getUnits()]);
-  if (history.length === 0) notFound();
+  const [history, units] = await Promise.all([getCityHistory(cityId), getUnits()]);
+  if (history.length === 0) {
+    // A link by name (`/cities/Lisbon`, from before ids) still works while the name is unique.
+    const ids = cityId.includes(":") ? [] : await getCityIdsNamed(cityId);
+    if (ids.length === 1) redirect(cityHref(ids[0]));
+    notFound();
+  }
 
   const latest = history[0];
+  const place = qualifier(placeOf(latest));
   const fahrenheit = units.temperature === "fahrenheit";
   const mph = units.windSpeed === "mph";
   const temperature = temperatureParts(latest, units.temperature);
@@ -79,6 +90,7 @@ async function CityHistory({ params }: Pick<Props, "params">) {
               {latest.city}
             </h1>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+              {place && <span className="text-foreground">{place}</span>}
               <span className="tabular-nums">
                 {formatNumber(latest.latitude, 2)}, {formatNumber(latest.longitude, 2)}
               </span>

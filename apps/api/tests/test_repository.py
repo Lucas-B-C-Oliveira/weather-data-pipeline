@@ -10,9 +10,18 @@ from datetime import timedelta
 from uuid import uuid7
 
 import pytest
+from psycopg import connect
 
-from tests.conftest import LONDON, NEW_YORK, OBSERVED_AT, TOKYO, reading
-from weather.models import CityFailure, CollectionRun
+from tests.conftest import (
+    LONDON,
+    NEW_YORK,
+    OBSERVED_AT,
+    SPRINGFIELD_IL,
+    SPRINGFIELD_MO,
+    TOKYO,
+    reading,
+)
+from weather.models import CityFailure, CityResolution, CollectionRun
 from weather.storage.cli import main as db_command
 from weather.storage.migrate import downgrade_database, upgrade_database
 from weather.storage.repository import PostgresWeatherRepository, create_pool
@@ -40,7 +49,10 @@ def make_run(failures: list[CityFailure] | None = None, offset_minutes: int = 0)
 
 
 def test_round_trips_a_run(repository):
-    run = make_run([CityFailure("Xanadu Prime", "City not found")])
+    run = replace(
+        make_run([CityFailure("Xanadu Prime", "City not found")]),
+        resolutions=[CityResolution("Springfield", SPRINGFIELD_MO, (SPRINGFIELD_IL,))],
+    )
 
     repository.save_run(run, [reading(TOKYO, 15, 60, 3)])
 
@@ -85,6 +97,19 @@ def test_city_filters_ignore_case_and_take_several_cities(repository):
     assert page.total == 2
 
 
+def test_keeps_namesakes_apart(repository):
+    repository.save_run(
+        make_run(), [reading(SPRINGFIELD_MO, 20, 50, 2), reading(SPRINGFIELD_IL, 18, 55, 6)]
+    )
+
+    by_name = repository.latest_readings(["springfield"])
+    by_id = repository.list_readings(city_ids=[SPRINGFIELD_IL.id], limit=10, offset=0)
+
+    assert [r.city for r in by_name] == [SPRINGFIELD_IL, SPRINGFIELD_MO]
+    assert [(r.city.region, r.temperature_c) for r in by_id.items] == [("Illinois", 18)]
+    assert set(repository.known_cities()) == {SPRINGFIELD_MO, SPRINGFIELD_IL}
+
+
 def test_paginates_runs_newest_first_with_the_full_total(repository):
     runs = [make_run(offset_minutes=minute) for minute in range(3)]
     for run in runs:
@@ -116,6 +141,39 @@ def test_migrations_apply_and_roll_back_cleanly(repository):
 
     repository.ping()
     assert repository.known_cities() == []
+
+
+def test_identifying_cities_by_id_keeps_the_stored_readings(repository):
+    """Migration 0004 on data stored by name: predefined cities get their GeoNames id, others a
+    legacy id, and "tokyo" stored next to "Tokyo" at the same time becomes one reading."""
+    assert DATABASE_URL
+    downgrade_database(DATABASE_URL, "0003")
+    with connect(DATABASE_URL) as connection:
+        connection.execute(
+            "INSERT INTO collection_runs VALUES (%s, '{}', 3, '[]', %s, %s)",
+            (uuid7(), OBSERVED_AT, OBSERVED_AT),
+        )
+        connection.execute(
+            """
+            INSERT INTO weather_readings
+                (city, observed_at, country_code, latitude, longitude,
+                 temperature_c, humidity_percent, wind_speed_mps, run_id)
+            SELECT city, %s, cc, 1, 2, 15, 60, 3, (SELECT id FROM collection_runs)
+            FROM (VALUES ('Tokyo', 'JP'), ('tokyo', 'JP'), ('Lisbon', 'PT')) AS v (city, cc)
+        """,
+            (OBSERVED_AT,),
+        )
+
+    upgrade_database(DATABASE_URL)
+
+    assert {(c.id, c.name.lower()) for c in repository.known_cities()} == {
+        (TOKYO.id, "tokyo"),
+        ("legacy:lisbon", "lisbon"),
+    }
+    assert repository.list_readings(limit=10, offset=0).total == 2
+    downgrade_database(DATABASE_URL, "0003")
+    upgrade_database(DATABASE_URL)
+    assert repository.list_readings(limit=10, offset=0).total == 2
 
 
 def test_reset_leaves_an_empty_migrated_database(repository, monkeypatch):

@@ -45,7 +45,7 @@ export function parseRanking(searchParams: Record<string, string | string[] | un
   });
 }
 
-/** Cities named in `?collected=`, lower-cased, so the ranking can point them out. */
+/** Cities in `?collected=` (ids, or lower-cased names), so the ranking can point them out. */
 export function parseCollected(
   searchParams: Record<string, string | string[] | undefined>,
 ): Set<string> {
@@ -58,8 +58,9 @@ export function rankingHref({ sort, order }: Ranking): string {
   return `/?${new URLSearchParams({ sort, order })}`;
 }
 
-export function cityHref(city: string): `/cities/${string}` {
-  return `/cities/${encodeURIComponent(city)}`;
+/** A city's page, by id: a name may belong to several cities. */
+export function cityHref(cityId: string): `/cities/${string}` {
+  return `/cities/${encodeURIComponent(cityId)}`;
 }
 
 /**
