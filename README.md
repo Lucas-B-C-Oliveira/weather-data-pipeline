@@ -191,16 +191,18 @@ Download it as a chart:
 curl -OJ localhost:8000/v1/weather/charts/temperature.png
 ```
 
-| Method and path | What it does |
-|---|---|
-| `POST /v1/collection-runs` | Collects the named cities (`{"cities": ["Lisbon"]}`), or the exercise's 10 |
-| `GET /v1/collection-runs`, `GET /v1/collection-runs/{id}` | Past collections: status, cities, failures and why |
-| `GET /v1/weather` | Latest reading of each city, ranked (`sort_by`, `order`, `limit`, `city`) |
-| `GET /v1/weather.csv` | The same ranking as the exercise's CSV (`temperature_unit`, `wind_speed_unit`) |
-| `GET /v1/weather/charts/{metric}.{png,svg}` | Chart of `temperature`, `humidity` or `wind_speed` (`theme`, units) |
-| `GET /v1/readings` | Every stored reading, newest first, paginated |
-| `GET /v1/cities`, `GET /v1/locations?name=` | The exercise's cities; any city's coordinates |
-| `GET /health` | API and database readiness |
+| Endpoint | Returns | Main parameters |
+|---|---|---|
+| `POST /v1/collection-runs` | The new collection run (`201`, with `Location`): status, cities collected, failures and why | Body `{"cities": ["Lisbon"]}`; no body collects the exercise's 10 |
+| `GET /v1/collection-runs` | Past collection runs, newest first, paginated | `limit`, `offset` |
+| `GET /v1/collection-runs/{id}` | One collection run | `id` |
+| `GET /v1/weather` | The latest reading of each city, ranked, with °F and mph | `sort_by`, `order`, `limit`, `city` |
+| `GET /v1/weather.csv` | The same ranking, as the exercise's CSV | As above, plus `temperature_unit`, `wind_speed_unit` |
+| `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `theme`, `temperature_unit`, `wind_speed_unit` |
+| `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `limit`, `offset` |
+| `GET /v1/cities` | The exercise's 10 cities, with coordinates | None |
+| `GET /v1/locations` | Places matching a name, with coordinates (Open-Meteo geocoding) | `name`, `limit` |
+| `GET /health` | Whether the API and its database are up | None |
 
 </dd></dl>
 

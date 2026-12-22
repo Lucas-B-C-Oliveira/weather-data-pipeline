@@ -45,18 +45,18 @@ The committed [`output/weather_data.csv`](output/weather_data.csv) and
 - API reference (Scalar): <http://localhost:8000/docs>
 - OpenAPI document: <http://localhost:8000/openapi.json>, also committed as [`openapi.json`](openapi.json)
 
-| Method and path | What it does |
-|---|---|
-| `POST /v1/collection-runs` | Collect the current weather of the named cities, or of the 10 predefined ones |
-| `GET /v1/collection-runs` | Past collections, newest first, paginated |
-| `GET /v1/collection-runs/{id}` | One collection: status, counts and every failed city with its reason |
-| `GET /v1/weather` | Latest reading of each city, ranked by `sort_by` and `order`, optionally `limit`ed |
-| `GET /v1/weather.csv` | The same ranking as `weather_data.csv` |
-| `GET /v1/weather/charts/{metric}.{png,svg}` | Bar chart of `temperature`, `humidity` or `wind_speed`, as an image or a plot |
-| `GET /v1/readings` | Every stored reading, newest first, paginated, filterable by `city` |
-| `GET /v1/cities` | The 10 predefined cities |
-| `GET /v1/locations?name=` | Coordinates of any city, from Open-Meteo geocoding |
-| `GET /health` | API and database readiness |
+| Endpoint | Returns | Main parameters |
+|---|---|---|
+| `POST /v1/collection-runs` | The new collection run (`201`, with `Location`): status, cities collected, failures and why | Body `{"cities": ["Lisbon"]}`; no body collects the exercise's 10 |
+| `GET /v1/collection-runs` | Past collection runs, newest first, paginated | `limit`, `offset` |
+| `GET /v1/collection-runs/{id}` | One collection run | `id` |
+| `GET /v1/weather` | The latest reading of each city, ranked, with °F and mph | `sort_by`, `order`, `limit`, `city` |
+| `GET /v1/weather.csv` | The same ranking, as the exercise's CSV | As above, plus `temperature_unit`, `wind_speed_unit` |
+| `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `theme`, `temperature_unit`, `wind_speed_unit` |
+| `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `limit`, `offset` |
+| `GET /v1/cities` | The exercise's 10 cities, with coordinates | None |
+| `GET /v1/locations` | Places matching a name, with coordinates (Open-Meteo geocoding) | `name`, `limit` |
+| `GET /health` | Whether the API and its database are up | None |
 
 ```bash
 curl -X POST localhost:8000/v1/collection-runs -H 'Content-Type: application/json' -d '{"cities": ["Lisbon", "Tokyo"]}'
