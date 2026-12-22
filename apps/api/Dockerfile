@@ -13,6 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /repo/apps/api
 COPY packages/connector-sdk /repo/packages/connector-sdk
 COPY packages/file-naming /repo/packages/file-naming
+COPY packages/charts /repo/packages/charts
 
 # ---- dev: every dependency; `docker compose watch` syncs the code and uvicorn reloads it ----
 FROM base AS dev
@@ -21,7 +22,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-install-proj
 COPY apps/api ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked
 EXPOSE 8000
-CMD ["uvicorn", "--factory", "weather.api.app:create_app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "src", "--reload-dir", "/repo/packages/connector-sdk/src", "--reload-dir", "/repo/packages/file-naming/src"]
+CMD ["uvicorn", "--factory", "weather.api.app:create_app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "src", "--reload-dir", "/repo/packages/connector-sdk/src", "--reload-dir", "/repo/packages/file-naming/src", "--reload-dir", "/repo/packages/charts/src"]
 
 # ---- runtime: production dependencies only, as a non-root user ----
 FROM base AS runtime

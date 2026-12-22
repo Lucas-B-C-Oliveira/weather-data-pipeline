@@ -1,14 +1,15 @@
 """Request and response bodies. Their descriptions and examples are what the OpenAPI docs show."""
 
-from collections.abc import Hashable, Mapping
+from dataclasses import asdict
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Self
+from typing import Annotated, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from weather.models import CollectionRun, RunStatus
+from weather.process.report import ReportRow
 
 MAX_CITIES_PER_RUN = 25
 
@@ -74,9 +75,9 @@ class Reading(Schema):
     quality: Quality
 
     @classmethod
-    def from_report_row(cls, row: Mapping[Hashable, Any]) -> Self:
-        """One row of the pandas report, with its `issues` summarised as `quality`."""
-        return cls.model_validate({**row, "quality": Quality.from_issues(row["issues"])})
+    def from_report_row(cls, row: ReportRow) -> Self:
+        """One row of the report, with its `issues` summarised as `quality`."""
+        return cls.model_validate({**asdict(row), "quality": Quality.from_issues(list(row.issues))})
 
 
 class RankedReading(Reading):

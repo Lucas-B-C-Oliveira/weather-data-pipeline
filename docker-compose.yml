@@ -71,6 +71,9 @@ services:
           path: packages/file-naming/src
           target: /repo/packages/file-naming/src
         - action: sync
+          path: packages/charts/src
+          target: /repo/packages/charts/src
+        - action: sync
           path: apps/api/alembic.ini
           target: /repo/apps/api/alembic.ini
         - action: rebuild

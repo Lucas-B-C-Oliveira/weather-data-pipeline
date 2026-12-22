@@ -187,6 +187,24 @@ wheels = [
 ]
 
 [[package]]
+name = "charts"
+version = "1.0.0"
+source = { editable = "../../packages/charts" }
+dependencies = [
+    { name = "matplotlib" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "matplotlib", specifier = "==3.11.2" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = "==2.5.0" },
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "ruff", specifier = "==0.17.8" },
+]
+
+[[package]]
 name = "click"
 version = "8.5.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1223,10 +1241,10 @@ version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
+    { name = "charts" },
     { name = "connector-sdk" },
     { name = "fastapi" },
     { name = "file-naming" },
-    { name = "matplotlib" },
     { name = "pandas" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic" },
@@ -1249,10 +1267,10 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = "==1.20.1" },
+    { name = "charts", editable = "../../packages/charts" },
     { name = "connector-sdk", editable = "../../packages/connector-sdk" },
     { name = "fastapi", specifier = "==0.168.4" },
     { name = "file-naming", editable = "../../packages/file-naming" },
-    { name = "matplotlib", specifier = "==3.11.2" },
     { name = "pandas", specifier = "==3.1.2" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = "==3.3.10" },
     { name = "pydantic", specifier = "==2.14.4" },

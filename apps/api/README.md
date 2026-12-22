@@ -77,8 +77,9 @@ src/weather/
 │   │                        (HTTP itself comes from packages/connector-sdk)
 │   ├── cities.py          the exercise's 10 cities; known-city lookup by name or distance
 │   └── collector.py       resolves cities and collects them; every problem becomes a failure
-├── process/report.py   2. Process: pandas DataFrame, °F and mph, ranking
-├── export/             3. Export: csv.py (weather_data.csv), charts.py (matplotlib PNG/SVG)
+├── process/report.py   2. Process: °F, mph, ranking (pandas stays inside; callers get ReportRow)
+├── export/             3. Export: csv.py (weather_data.csv), charts.py (what each chart shows;
+│                         packages/charts draws it)
 ├── storage/            PostgreSQL: repository.py (raw SQL), migrations/ (Alembic), cli.py (weather-db)
 ├── runs.py             a collection, stored with its audit record
 ├── api/                FastAPI: routes, schemas, RFC 9457 errors, OpenAPI

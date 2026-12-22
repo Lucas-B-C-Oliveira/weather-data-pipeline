@@ -1,0 +1,11 @@
+{
+  "name": "charts",
+  "private": true,
+  "description": "Python package. These scripts let Turborepo run it like any other workspace.",
+  "scripts": {
+    "lint": "uv run ruff check . && uv run ruff format --check .",
+    "format": "uv run ruff format . && uv run ruff check --fix .",
+    "typecheck": "uv run mypy",
+    "test": "uv run pytest"
+  }
+}

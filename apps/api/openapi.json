@@ -360,7 +360,7 @@
           "Weather"
         ],
         "summary": "Chart one metric across cities",
-        "description": "A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.\n\nDrawn with matplotlib. Ask for `.png` (image) or `.svg` (plot):\n`/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.",
+        "description": "A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.\n\nDrawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):\n`/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.",
         "operationId": "render_weather_chart",
         "parameters": [
           {
@@ -376,7 +376,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/ChartFormat"
+              "$ref": "#/components/schemas/ImageFormat"
             }
           },
           {
@@ -690,14 +690,6 @@
   },
   "components": {
     "schemas": {
-      "ChartFormat": {
-        "type": "string",
-        "enum": [
-          "png",
-          "svg"
-        ],
-        "title": "ChartFormat"
-      },
       "CityFailure": {
         "properties": {
           "city": {
@@ -745,6 +737,14 @@
           "database"
         ],
         "title": "Health"
+      },
+      "ImageFormat": {
+        "type": "string",
+        "enum": [
+          "png",
+          "svg"
+        ],
+        "title": "ImageFormat"
       },
       "Location": {
         "properties": {

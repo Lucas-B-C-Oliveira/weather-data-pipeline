@@ -3,16 +3,16 @@
 from dataclasses import dataclass
 from typing import Annotated
 
-import pandas as pd
+from charts import ImageFormat
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from file_naming import generate_file_name
 
 from weather.api.dependencies import Repository
 from weather.api.problems import problem_response
 from weather.api.schemas import Order, RankedReading
-from weather.export.charts import ChartFormat, render_bar_chart
+from weather.export import charts as weather_charts
 from weather.export.csv import to_csv
-from weather.process.report import Metric, build_report, rank_cities
+from weather.process.report import Metric, ReportRow, rank_cities
 
 router = APIRouter(prefix="/v1", tags=["Weather"])
 
@@ -51,9 +51,13 @@ def ranking_filter(
 Filter = Annotated[RankingFilter, Depends(ranking_filter)]
 
 
-def _ranked_report(repository: Repository, metric: Metric, ranking: RankingFilter) -> pd.DataFrame:
-    report = build_report(repository.latest_readings(ranking.cities))
-    return rank_cities(report, metric, ascending=ranking.order is Order.ASC, limit=ranking.limit)
+def _ranked_rows(repository: Repository, metric: Metric, ranking: RankingFilter) -> list[ReportRow]:
+    return rank_cities(
+        repository.latest_readings(ranking.cities),
+        metric,
+        ascending=ranking.order is Order.ASC,
+        limit=ranking.limit,
+    )
 
 
 @router.get("/weather", summary="Rank the latest weather of each city")
@@ -69,8 +73,8 @@ def list_weather(
     Every reading carries `observed_at`, so how fresh it is stays visible. The list is empty until
     the first run: `POST /v1/runs`.
     """
-    report = _ranked_report(repository, sort_by, ranking)
-    return [RankedReading.from_report_row(row) for row in report.to_dict("records")]
+    rows = _ranked_rows(repository, sort_by, ranking)
+    return [RankedReading.from_report_row(row) for row in rows]
 
 
 @router.get(
@@ -98,10 +102,10 @@ def download_weather_csv(
     ] = Metric.TEMPERATURE,
 ) -> Response:
     """The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for."""
-    report = _ranked_report(repository, sort_by, ranking)
+    rows = _ranked_rows(repository, sort_by, ranking)
     file_name = generate_file_name("weather-csv", f"{sort_by}-ranked-{ranking.order}", "csv")
     return Response(
-        to_csv(report),
+        to_csv(rows),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
     )
@@ -123,22 +127,22 @@ def download_weather_csv(
 def render_weather_chart(
     repository: Repository,
     metric: Metric,
-    chart_format: ChartFormat,
+    chart_format: ImageFormat,
     ranking: Filter,
 ) -> Response:
     """A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.
 
-    Drawn with matplotlib. Ask for `.png` (image) or `.svg` (plot):
+    Drawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):
     `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.
     """
-    report = _ranked_report(repository, metric, ranking)
-    if report.empty:
+    rows = _ranked_rows(repository, metric, ranking)
+    if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No weather has been collected yet.")
     file_name = generate_file_name(
         "weather-chart", f"{metric}-ranked-{ranking.order}", chart_format
     )
     return Response(
-        render_bar_chart(report, metric, chart_format),
+        weather_charts.render_weather_chart(rows, metric, chart_format),
         media_type=chart_format.media_type,
         # `inline` shows the chart; the name is what a browser saves it as.
         headers={"Content-Disposition": f'inline; filename="{file_name}"'},

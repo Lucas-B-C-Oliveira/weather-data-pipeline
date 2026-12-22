@@ -1,0 +1,36 @@
+"""What a chart is, independent of the library that draws it."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class ImageFormat(StrEnum):
+    PNG = "png"  # an image, for anywhere
+    SVG = "svg"  # a scalable plot, sharp at any size
+
+    @property
+    def media_type(self) -> str:
+        return {ImageFormat.PNG: "image/png", ImageFormat.SVG: "image/svg+xml"}[self]
+
+
+@dataclass(frozen=True, slots=True)
+class Bar:
+    label: str
+    value: float
+    color: str  # "#rrggbb"
+
+
+@dataclass(frozen=True, slots=True)
+class BarChart:
+    """Horizontal bars, drawn top to bottom in the given order, each labelled with its value."""
+
+    title: str
+    bars: tuple[Bar, ...]
+    value_format: str = "{:.1f}"
+
+
+@dataclass(frozen=True, slots=True)
+class Theme:
+    background: str = "#0c1020"
+    text: str = "#e9edf7"
+    muted: str = "#8e97b0"

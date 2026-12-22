@@ -6,10 +6,10 @@ readme = "README.md"
 requires-python = "==3.14.11"
 dependencies = [
     "alembic==1.20.1",
+    "charts==1.0.0",
     "connector-sdk==1.0.0",
     "fastapi==0.168.4",
     "file-naming==1.0.0",
-    "matplotlib==3.11.2",
     "pandas==3.1.2",
     "psycopg[binary,pool]==3.3.10",
     "pydantic==2.14.4",
@@ -24,6 +24,7 @@ weather = "weather.cli:main"
 weather-db = "weather.storage.cli:main"
 
 [tool.uv.sources]
+charts = { path = "../../packages/charts", editable = true }
 connector-sdk = { path = "../../packages/connector-sdk", editable = true }
 file-naming = { path = "../../packages/file-naming", editable = true }
 

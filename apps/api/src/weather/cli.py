@@ -21,9 +21,9 @@ from weather.collect.connectors.open_meteo import (
     create_http_client,
 )
 from weather.config import Settings
-from weather.export.charts import render_bar_chart
-from weather.export.csv import CSV_FILENAME, CSV_HEADERS, to_csv
-from weather.process.report import Metric, build_report, rank_cities
+from weather.export.charts import render_weather_chart
+from weather.export.csv import CSV_FILENAME, to_csv, to_text_table
+from weather.process.report import Metric, rank_cities
 
 logger = logging.getLogger("weather")
 
@@ -49,23 +49,20 @@ def main(argv: list[str] | None = None) -> int:
 
     # c. Process with pandas (°F, mph, ranking) and display.
     metric: Metric = arguments.sort_by
-    report = rank_cities(
-        build_report(collection.readings),
-        metric,
-        ascending=arguments.order == "asc",
-        limit=arguments.limit,
+    rows = rank_cities(
+        collection.readings, metric, ascending=arguments.order == "asc", limit=arguments.limit
     )
-    print(report[list(CSV_HEADERS)].rename(columns=CSV_HEADERS).to_string(index=False))
+    print(to_text_table(rows))
 
     # d. Save the CSV under the exact name the exercise asks for, plus a chart of the metric.
     output_dir: Path = arguments.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = output_dir / CSV_FILENAME
-    csv_path.write_text(to_csv(report), encoding="utf-8")
+    csv_path.write_text(to_csv(rows), encoding="utf-8")
     chart_path = output_dir / generate_file_name(
         "weather-chart", f"{metric}-ranked-{arguments.order}", "png"
     )
-    chart_path.write_bytes(render_bar_chart(report, metric))
+    chart_path.write_bytes(render_weather_chart(rows, metric))
     logger.info("Saved %s and %s", csv_path, chart_path)
     return 0
 

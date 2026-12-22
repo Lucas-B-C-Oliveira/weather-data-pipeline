@@ -20,9 +20,8 @@ def list_readings(
 ) -> ReadingPage:
     """Every reading ever stored, one per city and 15-minute window. Paginate with `offset`."""
     page = repository.list_readings(city=city, limit=limit, offset=offset)
-    rows = build_report(page.items).to_dict("records")
     return ReadingPage(
-        items=[Reading.from_report_row(row) for row in rows],
+        items=[Reading.from_report_row(row) for row in build_report(page.items)],
         total=page.total,
         limit=limit,
         offset=offset,

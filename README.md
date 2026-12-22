@@ -84,12 +84,23 @@ An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pan
 | [`apps/web`](apps/web) | Ranks the cities, collects new ones and shows the charts. It only talks to the API |
 | [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
+| [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter (below) |
 
 **File names.** Every file the project generates (CSV, PNG, SVG) is named by one rule, in
 `packages/file-naming`: `<function>_<date>_<time>_<action>_<id>.<ext>`, for example
 `weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png`. The time is UTC, with `-`
 instead of `:` (Windows forbids it). The one exception is the script's `weather_data.csv`, whose
 name the exercise sets.
+
+**Swappable libraries.** Each third-party library sits behind one boundary, so replacing it touches
+one place:
+
+| Library | Boundary | Replacing it means |
+|---|---|---|
+| matplotlib | `ChartRenderer` port in `packages/charts`; `MatplotlibRenderer` is the adapter | Writing another adapter |
+| pandas | Used only inside `process/report.py` (and `export/csv.py`, which writes the DataFrame as the exercise asks); everything else gets typed `ReportRow`s | Rewriting those two files |
+| requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
+| PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
 
 **SDK and connectors.** The SDK holds what every integration needs: timeouts, retries with backoff,
 rate limiting, logs and typed errors. A connector holds what is specific to one API: its URLs and
@@ -107,14 +118,14 @@ All paths are under `apps/api/src/weather/`.
 | At least 10 cities, from the attached list | ✅ The 10 attached cities, same coordinates | `collect/cities.py` |
 | Bonus: lat/long from the city name with an external API | ✅ Open-Meteo geocoding, for any city not in the list | `collect/collector.py` |
 | pandas DataFrame | ✅ | `process/report.py` |
-| Temperature in °F, wind in mph | ✅ Calculated from °C and m/s | `process/report.py` |
+| Temperature in °F, wind in mph | ✅ `celsius_to_fahrenheit()`, `mps_to_mph()` | `process/report.py` |
 | Filter or rank cities (highest temperature, lowest humidity…) | ✅ By temperature, humidity or wind, either order, top N | `process/report.py` |
 | Export `weather_data.csv` | ✅ The example's exact columns | `export/csv.py` |
 | `dotenv` | ✅ Settings read from `.env`; no key needed | `config.py` |
 | Program: user input → retrieve → process and display → save CSV | ✅ `weather --cities Lisbon "New York"` | `cli.py` |
 | Submit the CSV | ✅ From a real run | [`apps/api/output/weather_data.csv`](apps/api/output/weather_data.csv) |
 | Comments and a README | ✅ | Code, this file, [apps/api](apps/api/README.md) |
-| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, [`output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png`](apps/api/output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png) |
+| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, `packages/charts`, [`output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png`](apps/api/output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png) |
 | Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
 | Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
 

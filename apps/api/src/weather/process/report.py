@@ -1,7 +1,14 @@
-"""Data processing with pandas: the report table, unit conversions and ranking."""
+"""2. Process: the report, its unit conversions and the ranking.
+
+pandas does the work, but it never leaves this module: callers get `ReportRow`s, plain typed rows.
+Replacing pandas means rewriting this file and nothing else.
+"""
 
 from collections.abc import Sequence
+from dataclasses import dataclass, fields
+from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 import pandas as pd
 
@@ -9,19 +16,15 @@ from weather.models import WeatherReading
 
 MPH_PER_MPS = 2.236936
 
-REPORT_COLUMNS = [
-    "city",
-    "country_code",
-    "latitude",
-    "longitude",
-    "observed_at",
-    "temperature_celsius",
-    "temperature_fahrenheit",
-    "humidity_percent",
-    "wind_speed_mps",
-    "wind_speed_mph",
-    "issues",
-]
+# Both conversions work on one number or on a whole pandas column at once.
+
+
+def celsius_to_fahrenheit[N: (float, "pd.Series[float]")](celsius: N) -> N:
+    return celsius * 9 / 5 + 32
+
+
+def mps_to_mph[N: (float, "pd.Series[float]")](meters_per_second: N) -> N:
+    return meters_per_second * MPH_PER_MPS
 
 
 class Metric(StrEnum):
@@ -32,13 +35,20 @@ class Metric(StrEnum):
     WIND_SPEED = "wind_speed"
 
     @property
-    def column(self) -> str:
-        return _METRIC_COLUMNS[self]
+    def field(self) -> str:
+        """The `ReportRow` field holding this metric, in metric units."""
+        return _METRIC_FIELDS[self]
 
     @property
     def label(self) -> str:
         return _METRIC_LABELS[self]
 
+
+_METRIC_FIELDS = {
+    Metric.TEMPERATURE: "temperature_celsius",
+    Metric.HUMIDITY: "humidity_percent",
+    Metric.WIND_SPEED: "wind_speed_mps",
+}
 
 _METRIC_LABELS = {
     Metric.TEMPERATURE: "Temperature (C)",
@@ -46,57 +56,87 @@ _METRIC_LABELS = {
     Metric.WIND_SPEED: "Wind Speed (m/s)",
 }
 
-_METRIC_COLUMNS = {
-    Metric.TEMPERATURE: "temperature_celsius",
-    Metric.HUMIDITY: "humidity_percent",
-    Metric.WIND_SPEED: "wind_speed_mps",
-}
+
+@dataclass(frozen=True, slots=True)
+class ReportRow:
+    """One city in the report: metric values, their imperial conversions and its position."""
+
+    city: str
+    country_code: str | None
+    latitude: float
+    longitude: float
+    observed_at: datetime
+    temperature_celsius: float
+    temperature_fahrenheit: float
+    humidity_percent: float
+    wind_speed_mps: float
+    wind_speed_mph: float
+    issues: tuple[str, ...]
+    rank: int | None = None
+
+    def value(self, metric: Metric) -> float:
+        value: float = getattr(self, metric.field)
+        return value
 
 
-def build_report(readings: Sequence[WeatherReading]) -> pd.DataFrame:
-    """One row per reading, with the Fahrenheit and mph columns calculated from metric units."""
-    report = pd.DataFrame(
-        [
-            {
-                "city": reading.city.name,
-                "country_code": reading.city.country_code,
-                "latitude": reading.city.latitude,
-                "longitude": reading.city.longitude,
-                "observed_at": reading.observed_at,
-                "temperature_celsius": reading.temperature_c,
-                "humidity_percent": reading.humidity_percent,
-                "wind_speed_mps": reading.wind_speed_mps,
-                "issues": list(reading.issues),
-            }
-            for reading in readings
-        ],
-        columns=[
-            column for column in REPORT_COLUMNS if not column.endswith(("_fahrenheit", "_mph"))
-        ],
-    )
-    # Open-Meteo can send -0.0, which would print as "-0.0". Adding 0.0 turns it into 0.0.
-    measurements = ["temperature_celsius", "humidity_percent", "wind_speed_mps"]
-    report[measurements] = report[measurements].astype(float) + 0.0
-    report["temperature_fahrenheit"] = (report["temperature_celsius"] * 9 / 5 + 32).round(1)
-    report["wind_speed_mph"] = (report["wind_speed_mps"] * MPH_PER_MPS).round(1)
-    return report[REPORT_COLUMNS]
+def build_report(readings: Sequence[WeatherReading]) -> list[ReportRow]:
+    """One row per reading, in the given order, with °F and mph calculated from °C and m/s."""
+    return _to_rows(_frame(readings))
 
 
 def rank_cities(
-    report: pd.DataFrame,
+    readings: Sequence[WeatherReading],
     metric: Metric,
     *,
     ascending: bool = False,
     limit: int | None = None,
-) -> pd.DataFrame:
-    """Sort cities by a metric (highest first by default) and number them from 1.
+) -> list[ReportRow]:
+    """Sort cities by a metric (highest first by default), keep the top `limit`, number from 1.
 
     Ties are broken by city name, so the order is the same on every call.
     """
-    ranked = report.sort_values(
-        [metric.column, "city"], ascending=[ascending, True], ignore_index=True
+    ranked = _frame(readings).sort_values(
+        [metric.field, "city"], ascending=[ascending, True], ignore_index=True
     )
     if limit is not None:
         ranked = ranked.head(limit)
-    ranked.insert(0, "rank", range(1, len(ranked) + 1))
-    return ranked
+    ranked["rank"] = range(1, len(ranked) + 1)
+    return _to_rows(ranked)
+
+
+def _frame(readings: Sequence[WeatherReading]) -> pd.DataFrame:
+    frame = pd.DataFrame(
+        {
+            "city": [r.city.name for r in readings],
+            "country_code": [r.city.country_code for r in readings],
+            "latitude": [r.city.latitude for r in readings],
+            "longitude": [r.city.longitude for r in readings],
+            "observed_at": [r.observed_at for r in readings],
+            "temperature_celsius": [r.temperature_c for r in readings],
+            "humidity_percent": [r.humidity_percent for r in readings],
+            "wind_speed_mps": [r.wind_speed_mps for r in readings],
+            "issues": [r.issues for r in readings],
+        }
+    )
+    # Open-Meteo can send -0.0, which would print as "-0.0". Adding 0.0 turns it into 0.0.
+    measurements = ["temperature_celsius", "humidity_percent", "wind_speed_mps"]
+    frame[measurements] = frame[measurements].astype(float) + 0.0
+    frame["temperature_fahrenheit"] = celsius_to_fahrenheit(frame["temperature_celsius"]).round(1)
+    frame["wind_speed_mph"] = mps_to_mph(frame["wind_speed_mps"]).round(1)
+    return frame
+
+
+def _to_rows(frame: pd.DataFrame) -> list[ReportRow]:
+    names = [field.name for field in fields(ReportRow) if field.name in frame.columns]
+    return [
+        ReportRow(**{name: _plain(record[name]) for name in names})
+        for record in frame.to_dict("records")
+    ]
+
+
+def _plain(value: object) -> Any:
+    """numpy scalars and pandas timestamps become plain Python values."""
+    if isinstance(value, pd.Timestamp):
+        return value.to_pydatetime()
+    item = getattr(value, "item", None)
+    return item() if callable(item) else value

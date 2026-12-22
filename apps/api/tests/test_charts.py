@@ -1,20 +1,36 @@
-import pandas as pd
-import pytest
-from matplotlib.colors import to_hex
+from charts import Bar, BarChart, ImageFormat
 
-from weather.export.charts import bar_colors
-from weather.process.report import Metric
-
-
-@pytest.mark.parametrize(
-    ("celsius", "expected"),
-    [(-40, "#5aa9ff"), (-10, "#5aa9ff"), (35, "#ff7a59"), (50, "#ff7a59")],
-)
-def test_colours_temperatures_on_the_thermal_scale(celsius, expected):
-    assert to_hex(bar_colors(pd.Series([celsius]), Metric.TEMPERATURE)[0]) == expected
+from tests.conftest import LONDON, TOKYO, reading
+from weather.export.charts import render_weather_chart, weather_chart
+from weather.process.report import Metric, rank_cities
 
 
-def test_gives_higher_values_a_deeper_colour():
-    light, deep = bar_colors(pd.Series([10, 90]), Metric.HUMIDITY)
+class RecordingRenderer:
+    """A stand-in for any chart library: the weather code only knows the `ChartRenderer` port."""
 
-    assert sum(deep[:3]) < sum(light[:3])
+    def __init__(self) -> None:
+        self.drawn: list[tuple[BarChart, ImageFormat]] = []
+
+    def render(self, chart: BarChart, image_format: ImageFormat) -> bytes:
+        self.drawn.append((chart, image_format))
+        return b"image"
+
+
+def test_describes_one_bar_per_city_in_ranking_order():
+    rows = rank_cities([reading(LONDON, 35, 70, 4), reading(TOKYO, -10, 60, 3)], Metric.TEMPERATURE)
+
+    chart = weather_chart(rows, Metric.TEMPERATURE)
+
+    assert chart.title == "Temperature (C) by city"
+    assert chart.bars == (Bar("London", 35.0, "#ff7a59"), Bar("Tokyo", -10.0, "#5aa9ff"))
+
+
+def test_draws_through_whatever_renderer_it_is_given():
+    renderer = RecordingRenderer()
+    rows = rank_cities([reading(TOKYO, 15, 60, 3)], Metric.HUMIDITY)
+
+    image = render_weather_chart(rows, Metric.HUMIDITY, ImageFormat.SVG, renderer=renderer)
+
+    assert image == b"image"
+    ((chart, image_format),) = renderer.drawn
+    assert (chart.bars[0].value, image_format) == (60.0, ImageFormat.SVG)
