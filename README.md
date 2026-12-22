@@ -19,8 +19,12 @@ and charts. On top of the exercise's script, a REST API serves the data and a we
 <details>
 <summary><h2>1. Run it</h2></summary>
 
+<dl><dd>
+
 <details>
 <summary><h3>What you need</h3></summary>
+
+<dl><dd>
 
 | Tool | Version | Used for |
 |---|---|---|
@@ -32,10 +36,14 @@ and charts. On top of the exercise's script, a REST API serves the data and a we
 
 Install commands for macOS, Linux and Windows are in the appendix, at the end.
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>Start</h3></summary>
+
+<dl><dd>
 
 ```bash
 git clone https://github.com/Lucas-B-C-Oliveira/weather-data-pipeline.git
@@ -87,7 +95,11 @@ pnpm test
 cd apps/api && uv run weather
 ```
 
+</dd></dl>
+
 </details>
+
+</dd></dl>
 
 </details>
 
@@ -96,8 +108,12 @@ cd apps/api && uv run weather
 <details>
 <summary><h2>2. Use it</h2></summary>
 
+<dl><dd>
+
 <details>
 <summary><h3>The script</h3></summary>
+
+<dl><dd>
 
 No Docker or database needed. Go to the API's folder:
 
@@ -125,10 +141,14 @@ uv run weather --sort-by humidity --order asc
 
 Each run prints the ranking and saves `output/weather_data.csv` and a chart.
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>The API</h3></summary>
+
+<dl><dd>
 
 **In the browser**, at <http://localhost:8000/docs> (Scalar, an interactive reference like Swagger
 UI):
@@ -176,10 +196,14 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 | `GET /v1/cities`, `GET /v1/locations?name=` | The exercise's cities; any city's coordinates |
 | `GET /health` | API and database readiness |
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>The web app</h3></summary>
+
+<dl><dd>
 
 <http://localhost:3000>. It works on phones, tablets and wide screens, in a dark or a light theme.
 
@@ -196,7 +220,11 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 
 <img src="docs/screenshots/web-city.png" alt="A city's page: its latest reading and the last 24 hours as charts" width="72%">
 
+</dd></dl>
+
 </details>
+
+</dd></dl>
 
 </details>
 
@@ -204,6 +232,8 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 
 <details>
 <summary><h2>3. The exercise, item by item</h2></summary>
+
+<dl><dd>
 
 All paths are under `apps/api/src/weather/`.
 
@@ -225,6 +255,8 @@ All paths are under `apps/api/src/weather/`.
 | Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
 | Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
 
+</dd></dl>
+
 </details>
 
 <a name="beyond-the-exercise"></a>
@@ -232,10 +264,14 @@ All paths are under `apps/api/src/weather/`.
 <details>
 <summary><h2>4. Beyond the exercise</h2></summary>
 
+<dl><dd>
+
 Each topic opens on click.
 
 <details>
 <summary><h3>How it works</h3></summary>
+
+<dl><dd>
 
 An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pandas (`process/`),
 **load** it into a CSV and charts (`export/`) and PostgreSQL (`storage/`).
@@ -288,10 +324,14 @@ flowchart LR
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
 | [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter (below) |
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>Why it is built this way</h3></summary>
+
+<dl><dd>
 
 | Decision | Why |
 |---|---|
@@ -303,10 +343,14 @@ flowchart LR
 | **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
 | **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>Integration problems, handled</h3></summary>
+
+<dl><dd>
 
 | Problem | How, and why | Where |
 |---|---|---|
@@ -326,10 +370,14 @@ flowchart LR
 | **Configuration** | Every setting from the environment, validated at start-up: `WEATHER_*` for the API (pydantic-settings), and T3 Env in the web app, which keeps server variables out of the browser | `config.py`, `apps/web/src/env.ts`, `.env.example` |
 | **Shipped the same way everywhere** | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>What is checked in every response</h3></summary>
+
+<dl><dd>
 
 Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either.
 
@@ -355,10 +403,14 @@ flowchart LR
 
 Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>The web app, in depth</h3></summary>
+
+<dl><dd>
 
 | What | How |
 |---|---|
@@ -368,10 +420,14 @@ Known unit changes are converted instead of rejected: °F to °C, km/h, mph and 
 | **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
 | **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the chart for either theme |
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>SDK, connectors and adapters</h3></summary>
+
+<dl><dd>
 
 Getting data from an external API takes three layers, each knowing a little more about this
 project, and nothing about the layer above it. A new source is one connector plus one adapter.
@@ -393,10 +449,14 @@ flowchart LR
     classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>Swappable libraries</h3></summary>
+
+<dl><dd>
 
 | Library | Boundary | Replacing it means |
 |---|---|---|
@@ -405,10 +465,14 @@ flowchart LR
 | requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
 | PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>File names</h3></summary>
+
+<dl><dd>
 
 Every generated file (CSV, PNG, SVG) is named by one rule, in `packages/file-naming`:
 
@@ -426,10 +490,14 @@ weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
 
 The one exception is the script's `weather_data.csv`, whose name the exercise sets.
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>Every command</h3></summary>
+
+<dl><dd>
 
 Every service, production images (what CI builds):
 
@@ -497,7 +565,11 @@ Open `psql` on the database:
 pnpm db:shell
 ```
 
+</dd></dl>
+
 </details>
+
+</dd></dl>
 
 </details>
 
@@ -505,6 +577,8 @@ pnpm db:shell
 
 <details>
 <summary><h2>Appendix: installing the tools</h2></summary>
+
+<dl><dd>
 
 Every version in this repository is pinned: npm and Python packages, Docker images (by version and
 digest), GitHub Actions (by commit) and the runtimes. Dependabot proposes updates as pull requests.
@@ -521,6 +595,8 @@ pnpm --version
 
 <details>
 <summary><h3>Git</h3></summary>
+
+<dl><dd>
 
 macOS:
 
@@ -546,10 +622,14 @@ Windows:
 winget install --id Git.Git -e
 ```
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>Docker</h3></summary>
+
+<dl><dd>
 
 Every option below includes Docker Compose. Docker must be running before `pnpm start`.
 
@@ -587,10 +667,14 @@ wsl --install
 winget install -e --id Docker.DockerDesktop
 ```
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>Node.js</h3></summary>
+
+<dl><dd>
 
 Through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per project. npm comes
 with Node.
@@ -629,10 +713,14 @@ Using [asdf](https://asdf-vm.com) instead? Run this in the repository; it reads 
 asdf install
 ```
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>pnpm</h3></summary>
+
+<dl><dd>
 
 On every system, once Node is installed:
 
@@ -640,10 +728,14 @@ On every system, once Node is installed:
 npm install --global pnpm@10.34.10
 ```
 
+</dd></dl>
+
 </details>
 
 <details>
 <summary><h3>uv and Python</h3></summary>
+
+<dl><dd>
 
 Only for `pnpm test` and for the script without Docker: Docker brings its own Python. uv downloads
 the right Python (3.14.11, from `.python-version`) by itself the first time it runs.
@@ -660,6 +752,10 @@ Windows:
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.14.0/install.ps1 | iex"
 ```
 
+</dd></dl>
+
 </details>
+
+</dd></dl>
 
 </details>
