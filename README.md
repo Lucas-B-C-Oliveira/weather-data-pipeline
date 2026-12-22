@@ -132,17 +132,16 @@ All paths are under `apps/api/src/weather/`.
 
 ### What is checked in every response
 
-Open-Meteo is trusted for nothing. A city whose answer fails any check is reported as a failure of
-the run, with the reason, and never stored or exported; the other cities carry on.
+Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either. Every
+answer lands in one of three cases; none of them stops the other cities or the request.
 
-| Check | Catches |
-|---|---|
-| Every expected field is present and typed | Schema changes |
-| Units are °C, % and m/s | A changed default unit, such as wind in km/h |
-| Temperature between −90 and 60 °C, humidity 0–100 %, wind 0–120 m/s | Impossible values |
-| The answer is for the requested place (within 50 km) | Cities returned out of order |
-| The reading is current: at most 3 hours old, not in the future | Stale or corrupt timestamps |
-| As many answers as cities asked | Truncated responses |
+| Case | Example | What happens |
+|---|---|---|
+| **OK** | Plausible values, current, for the right place | Stored and served with `quality.status: "ok"` |
+| **Suspect** | Humidity 140 %, temperature beyond Earth's records, a reading 5 hours old or in the future, data for a point 300 km away | **Kept**, stored and served with `quality: {"status": "suspect", "issues": [...]}`. The web app marks the row and shows why |
+| **Unusable** | A missing field, a value that is not a number, an unknown unit, fewer answers than cities | Not stored: it has no value to show. Reported in the run's `failures`, with the reason |
+
+Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
 
 The web app reads only this API, whose responses follow its OpenAPI contract, with TypeScript types
 generated from it. It shows each failed city and its reason, and a clear page when the API is down.

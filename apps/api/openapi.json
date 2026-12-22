@@ -816,6 +816,42 @@
         ],
         "title": "Order"
       },
+      "Quality": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/QualityStatus",
+            "description": "`ok`, or `suspect` when at least one check failed: see `issues`."
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues",
+            "description": "Why the reading is suspect: implausible values, old or future timestamps, data for another place. Empty when `status` is `ok`.",
+            "examples": [
+              [
+                "Humidity 140 % is outside the plausible range (0 to 100 %)"
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "issues"
+        ],
+        "title": "Quality",
+        "description": "Whether the values look right. Suspect readings are still served, with the reasons."
+      },
+      "QualityStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "suspect"
+        ],
+        "title": "QualityStatus"
+      },
       "RankedReading": {
         "properties": {
           "city": {
@@ -875,22 +911,21 @@
           },
           "humidity_percent": {
             "type": "number",
-            "maximum": 100.0,
-            "minimum": 0.0,
             "title": "Humidity Percent",
             "description": "Relative humidity 2 m above ground."
           },
           "wind_speed_mps": {
             "type": "number",
-            "minimum": 0.0,
             "title": "Wind Speed Mps",
             "description": "Wind speed 10 m above ground, in m/s."
           },
           "wind_speed_mph": {
             "type": "number",
-            "minimum": 0.0,
             "title": "Wind Speed Mph",
             "description": "`m/s * 2.236936`, rounded to 0.1."
+          },
+          "quality": {
+            "$ref": "#/components/schemas/Quality"
           },
           "rank": {
             "type": "integer",
@@ -911,6 +946,7 @@
           "humidity_percent",
           "wind_speed_mps",
           "wind_speed_mph",
+          "quality",
           "rank"
         ],
         "title": "RankedReading"
@@ -974,22 +1010,21 @@
           },
           "humidity_percent": {
             "type": "number",
-            "maximum": 100.0,
-            "minimum": 0.0,
             "title": "Humidity Percent",
             "description": "Relative humidity 2 m above ground."
           },
           "wind_speed_mps": {
             "type": "number",
-            "minimum": 0.0,
             "title": "Wind Speed Mps",
             "description": "Wind speed 10 m above ground, in m/s."
           },
           "wind_speed_mph": {
             "type": "number",
-            "minimum": 0.0,
             "title": "Wind Speed Mph",
             "description": "`m/s * 2.236936`, rounded to 0.1."
+          },
+          "quality": {
+            "$ref": "#/components/schemas/Quality"
           }
         },
         "type": "object",
@@ -1003,7 +1038,8 @@
           "temperature_fahrenheit",
           "humidity_percent",
           "wind_speed_mps",
-          "wind_speed_mph"
+          "wind_speed_mph",
+          "quality"
         ],
         "title": "Reading",
         "description": "One observation of one city. Fahrenheit and mph are calculated from the metric values."

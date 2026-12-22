@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid7
 
@@ -115,6 +116,7 @@ class TestWeather:
         ]
         assert weather[0]["temperature_fahrenheit"] == 59.0
         assert weather[0]["wind_speed_mph"] == 6.7
+        assert weather[0]["quality"] == {"status": "ok", "issues": []}
 
     def test_ranks_by_any_metric_and_order(self, client):
         weather = client.get(
@@ -232,3 +234,15 @@ def test_allows_browser_apps_on_other_origins(client):
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "*"
+
+
+def test_serves_a_suspect_reading_with_its_issues(client, repository):
+    suspect = replace(reading(TOKYO, 15, 140, 3), issues=("Humidity 140 % is implausible",))
+    repository.save_run(
+        CollectionRun(uuid7(), ["Tokyo"], 1, [], OBSERVED_AT, OBSERVED_AT), [suspect]
+    )
+
+    (item,) = client.get("/v1/weather").json()
+
+    assert item["humidity_percent"] == 140
+    assert item["quality"] == {"status": "suspect", "issues": ["Humidity 140 % is implausible"]}

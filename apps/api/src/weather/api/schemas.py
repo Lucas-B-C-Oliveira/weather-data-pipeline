@@ -1,8 +1,9 @@
 """Request and response bodies. Their descriptions and examples are what the OpenAPI docs show."""
 
+from collections.abc import Hashable, Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -32,6 +33,28 @@ class Location(Schema):
     longitude: float = Field(ge=-180, le=180, examples=[-9.13333])
 
 
+class QualityStatus(StrEnum):
+    OK = "ok"
+    SUSPECT = "suspect"
+
+
+class Quality(Schema):
+    """Whether the values look right. Suspect readings are still served, with the reasons."""
+
+    status: QualityStatus = Field(
+        description="`ok`, or `suspect` when at least one check failed: see `issues`."
+    )
+    issues: list[str] = Field(
+        examples=[["Humidity 140 % is outside the plausible range (0 to 100 %)"]],
+        description="Why the reading is suspect: implausible values, old or future timestamps, "
+        "data for another place. Empty when `status` is `ok`.",
+    )
+
+    @classmethod
+    def from_issues(cls, issues: list[str]) -> Quality:
+        return cls(status=QualityStatus.SUSPECT if issues else QualityStatus.OK, issues=issues)
+
+
 class Reading(Schema):
     """One observation of one city. Fahrenheit and mph are calculated from the metric values."""
 
@@ -45,9 +68,15 @@ class Reading(Schema):
     )
     temperature_celsius: float = Field(description="Air temperature 2 m above ground.")
     temperature_fahrenheit: float = Field(description="`°C * 9/5 + 32`, rounded to 0.1.")
-    humidity_percent: float = Field(ge=0, le=100, description="Relative humidity 2 m above ground.")
-    wind_speed_mps: float = Field(ge=0, description="Wind speed 10 m above ground, in m/s.")
-    wind_speed_mph: float = Field(ge=0, description="`m/s * 2.236936`, rounded to 0.1.")
+    humidity_percent: float = Field(description="Relative humidity 2 m above ground.")
+    wind_speed_mps: float = Field(description="Wind speed 10 m above ground, in m/s.")
+    wind_speed_mph: float = Field(description="`m/s * 2.236936`, rounded to 0.1.")
+    quality: Quality
+
+    @classmethod
+    def from_report_row(cls, row: Mapping[Hashable, Any]) -> Self:
+        """One row of the pandas report, with its `issues` summarised as `quality`."""
+        return cls.model_validate({**row, "quality": Quality.from_issues(row["issues"])})
 
 
 class RankedReading(Reading):

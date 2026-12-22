@@ -69,7 +69,7 @@ def list_weather(
     the first run: `POST /v1/runs`.
     """
     report = _ranked_report(repository, sort_by, ranking)
-    return [RankedReading.model_validate(row) for row in report.to_dict("records")]
+    return [RankedReading.from_report_row(row) for row in report.to_dict("records")]
 
 
 @router.get(

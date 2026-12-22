@@ -5,6 +5,7 @@ TEST_DATABASE_URL=postgresql://weather:weather@localhost:5432/weather_test uv ru
 
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid7
 
@@ -120,3 +121,11 @@ def test_setup_is_safe_to_run_again(repository, monkeypatch):
     assert db_command(["setup"]) == 0
     assert db_command(["setup"]) == 0
     assert repository.list_runs(limit=10, offset=0).total == 1
+
+
+def test_stores_a_suspect_reading_with_its_issues(repository):
+    suspect = replace(reading(TOKYO, 15, 140, -1), issues=("Humidity 140 %", "Wind -1 m/s"))
+
+    repository.save_run(make_run(), [suspect])
+
+    assert repository.latest_readings()[0].issues == ("Humidity 140 %", "Wind -1 m/s")

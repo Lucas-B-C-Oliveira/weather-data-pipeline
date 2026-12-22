@@ -6,13 +6,13 @@ their conversion to this project's models.
 """
 
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from connector_sdk import HttpClient, InvalidResponseError, RetryPolicy
 from pydantic import BaseModel, Field, ValidationError
 
-from weather.collect.cities import distance_km
+from weather.collect.quality import find_issues
 from weather.models import City, CityFailure, Collection, WeatherReading
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -22,12 +22,16 @@ GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 MAX_REQUESTS_PER_SECOND = 5
 USER_AGENT = "weather-api/1.0"
 
-# Open-Meteo answers for the centre of its model's grid cell, a few kilometres from the request.
-# Further than this, the answer belongs to another place: the cities came back out of order.
-MAX_LOCATION_DRIFT_KM = 50
-# "Current" conditions refresh every 15 minutes. Anything outside this window is not current.
-MAX_READING_AGE = timedelta(hours=3)
-MAX_CLOCK_SKEW = timedelta(minutes=30)
+# Units are requested as °C, % and m/s. If the API ever answers in another unit it knows, the value
+# is converted; an unknown unit makes the reading unusable.
+TEMPERATURE_TO_CELSIUS = {"°C": lambda v: v, "°F": lambda v: (v - 32) * 5 / 9}
+WIND_SPEED_TO_MPS = {
+    "m/s": lambda v: v,
+    "km/h": lambda v: v / 3.6,
+    "mp/h": lambda v: v * 0.44704,
+    "mph": lambda v: v * 0.44704,
+    "kn": lambda v: v * 0.514444,
+}
 
 
 def create_http_client(timeout_seconds: float, max_retries: int) -> HttpClient:
@@ -40,23 +44,21 @@ def create_http_client(timeout_seconds: float, max_retries: int) -> HttpClient:
     )
 
 
-# The models below are the contract with the API. A missing field, an impossible value or a changed
-# unit fails validation, so bad data is reported instead of silently exported.
+# The models below are the contract with the API: a missing field or a wrong type makes a reading
+# unusable. Whether the values are plausible is a separate question, answered by `quality.py`.
 
 
 class CurrentUnits(BaseModel):
-    temperature_2m: Literal["°C"]
+    temperature_2m: str
     relative_humidity_2m: Literal["%"]
-    wind_speed_10m: Literal["m/s"]
+    wind_speed_10m: str
 
 
 class CurrentWeather(BaseModel):
     time: datetime
-    # Beyond the coldest and hottest air temperatures ever recorded on Earth.
-    temperature_2m: float = Field(ge=-90, le=60)
-    relative_humidity_2m: float = Field(ge=0, le=100)
-    # Faster than the strongest recorded surface gust.
-    wind_speed_10m: float = Field(ge=0, le=120)
+    temperature_2m: float
+    relative_humidity_2m: float
+    wind_speed_10m: float
 
 
 class ForecastPayload(BaseModel):
@@ -96,10 +98,10 @@ class OpenMeteoWeatherProvider:
         readings: list[WeatherReading] = []
         failures: list[CityFailure] = []
         for city, payload in zip(cities, self._request_forecasts(cities), strict=True):
+            # One unusable answer must not discard the others.
             try:
                 readings.append(self._to_reading(city, payload))
             except ValidationError as error:
-                # One bad city must not discard the good ones.
                 reason = f"Invalid response from Open-Meteo: {_describe(error)}"
                 failures.append(CityFailure(city.name, reason))
             except InvalidResponseError as error:
@@ -127,27 +129,30 @@ class OpenMeteoWeatherProvider:
         return payloads
 
     def _to_reading(self, city: City, payload: Any) -> WeatherReading:
+        """A reading in our units, flagged with every reason to doubt it."""
         forecast = ForecastPayload.model_validate(payload)
-        answered_for = City(city.name, forecast.latitude, forecast.longitude)
-        if distance_km(city, answered_for) > MAX_LOCATION_DRIFT_KM:
-            raise InvalidResponseError(
-                "Open-Meteo answered for another place: "
-                f"({forecast.latitude}, {forecast.longitude})"
-            )
+        current, units = forecast.current, forecast.current_units
+        temperature_c = _convert(
+            current.temperature_2m, units.temperature_2m, TEMPERATURE_TO_CELSIUS
+        )
+        wind_speed_mps = _convert(current.wind_speed_10m, units.wind_speed_10m, WIND_SPEED_TO_MPS)
 
-        current = forecast.current
-        now = self._clock()
-        if not now - MAX_READING_AGE <= current.time <= now + MAX_CLOCK_SKEW:
-            raise InvalidResponseError(
-                f"Open-Meteo's reading is not current: observed at {current.time.isoformat()}"
-            )
-
+        issues = find_issues(
+            temperature_c=temperature_c,
+            humidity_percent=current.relative_humidity_2m,
+            wind_speed_mps=wind_speed_mps,
+            observed_at=current.time,
+            requested=city,
+            answered_for=City(city.name, forecast.latitude, forecast.longitude),
+            now=self._clock(),
+        )
         return WeatherReading(
             city=city,
             observed_at=current.time,
-            temperature_c=current.temperature_2m,
+            temperature_c=temperature_c,
             humidity_percent=current.relative_humidity_2m,
-            wind_speed_mps=current.wind_speed_10m,
+            wind_speed_mps=wind_speed_mps,
+            issues=tuple(issues),
         )
 
 
@@ -169,6 +174,13 @@ class OpenMeteoGeocoder:
             City(match.name, match.latitude, match.longitude, match.country_code)
             for match in matches
         ]
+
+
+def _convert(value: float, unit: str, converters: dict[str, Callable[[float], float]]) -> float:
+    try:
+        return converters[unit](value)
+    except KeyError:
+        raise InvalidResponseError(f"Open-Meteo used an unknown unit: {unit}") from None
 
 
 def _describe(error: ValidationError) -> str:

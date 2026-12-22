@@ -23,6 +23,8 @@ class WeatherReading:
     temperature_c: float
     humidity_percent: float
     wind_speed_mps: float
+    # Reasons to doubt the values (see collect/quality.py). Empty when the reading looks right.
+    issues: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

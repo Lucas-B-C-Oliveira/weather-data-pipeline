@@ -263,6 +263,27 @@ export interface components {
          * @enum {string}
          */
         Order: "asc" | "desc";
+        /**
+         * Quality
+         * @description Whether the values look right. Suspect readings are still served, with the reasons.
+         */
+        Quality: {
+            /** @description `ok`, or `suspect` when at least one check failed: see `issues`. */
+            status: components["schemas"]["QualityStatus"];
+            /**
+             * Issues
+             * @description Why the reading is suspect: implausible values, old or future timestamps, data for another place. Empty when `status` is `ok`.
+             * @example [
+             *       "Humidity 140 % is outside the plausible range (0 to 100 %)"
+             *     ]
+             */
+            issues: string[];
+        };
+        /**
+         * QualityStatus
+         * @enum {string}
+         */
+        QualityStatus: "ok" | "suspect";
         /** RankedReading */
         RankedReading: {
             /**
@@ -318,6 +339,7 @@ export interface components {
              * @description `m/s * 2.236936`, rounded to 0.1.
              */
             wind_speed_mph: number;
+            quality: components["schemas"]["Quality"];
             /**
              * Rank
              * @description Position in the requested ordering, from 1.
@@ -382,6 +404,7 @@ export interface components {
              * @description `m/s * 2.236936`, rounded to 0.1.
              */
             wind_speed_mph: number;
+            quality: components["schemas"]["Quality"];
         };
         /**
          * ReadingPage

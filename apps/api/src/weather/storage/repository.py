@@ -48,9 +48,9 @@ VALUES (%(id)s, %(requested_cities)s, %(readings_collected)s, %(failures)s,
 _UPSERT_READING = """
 INSERT INTO weather_readings
     (city, observed_at, country_code, latitude, longitude,
-     temperature_c, humidity_percent, wind_speed_mps, run_id)
+     temperature_c, humidity_percent, wind_speed_mps, issues, run_id)
 VALUES (%(city)s, %(observed_at)s, %(country_code)s, %(latitude)s, %(longitude)s,
-        %(temperature_c)s, %(humidity_percent)s, %(wind_speed_mps)s, %(run_id)s)
+        %(temperature_c)s, %(humidity_percent)s, %(wind_speed_mps)s, %(issues)s, %(run_id)s)
 ON CONFLICT (city, observed_at) DO UPDATE SET
     country_code     = excluded.country_code,
     latitude         = excluded.latitude,
@@ -58,6 +58,7 @@ ON CONFLICT (city, observed_at) DO UPDATE SET
     temperature_c    = excluded.temperature_c,
     humidity_percent = excluded.humidity_percent,
     wind_speed_mps   = excluded.wind_speed_mps,
+    issues           = excluded.issues,
     run_id           = excluded.run_id
 """
 
@@ -80,7 +81,7 @@ _COUNT_RUNS = "SELECT COUNT(*) AS total FROM collection_runs"
 _SELECT_LATEST_READINGS = """
 SELECT DISTINCT ON (city)
     city, observed_at, country_code, latitude, longitude,
-    temperature_c, humidity_percent, wind_speed_mps
+    temperature_c, humidity_percent, wind_speed_mps, issues
 FROM weather_readings
 WHERE cardinality(%(cities)s::text[]) = 0 OR city = ANY(%(cities)s)
 ORDER BY city, observed_at DESC
@@ -88,7 +89,7 @@ ORDER BY city, observed_at DESC
 
 _SELECT_READINGS_PAGE = """
 SELECT city, observed_at, country_code, latitude, longitude,
-       temperature_c, humidity_percent, wind_speed_mps
+       temperature_c, humidity_percent, wind_speed_mps, issues
 FROM weather_readings
 WHERE %(city)s::text IS NULL OR city = %(city)s
 ORDER BY observed_at DESC, city
@@ -194,6 +195,7 @@ def _reading_params(reading: WeatherReading, run_id: UUID) -> dict[str, Any]:
         "temperature_c": reading.temperature_c,
         "humidity_percent": reading.humidity_percent,
         "wind_speed_mps": reading.wind_speed_mps,
+        "issues": Jsonb(list(reading.issues)),
         "run_id": run_id,
     }
 
@@ -205,6 +207,7 @@ def _reading_from_row(row: dict[str, Any]) -> WeatherReading:
         temperature_c=row["temperature_c"],
         humidity_percent=row["humidity_percent"],
         wind_speed_mps=row["wind_speed_mps"],
+        issues=tuple(row["issues"]),
     )
 
 

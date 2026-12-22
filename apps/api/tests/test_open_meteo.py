@@ -87,22 +87,17 @@ def test_reads_the_bare_object_returned_for_one_city(provider):
 
 
 @pytest.mark.parametrize(
-    "invalid_forecast",
+    "unusable_forecast",
     [
-        pytest.param(forecast(wind_unit="km/h"), id="unit changed"),
         pytest.param(forecast(temperature_2m=None), id="value missing"),
-        pytest.param(forecast(relative_humidity_2m=140), id="humidity above 100%"),
-        pytest.param(forecast(temperature_2m=71.5), id="temperature never recorded on Earth"),
-        pytest.param(forecast(wind_speed_10m=-1), id="negative wind"),
+        pytest.param(forecast(temperature_2m="hot"), id="value of the wrong type"),
+        pytest.param(forecast(wind_unit="furlongs/fortnight"), id="unknown unit"),
         pytest.param({}, id="schema changed"),
-        pytest.param(forecast(LONDON), id="answer for another place"),
-        pytest.param(forecast(observed_at=NOW - timedelta(hours=5)), id="stale reading"),
-        pytest.param(forecast(observed_at=NOW + timedelta(hours=2)), id="reading from the future"),
     ],
 )
 @responses.activate
-def test_reports_an_invalid_city_without_discarding_the_others(provider, invalid_forecast):
-    responses.get(FORECAST_URL, json=[invalid_forecast, forecast(LONDON)])
+def test_reports_an_unusable_city_without_discarding_the_others(provider, unusable_forecast):
+    responses.get(FORECAST_URL, json=[unusable_forecast, forecast(LONDON)])
 
     collection = provider.fetch_current([TOKYO, LONDON])
 
@@ -112,12 +107,60 @@ def test_reports_an_invalid_city_without_discarding_the_others(provider, invalid
 
 
 @responses.activate
-def test_explains_which_field_was_invalid(provider):
-    responses.get(FORECAST_URL, json=forecast(temperature_2m=71.5))
+def test_explains_which_field_was_unusable(provider):
+    responses.get(FORECAST_URL, json=forecast(temperature_2m="hot"))
 
     reason = provider.fetch_current([TOKYO]).failures[0].reason
 
-    assert "current.temperature_2m: Input should be less than or equal to 60" in reason
+    assert "current.temperature_2m: Input should be a valid number" in reason
+
+
+@pytest.mark.parametrize(
+    ("suspect_forecast", "issue"),
+    [
+        pytest.param(forecast(relative_humidity_2m=140), "Humidity 140 %", id="humidity"),
+        pytest.param(forecast(temperature_2m=71.5), "Temperature 71.5 °C", id="temperature"),
+        pytest.param(forecast(wind_speed_10m=-1), "Wind speed -1 m/s", id="negative wind"),
+        pytest.param(forecast(LONDON), "km away from the city", id="another place"),
+        pytest.param(forecast(observed_at=NOW - timedelta(hours=5)), "older than", id="stale"),
+        pytest.param(forecast(observed_at=NOW + timedelta(hours=2)), "in the future", id="future"),
+    ],
+)
+@responses.activate
+def test_keeps_a_suspect_reading_and_says_why(provider, suspect_forecast, issue):
+    responses.get(FORECAST_URL, json=suspect_forecast)
+
+    collection = provider.fetch_current([TOKYO])
+
+    assert collection.failures == []
+    (reading,) = collection.readings
+    assert len(reading.issues) == 1
+    assert issue in reading.issues[0]
+
+
+@responses.activate
+def test_a_plausible_reading_has_no_issue(provider):
+    responses.get(FORECAST_URL, json=forecast())
+
+    assert provider.fetch_current([TOKYO]).readings[0].issues == ()
+
+
+@pytest.mark.parametrize(
+    ("units", "values", "expected"),
+    [
+        pytest.param(("°F", "km/h"), (59.0, 18.0), (15.0, 5.0), id="°F and km/h"),
+        pytest.param(("°C", "kn"), (15.0, 10.0), (15.0, 5.14), id="knots"),
+    ],
+)
+@responses.activate
+def test_converts_other_known_units(provider, units, values, expected):
+    payload = forecast(temperature_2m=values[0], wind_speed_10m=values[1])
+    payload["current_units"].update(temperature_2m=units[0], wind_speed_10m=units[1])
+    responses.get(FORECAST_URL, json=payload)
+
+    reading = provider.fetch_current([TOKYO]).readings[0]
+
+    assert (round(reading.temperature_c, 2), round(reading.wind_speed_mps, 2)) == expected
 
 
 @responses.activate

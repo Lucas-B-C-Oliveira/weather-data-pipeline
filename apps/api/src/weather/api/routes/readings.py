@@ -22,7 +22,7 @@ def list_readings(
     page = repository.list_readings(city=city, limit=limit, offset=offset)
     rows = build_report(page.items).to_dict("records")
     return ReadingPage(
-        items=[Reading.model_validate(row) for row in rows],
+        items=[Reading.from_report_row(row) for row in rows],
         total=page.total,
         limit=limit,
         offset=offset,

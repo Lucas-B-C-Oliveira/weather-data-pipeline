@@ -20,6 +20,7 @@ REPORT_COLUMNS = [
     "humidity_percent",
     "wind_speed_mps",
     "wind_speed_mph",
+    "issues",
 ]
 
 
@@ -65,6 +66,7 @@ def build_report(readings: Sequence[WeatherReading]) -> pd.DataFrame:
                 "temperature_celsius": reading.temperature_c,
                 "humidity_percent": reading.humidity_percent,
                 "wind_speed_mps": reading.wind_speed_mps,
+                "issues": list(reading.issues),
             }
             for reading in readings
         ],
