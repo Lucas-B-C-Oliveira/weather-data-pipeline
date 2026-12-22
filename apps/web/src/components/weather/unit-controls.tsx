@@ -16,7 +16,8 @@ import { cn } from "@/lib/utils";
  */
 export function UnitControls({ units, className }: { units: Units; className?: string }) {
   return (
-    <form action={setUnits} className={cn("flex flex-wrap gap-2", className)}>
+    // `max-w-full` lets the two choices wrap onto two lines on a phone instead of widening the page.
+    <form action={setUnits} className={cn("flex max-w-full flex-wrap gap-2", className)}>
       <Choice
         legend="Temperature unit"
         name={UNIT_COOKIES.temperature}

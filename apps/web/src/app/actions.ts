@@ -65,9 +65,9 @@ export async function setUnits(formData: FormData): Promise<void> {
     path: "/",
     maxAge: YEAR_IN_SECONDS,
     sameSite: "lax",
-    // Only the server reads them: scripts in the page never need them.
+    // Only the server reads them: scripts in the page never need them. Not `secure`: a unit
+    // preference is no secret, and Safari drops secure cookies on http://localhost.
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
   } as const;
   const temperature = formData.get(UNIT_COOKIES.temperature);
   if (typeof temperature === "string") {

@@ -4,10 +4,19 @@ A solution to the *Weather Data Scraping Exercise*: it collects the current weat
 from [Open-Meteo](https://open-meteo.com), processes it with pandas and exports `weather_data.csv`
 and charts. On top of the exercise's script, a REST API serves the data and a web app shows it.
 
-1. [Run it](#1-run-it)
-2. [Use it](#2-use-it)
+**Contents**
+
+1. [Run it](#1-run-it): [what you need](#what-you-need), [start](#start)
+2. [Use it](#2-use-it): [the script](#the-script), [the API](#the-api), [the web app](#the-web-app)
 3. [The exercise, item by item](#3-the-exercise-item-by-item)
-4. [Beyond the exercise](#4-beyond-the-exercise): how it works, and why
+4. [Beyond the exercise](#4-beyond-the-exercise): [how it works](#how-it-works),
+   [why it is built this way](#why-it-is-built-this-way),
+   [integration problems, handled](#integration-problems-handled),
+   [what is checked in every response](#what-is-checked-in-every-response),
+   [the web app, in depth](#the-web-app-in-depth), [connectors](#sdk-connectors-and-adapters),
+   [swappable libraries](#swappable-libraries), [file names](#file-names),
+   [every command](#every-command)
+5. [Appendix: installing the tools](#appendix-installing-the-tools)
 
 ## 1. Run it
 
@@ -37,16 +46,17 @@ On Windows (PowerShell), copy the file with `Copy-Item .env.example .env`. `.env
 database password and never reaches Git: leave `POSTGRES_PASSWORD` empty and `pnpm start` fills
 in a random one.
 
-`pnpm start` builds the images, starts PostgreSQL, applies the migrations, collects the exercise's
-10 cities when the database is empty, then starts the API and the web app. It is safe to run every
-time, and prints where everything is; usually:
+`pnpm start` builds the production images, starts PostgreSQL, applies the migrations, collects the
+exercise's 10 cities when the database is empty, then starts the API and the web app. It is safe to
+run every time, and prints where everything is; usually:
 
 | Open | URL |
 |---|---|
 | Web app | <http://localhost:3000> |
 | API reference | <http://localhost:8000/docs> |
 
-`pnpm down` stops everything. `pnpm test` runs every test, on a throwaway database.
+`pnpm down` stops everything. `pnpm dev` does the same as `pnpm start` with hot reload: every code
+change reloads the API or the web app. `pnpm test` runs every test, on a throwaway database.
 
 **Only the exercise's script**, without Docker or a database:
 
@@ -56,15 +66,33 @@ cd apps/api && uv run weather
 
 ## 2. Use it
 
-### The web app
+### The script
 
-<http://localhost:3000>
+No Docker or database needed. Go to the API's folder:
 
-- **Collect**: name cities (Lisbon, Nairobi…) or leave the field empty for the exercise's 10.
-- **Rank** by temperature, humidity or wind, highest or lowest first; download the CSV or the chart.
-- **Units**: °C, °F or both; m/s, mph or both. They apply to the summary, tables, charts and CSV.
-- **Click a city** for its last 24 hours; **open a collection** to see what came back and why
-  anything failed.
+```bash
+cd apps/api
+```
+
+Collect the exercise's 10 cities, hottest first:
+
+```bash
+uv run weather
+```
+
+Any city, located by name:
+
+```bash
+uv run weather --cities Lisbon "New York" Nairobi
+```
+
+Least humid first:
+
+```bash
+uv run weather --sort-by humidity --order asc
+```
+
+Each run prints the ranking and saves `output/weather_data.csv` and a chart.
 
 ### The API
 
@@ -75,13 +103,32 @@ UI):
 2. Click **Test**, change the body or the parameters if you like, and click **Send**.
 3. The response shows below, with its status (`201 Created`).
 
-**In Postman or Insomnia**, import <http://localhost:8000/openapi.json>. **From a terminal**:
+<img src="docs/screenshots/api-reference.jpg" alt="The API reference: POST /v1/runs with its example request and responses" width="72%">
+
+**In Postman or Insomnia**, import <http://localhost:8000/openapi.json>.
+
+**From a terminal.** Collect the exercise's 10 cities:
 
 ```bash
-curl -X POST localhost:8000/v1/runs                           # collect the exercise's 10 cities
-curl 'localhost:8000/v1/weather?sort_by=humidity&order=asc'   # least humid first
-curl -OJ localhost:8000/v1/weather.csv                        # the same, as the exercise's CSV
-curl -OJ localhost:8000/v1/weather/charts/temperature.png     # and as a chart
+curl -X POST localhost:8000/v1/runs
+```
+
+Rank them, least humid first:
+
+```bash
+curl 'localhost:8000/v1/weather?sort_by=humidity&order=asc'
+```
+
+Download the same ranking as the exercise's CSV:
+
+```bash
+curl -OJ localhost:8000/v1/weather.csv
+```
+
+Download it as a chart:
+
+```bash
+curl -OJ localhost:8000/v1/weather/charts/temperature.png
 ```
 
 | Method and path | What it does |
@@ -95,16 +142,22 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png     # and as a chart
 | `GET /v1/cities`, `GET /v1/locations?name=` | The exercise's cities; any city's coordinates |
 | `GET /health` | API and database readiness |
 
-### The script
+### The web app
 
-```bash
-cd apps/api
-uv run weather                                    # the exercise's 10 cities, hottest first
-uv run weather --cities Lisbon "New York" Nairobi # any city, located by name
-uv run weather --sort-by humidity --order asc     # least humid first
-```
+<http://localhost:3000>. It works on phones, tablets and wide screens, in a dark or a light theme.
 
-It prints the ranking and saves `output/weather_data.csv` and a chart.
+- **Collect**: name cities (Lisbon, Nairobi…) or leave the field empty for the exercise's 10.
+- **Rank** by temperature, humidity or wind, highest or lowest first; download the CSV or the chart.
+- **Units**: °C, °F or both; m/s, mph or both. They apply to the summary, tables, charts and CSV.
+- **Click a city** for its last 24 hours; **open a collection** to see what came back and why
+  anything failed.
+
+<p>
+  <img src="docs/screenshots/web-desktop.png" alt="The web app: the warmest city in one sentence, a spectrum of every city, the ranking and the collections" width="72%">
+  <img src="docs/screenshots/web-phone.png" alt="The same page on a phone" width="24%">
+</p>
+
+<img src="docs/screenshots/web-city.png" alt="A city's page: its latest reading and the last 24 hours as charts" width="72%">
 
 ## 3. The exercise, item by item
 
@@ -177,7 +230,7 @@ flowchart LR
 | Workspace | What it is |
 |---|---|
 | [`apps/api`](apps/api) | The exercise's script, the pipeline and the REST API. Details in [its README](apps/api/README.md) |
-| [`apps/web`](apps/web) | Ranks the cities, collects new ones, shows each city's history and every collection. It only talks to the API ([below](#the-web-app)) |
+| [`apps/web`](apps/web) | Ranks the cities, collects new ones, shows each city's history and every collection. It only talks to the API ([in depth](#the-web-app-in-depth)) |
 | [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
 | [`packages/connector-open-meteo`](packages/connector-open-meteo) | The Open-Meteo connector. It knows Open-Meteo, not this project |
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
@@ -241,7 +294,7 @@ flowchart LR
 
 Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
 
-### The web app
+### The web app, in depth
 
 | What | How |
 |---|---|
@@ -304,7 +357,8 @@ The one exception is the script's `weather_data.csv`, whose name the exercise se
 
 | Command | What it does |
 |---|---|
-| `pnpm start` (or `pnpm dev`) | Every service, with hot reload |
+| `pnpm start` | Every service, production images (what CI builds) |
+| `pnpm dev` | Every service, with hot reload |
 | `pnpm down` | Stops every service |
 | `pnpm test` | Every test, database tests included, on a throwaway PostgreSQL |
 | `pnpm check` | Lint, type check and tests (database tests skipped without a database) |

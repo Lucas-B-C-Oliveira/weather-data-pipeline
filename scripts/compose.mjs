@@ -2,7 +2,8 @@
 /**
  * Runs `docker compose` with host ports that are free on this machine.
  *
- *   node scripts/compose.mjs up --build --watch        every service (pnpm dev)
+ *   node scripts/compose.mjs --prod up --build         every service, production images (pnpm start)
+ *   node scripts/compose.mjs up --build --watch        every service, hot reload (pnpm dev)
  *   node scripts/compose.mjs up --build --watch api    the API and what it depends on
  *   node scripts/compose.mjs run --rm migrate          the migrations (pnpm db:migrate)
  *
@@ -68,9 +69,13 @@ for (const service of SERVICES) {
 }
 console.log();
 
+// `--prod` layers docker-compose.prod.yml on top: production images, no hot reload.
+const args = process.argv.slice(2);
+const production = args[0] === "--prod";
+const files = production ? ["-f", "docker-compose.yml", "-f", "docker-compose.prod.yml"] : [];
 const compose = spawn(
   "docker",
-  ["compose", ...process.argv.slice(2)],
+  ["compose", ...files, ...(production ? args.slice(1) : args)],
   { cwd: ROOT, stdio: "inherit", env: { ...process.env, ...ports } },
 );
 compose.on("exit", (code) => process.exit(code ?? 0));

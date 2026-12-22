@@ -7,7 +7,7 @@
     "pnpm": "10.34.10"
   },
   "scripts": {
-    "start": "node scripts/compose.mjs up --build --watch",
+    "start": "node scripts/compose.mjs --prod up --build",
     "dev": "node scripts/compose.mjs up --build --watch",
     "down": "node scripts/compose.mjs down",
     "db:migrate": "node scripts/compose.mjs run --rm --build setup weather-db migrate",
