@@ -65,14 +65,9 @@ services:
           path: apps/api/src
           target: /repo/apps/api/src
         - action: sync
-          path: packages/connector-sdk/src
-          target: /repo/packages/connector-sdk/src
-        - action: sync
-          path: packages/file-naming/src
-          target: /repo/packages/file-naming/src
-        - action: sync
-          path: packages/charts/src
-          target: /repo/packages/charts/src
+          path: packages
+          target: /repo/packages
+          ignore: ["**/.venv/", "**/__pycache__/", "**/.pytest_cache/", "**/.mypy_cache/", "**/.ruff_cache/"]
         - action: sync
           path: apps/api/alembic.ini
           target: /repo/apps/api/alembic.ini

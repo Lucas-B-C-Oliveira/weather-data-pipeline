@@ -14,12 +14,12 @@ from pathlib import Path
 
 from file_naming import generate_file_name
 
-from weather.collect.collector import WeatherCollector
-from weather.collect.connectors.open_meteo import (
+from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
     OpenMeteoWeatherProvider,
-    create_http_client,
+    open_meteo_client,
 )
+from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.export.charts import render_weather_chart
 from weather.export.csv import CSV_FILENAME, to_csv, to_text_table
@@ -34,10 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     settings = Settings()
-    http_client = create_http_client(settings.request_timeout_seconds, settings.max_retries)
-    collector = WeatherCollector(
-        OpenMeteoWeatherProvider(http_client), OpenMeteoGeocoder(http_client)
-    )
+    client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
+    collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
 
     # a + b. Take the cities from the user (or the predefined list) and retrieve their weather.
     collection = collector.collect(arguments.cities or [])

@@ -71,10 +71,10 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problems (`applica
 ```
 src/weather/
 ├── collect/            1. Collect: city names → coordinates → current weather
-│   ├── connectors/        connectors to external APIs, behind ports
-│   │   ├── base.py          the ports: WeatherProvider, Geocoder
-│   │   └── open_meteo.py    Open-Meteo: URLs, response contract, mapping to our models
-│   │                        (HTTP itself comes from packages/connector-sdk)
+│   ├── ports.py           what the collector needs: WeatherProvider, Geocoder
+│   ├── adapters/          ports implemented over connectors (packages/connector-*)
+│   │   └── open_meteo.py    Open-Meteo answers → City, WeatherReading
+│   ├── quality.py         what makes a reading suspect
 │   ├── cities.py          the exercise's 10 cities; known-city lookup by name or distance
 │   └── collector.py       resolves cities and collects them; every problem becomes a failure
 ├── process/report.py   2. Process: °F, mph, ranking (pandas stays inside; callers get ReportRow)

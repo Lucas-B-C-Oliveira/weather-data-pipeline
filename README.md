@@ -75,7 +75,7 @@ An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pan
   geocoding)     │ connector                             └──▶ REST API (FastAPI) ────────┼──▶ apps/web
                  │   │                                                                   │   (Next.js)
                  └───┼───────────────────────────────────────────────────────────────────┘
-                     └─ built on packages/connector-sdk: HTTP, retries, rate limit, logs
+                     └─ adapter → packages/connector-open-meteo → packages/connector-sdk
 ```
 
 | Workspace | What it is |
@@ -83,6 +83,7 @@ An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pan
 | [`apps/api`](apps/api) | The exercise's script, the pipeline and the REST API. Details in [its README](apps/api/README.md) |
 | [`apps/web`](apps/web) | Ranks the cities, collects new ones and shows the charts. It only talks to the API |
 | [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
+| [`packages/connector-open-meteo`](packages/connector-open-meteo) | The Open-Meteo connector. It knows Open-Meteo, not this project |
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
 | [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter (below) |
 
@@ -102,10 +103,22 @@ one place:
 | requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
 | PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
 
-**SDK and connectors.** The SDK holds what every integration needs: timeouts, retries with backoff,
-rate limiting, logs and typed errors. A connector holds what is specific to one API: its URLs and
-parameters, the contract its responses must meet and their mapping to this project's models.
-Adding a data source means writing a connector; the SDK is already there.
+**SDK, connectors and adapters.** Getting data from an external API takes three layers, each
+knowing a little more about this project:
+
+```
+connector-sdk ─────────▶ connector-open-meteo ────────▶ adapters (apps/api)
+HTTP: timeouts, retries,  Open-Meteo: URLs, parameters,  our models: City, WeatherReading;
+rate limit, logs, errors  response contract, units       data quality; failures of a run
+```
+
+| Layer | Knows | Does not know |
+|---|---|---|
+| `packages/connector-sdk` | HTTP | Any particular API |
+| `packages/connector-open-meteo` | Open-Meteo | This project |
+| `apps/api/.../collect/adapters/open_meteo.py` | This project's models and ports | HTTP |
+
+A new data source is one connector package plus one adapter; the rest of the pipeline is unchanged.
 
 ## The exercise, item by item
 
@@ -113,7 +126,7 @@ All paths are under `apps/api/src/weather/`.
 
 | Asked | Done | Where |
 |---|---|---|
-| Current temperature, wind speed and humidity from Open-Meteo | ✅ | `collect/connectors/open_meteo.py` |
+| Current temperature, wind speed and humidity from Open-Meteo | ✅ | `packages/connector-open-meteo`, `collect/adapters/open_meteo.py` |
 | Use `requests` | ✅ Through the connector SDK | `packages/connector-sdk/src/connector_sdk/http.py` |
 | At least 10 cities, from the attached list | ✅ The 10 attached cities, same coordinates | `collect/cities.py` |
 | Bonus: lat/long from the city name with an external API | ✅ Open-Meteo geocoding, for any city not in the list | `collect/collector.py` |
@@ -134,11 +147,11 @@ All paths are under `apps/api/src/weather/`.
 | Concern | How | Where |
 |---|---|---|
 | Timeout, retries with backoff | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 5xx), with exponential backoff; a 4xx fails at once | `packages/connector-sdk` |
-| Rate limits | A client-side limit, `Retry-After` on 429, and every city fetched in one request | `packages/connector-sdk`, `collect/connectors/open_meteo.py` |
-| Response validation | See [the table below](#what-is-checked-in-every-response) | `collect/connectors/open_meteo.py` |
+| Rate limits | A client-side limit, `Retry-After` on 429, and every city fetched in one request | `packages/connector-sdk`, `packages/connector-open-meteo` |
+| Response validation | See [the table below](#what-is-checked-in-every-response) | `packages/connector-open-meteo`, `collect/quality.py` |
 | One bad city never sinks the rest | Unknown names, invalid data and outages become `failures` on the run | `collect/collector.py` |
 | Collect, process and export apart | One package per step, as the exercise orders them | `collect/`, `process/`, `export/` |
-| New data sources are cheap | Connectors on a shared SDK, behind ports: another provider is one class | `collect/connectors/` |
+| New data sources are cheap | A connector package on the shared SDK, plus one adapter behind a port | `packages/connector-*`, `collect/adapters/` |
 | No duplicate cities | A known name skips geocoding; a place within 25 km of a known city becomes it | `collect/cities.py` |
 | Idempotent storage | One row per city and 15-minute observation: re-collecting updates it | `storage/repository.py` |
 | Migrations | Alembic, versioned and reversible; `pnpm db:*` commands | `storage/migrations/`, `storage/cli.py` |

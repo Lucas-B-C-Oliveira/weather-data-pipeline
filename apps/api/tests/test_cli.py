@@ -1,11 +1,11 @@
 from datetime import UTC, datetime
 
 import responses
+from open_meteo import FORECAST_URL, GEOCODING_URL
 
-from tests.test_open_meteo import forecast
+from tests.open_meteo_answers import forecast
 from weather.cli import main
 from weather.collect.cities import DEFAULT_CITIES
-from weather.collect.connectors.open_meteo import FORECAST_URL, GEOCODING_URL
 
 
 @responses.activate

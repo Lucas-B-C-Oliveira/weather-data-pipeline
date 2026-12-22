@@ -1,6 +1,6 @@
-"""The ports every connector implements. The rest of the code depends only on these.
+"""The ports the collector depends on. Adapters (see `adapters/`) implement them over a connector.
 
-Adding a provider means writing one adapter class that fulfils a port; nothing else changes.
+A new data source = a connector package plus one adapter here; nothing else changes.
 """
 
 from collections.abc import Sequence

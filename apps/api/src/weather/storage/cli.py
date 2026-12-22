@@ -10,12 +10,12 @@ weather-db reset       delete every row and table, then migrate again
 import argparse
 import logging
 
-from weather.collect.collector import WeatherCollector
-from weather.collect.connectors.open_meteo import (
+from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
     OpenMeteoWeatherProvider,
-    create_http_client,
+    open_meteo_client,
 )
+from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.runs import execute_run
 from weather.storage.migrate import downgrade_database, print_revision, upgrade_database
@@ -66,10 +66,8 @@ def _setup(settings: Settings) -> int:
 
 def _seed(settings: Settings) -> int:
     """Collect real, current weather for the exercise's cities: the seed is never made-up data."""
-    http_client = create_http_client(settings.request_timeout_seconds, settings.max_retries)
-    collector = WeatherCollector(
-        OpenMeteoWeatherProvider(http_client), OpenMeteoGeocoder(http_client)
-    )
+    client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
+    collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
     with create_pool(settings.database_url) as pool:
         run = execute_run(collector, PostgresWeatherRepository(pool))
     logger.info(

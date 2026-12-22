@@ -8,7 +8,7 @@ from typing import Annotated, cast
 from fastapi import Depends, Request
 
 from weather.collect.collector import WeatherCollector
-from weather.collect.connectors.base import Geocoder
+from weather.collect.ports import Geocoder
 from weather.storage.repository import WeatherRepository
 
 

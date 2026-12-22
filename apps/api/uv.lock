@@ -223,6 +223,29 @@ wheels = [
 ]
 
 [[package]]
+name = "connector-open-meteo"
+version = "1.0.0"
+source = { editable = "../../packages/connector-open-meteo" }
+dependencies = [
+    { name = "connector-sdk" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "connector-sdk", editable = "../../packages/connector-sdk" },
+    { name = "pydantic", specifier = "==2.14.4" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = "==2.5.0" },
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "responses", specifier = "==0.26.3" },
+    { name = "ruff", specifier = "==0.17.8" },
+]
+
+[[package]]
 name = "connector-sdk"
 version = "1.0.0"
 source = { editable = "../../packages/connector-sdk" }
@@ -1242,6 +1265,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "charts" },
+    { name = "connector-open-meteo" },
     { name = "connector-sdk" },
     { name = "fastapi" },
     { name = "file-naming" },
@@ -1268,6 +1292,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = "==1.20.1" },
     { name = "charts", editable = "../../packages/charts" },
+    { name = "connector-open-meteo", editable = "../../packages/connector-open-meteo" },
     { name = "connector-sdk", editable = "../../packages/connector-sdk" },
     { name = "fastapi", specifier = "==0.168.4" },
     { name = "file-naming", editable = "../../packages/file-naming" },
