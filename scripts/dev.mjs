@@ -57,6 +57,17 @@ async function choosePort(service, taken) {
   throw new Error(`No free port for ${service.name} from ${service.containerPort} upwards.`);
 }
 
+function assertDockerIsRunning() {
+  try {
+    execFileSync("docker", ["info"], { stdio: "ignore" });
+  } catch {
+    console.error("Docker is not running. Start Docker Desktop or OrbStack, then run this again.");
+    process.exit(1);
+  }
+}
+
+assertDockerIsRunning();
+
 const taken = new Set();
 const ports = {};
 for (const service of SERVICES) {
