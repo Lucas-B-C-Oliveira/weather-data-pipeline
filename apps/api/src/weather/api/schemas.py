@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -98,11 +98,14 @@ class CollectionRun(Schema):
         description="`succeeded`: every city collected. `partial`: some failed. "
         "`failed`: none collected."
     )
-    requested_cities: list[str] = Field(examples=[["Tokyo", "Lisbon", "Xanadu Prime"]])
-    readings_collected: int = Field(ge=0, examples=[2])
-    failures: list[CityFailure]
-    started_at: datetime
-    finished_at: datetime
+    requested_cities: list[str] = Field(
+        description="The names asked for, or the 10 predefined cities when none was named.",
+        examples=[["Tokyo", "Lisbon", "Xanadu Prime"]],
+    )
+    readings_collected: int = Field(ge=0, description="Cities collected.", examples=[2])
+    failures: list[CityFailure] = Field(description="Every city not collected, and why.")
+    started_at: datetime = Field(description="UTC.")
+    finished_at: datetime = Field(description="UTC.")
     duration_ms: int = Field(ge=0, examples=[412])
 
     @classmethod
@@ -132,13 +135,15 @@ class CollectionRunRequest(Schema):
 class Page[T: BaseModel](Schema):
     items: list[T]
     total: int = Field(ge=0, description="Items in the whole result, across every page.")
-    limit: int
-    offset: int
+    limit: int = Field(description="The page size asked for.")
+    offset: int = Field(description="Items skipped before this page.")
 
 
 class Health(Schema):
-    status: str = Field(examples=["ok"])
-    database: str = Field(examples=["ok"])
+    """Only ever `ok`: when the database is unreachable the answer is a `503` problem instead."""
+
+    status: Literal["ok"]
+    database: Literal["ok"]
 
 
 class CollectionRunPage(Page[CollectionRun]):

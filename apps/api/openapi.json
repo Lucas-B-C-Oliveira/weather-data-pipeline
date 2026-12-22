@@ -109,11 +109,11 @@
             "schema": {
               "type": "integer",
               "minimum": 0,
-              "description": "Runs to skip.",
+              "description": "Items to skip, for the next page.",
               "default": 0,
               "title": "Offset"
             },
-            "description": "Runs to skip."
+            "description": "Items to skip, for the next page."
           }
         ],
         "responses": {
@@ -260,11 +260,11 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
               "default": [],
               "title": "City"
             },
-            "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
           }
         ],
         "responses": {
@@ -355,11 +355,11 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
               "default": [],
               "title": "City"
             },
-            "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
           },
           {
             "name": "temperature_unit",
@@ -482,11 +482,11 @@
               "items": {
                 "type": "string"
               },
-              "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
               "default": [],
               "title": "City"
             },
-            "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
           },
           {
             "name": "temperature_unit",
@@ -530,7 +530,7 @@
                   "type": "about:blank",
                   "title": "Not Found",
                   "status": 404,
-                  "detail": "No weather has been collected yet.",
+                  "detail": "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city`.",
                   "instance": "/v1/…"
                 }
               }
@@ -563,21 +563,15 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only this city.",
-              "examples": [
-                "Tokyo"
-              ],
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "default": [],
               "title": "City"
             },
-            "description": "Only this city."
+            "description": "Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`."
           },
           {
             "name": "limit",
@@ -587,9 +581,11 @@
               "type": "integer",
               "maximum": 500,
               "minimum": 1,
+              "description": "Page size.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "Page size."
           },
           {
             "name": "offset",
@@ -598,9 +594,11 @@
             "schema": {
               "type": "integer",
               "minimum": 0,
+              "description": "Items to skip, for the next page.",
               "default": 0,
               "title": "Offset"
-            }
+            },
+            "description": "Items to skip, for the next page."
           }
         ],
         "responses": {
@@ -684,9 +682,11 @@
               "type": "integer",
               "maximum": 10,
               "minimum": 1,
+              "description": "At most this many places.",
               "default": 5,
               "title": "Limit"
-            }
+            },
+            "description": "At most this many places."
           }
         ],
         "responses": {
@@ -825,6 +825,7 @@
             },
             "type": "array",
             "title": "Requested Cities",
+            "description": "The names asked for, or the 10 predefined cities when none was named.",
             "examples": [
               [
                 "Tokyo",
@@ -837,6 +838,7 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Readings Collected",
+            "description": "Cities collected.",
             "examples": [
               2
             ]
@@ -846,17 +848,20 @@
               "$ref": "#/components/schemas/CityFailure"
             },
             "type": "array",
-            "title": "Failures"
+            "title": "Failures",
+            "description": "Every city not collected, and why."
           },
           "started_at": {
             "type": "string",
             "format": "date-time",
-            "title": "Started At"
+            "title": "Started At",
+            "description": "UTC."
           },
           "finished_at": {
             "type": "string",
             "format": "date-time",
-            "title": "Finished At"
+            "title": "Finished At",
+            "description": "UTC."
           },
           "duration_ms": {
             "type": "integer",
@@ -898,11 +903,13 @@
           },
           "limit": {
             "type": "integer",
-            "title": "Limit"
+            "title": "Limit",
+            "description": "The page size asked for."
           },
           "offset": {
             "type": "integer",
-            "title": "Offset"
+            "title": "Offset",
+            "description": "Items skipped before this page."
           }
         },
         "type": "object",
@@ -943,17 +950,13 @@
         "properties": {
           "status": {
             "type": "string",
-            "title": "Status",
-            "examples": [
-              "ok"
-            ]
+            "const": "ok",
+            "title": "Status"
           },
           "database": {
             "type": "string",
-            "title": "Database",
-            "examples": [
-              "ok"
-            ]
+            "const": "ok",
+            "title": "Database"
           }
         },
         "type": "object",
@@ -961,7 +964,8 @@
           "status",
           "database"
         ],
-        "title": "Health"
+        "title": "Health",
+        "description": "Only ever `ok`: when the database is unreachable the answer is a `503` problem instead."
       },
       "ImageFormat": {
         "type": "string",
@@ -1286,11 +1290,13 @@
           },
           "limit": {
             "type": "integer",
-            "title": "Limit"
+            "title": "Limit",
+            "description": "The page size asked for."
           },
           "offset": {
             "type": "integer",
-            "title": "Offset"
+            "title": "Offset",
+            "description": "Items skipped before this page."
           }
         },
         "type": "object",

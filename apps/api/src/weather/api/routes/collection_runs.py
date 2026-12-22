@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response, status
 
 from weather.api.dependencies import Collector, Repository
+from weather.api.parameters import OffsetQuery
 from weather.api.problems import problem_response
 from weather.api.rate_limit import limit_collection_runs
 from weather.api.schemas import CollectionRun, CollectionRunPage, CollectionRunRequest
@@ -61,7 +62,7 @@ def create_collection_run(
 def list_collection_runs(
     repository: Repository,
     limit: Annotated[int, Query(ge=1, le=100, description="Page size.")] = 20,
-    offset: Annotated[int, Query(ge=0, description="Runs to skip.")] = 0,
+    offset: OffsetQuery = 0,
 ) -> CollectionRunPage:
     page = repository.list_runs(limit=limit, offset=offset)
     return CollectionRunPage(

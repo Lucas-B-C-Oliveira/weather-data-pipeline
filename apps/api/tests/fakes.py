@@ -30,11 +30,13 @@ class InMemoryRepository:
         latest: dict[str, WeatherReading] = {}
         for reading in sorted(self.readings.values(), key=lambda r: r.observed_at):
             latest[reading.city.name] = reading
-        return [r for name, r in sorted(latest.items()) if not cities or name in cities]
+        return [r for name, r in sorted(latest.items()) if _matches(name, cities)]
 
-    def list_readings(self, *, city: str | None, limit: int, offset: int) -> Page[WeatherReading]:
+    def list_readings(
+        self, *, cities: Sequence[str] = (), limit: int, offset: int
+    ) -> Page[WeatherReading]:
         readings = sorted(
-            (r for r in self.readings.values() if city is None or r.city.name == city),
+            (r for r in self.readings.values() if _matches(r.city.name, cities)),
             key=lambda r: (r.observed_at, r.city.name),
             reverse=True,
         )
@@ -48,6 +50,10 @@ class InMemoryRepository:
             from psycopg import OperationalError  # noqa: PLC0415
 
             raise OperationalError("connection refused")
+
+
+def _matches(name: str, cities: Sequence[str]) -> bool:
+    return not cities or name.lower() in {city.strip().lower() for city in cities}
 
 
 class FakeProvider:

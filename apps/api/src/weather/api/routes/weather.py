@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from file_naming import generate_file_name
 
 from weather.api.dependencies import Repository
+from weather.api.parameters import CitiesQuery
 from weather.api.problems import problem_response
 from weather.api.schemas import Order, RankedReading
 from weather.export import charts as weather_charts
@@ -23,18 +24,13 @@ from weather.process.report import (
 
 router = APIRouter(prefix="/v1", tags=["Weather"])
 
+NO_READINGS = "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city`."
+
 OrderQuery = Annotated[
     Order, Query(description="`desc` puts the highest value first, `asc` the lowest.")
 ]
 LimitQuery = Annotated[
     int | None, Query(ge=1, le=100, description="Keep only the first N cities after ranking.")
-]
-CitiesQuery = Annotated[
-    list[str],
-    Query(
-        alias="city",
-        description="Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
-    ),
 ]
 
 
@@ -150,7 +146,7 @@ def download_weather_csv(
             "image, `svg` a scalable plot that stays sharp at any size.",
             "content": {"image/png": {}, "image/svg+xml": {}},
         },
-        404: problem_response(404, "No weather has been collected yet."),
+        404: problem_response(404, NO_READINGS),
     },
 )
 def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
@@ -171,7 +167,7 @@ def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of the HT
     """
     rows = _ranked_rows(repository, metric, ranking)
     if not rows:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No weather has been collected yet.")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_READINGS)
     file_name = generate_file_name(
         "weather-chart", f"{metric}-ranked-{ranking.order}", chart_format
     )

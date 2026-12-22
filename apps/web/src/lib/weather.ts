@@ -61,7 +61,7 @@ export async function getCityHistory(city: string): Promise<Reading[]> {
   cacheLife(WEATHER_CACHE);
   const ONE_DAY_OF_WINDOWS = 96;
   const page = await request(() =>
-    api.GET("/v1/readings", { params: { query: { city, limit: ONE_DAY_OF_WINDOWS } } }),
+    api.GET("/v1/readings", { params: { query: { city: [city], limit: ONE_DAY_OF_WINDOWS } } }),
   );
   return page.items;
 }

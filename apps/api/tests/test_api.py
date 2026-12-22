@@ -126,10 +126,17 @@ class TestWeather:
 
         assert [c["city"] for c in weather] == ["Tokyo", "London"]
 
-    def test_filters_cities(self, client):
-        weather = client.get("/v1/weather", params=[("city", "Tokyo"), ("city", "London")]).json()
+    def test_filters_cities_in_any_case(self, client):
+        weather = client.get("/v1/weather", params=[("city", "tokyo"), ("city", "LONDON")]).json()
 
         assert {c["city"] for c in weather} == {"Tokyo", "London"}
+
+    def test_answers_404_for_a_chart_of_no_city(self, client):
+        problem = assert_problem(
+            client.get("/v1/weather/charts/temperature.png", params={"city": "Atlantis"}), 404
+        )
+
+        assert "check `city`" in problem["detail"]
 
     def test_rejects_an_unknown_metric(self, client):
         problem = assert_problem(client.get("/v1/weather", params={"sort_by": "pressure"}), 422)
@@ -187,11 +194,13 @@ class TestWeatherBeforeAnyRun:
 
 @pytest.mark.usefixtures("collected")
 def test_lists_the_reading_history(client):
-    page = client.get("/v1/readings", params={"city": "Tokyo"}).json()
+    page = client.get("/v1/readings", params={"city": "tokyo"}).json()
 
     assert page["total"] == 1
     assert page["items"][0]["city"] == "Tokyo"
     assert page["items"][0]["temperature_fahrenheit"] == 59.0
+    several = client.get("/v1/readings", params=[("city", "Tokyo"), ("city", "London")]).json()
+    assert several["total"] == 2
 
 
 def test_lists_the_predefined_cities(client):

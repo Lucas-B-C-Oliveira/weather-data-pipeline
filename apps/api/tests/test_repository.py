@@ -11,7 +11,7 @@ from uuid import uuid7
 
 import pytest
 
-from tests.conftest import LONDON, OBSERVED_AT, TOKYO, reading
+from tests.conftest import LONDON, NEW_YORK, OBSERVED_AT, TOKYO, reading
 from weather.models import CityFailure, CollectionRun
 from weather.storage.cli import main as db_command
 from weather.storage.migrate import downgrade_database, upgrade_database
@@ -52,7 +52,7 @@ def test_upserts_the_same_observation_instead_of_duplicating_it(repository):
     repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3)])
     repository.save_run(make_run(offset_minutes=1), [reading(TOKYO, 16, 61, 4)])
 
-    page = repository.list_readings(city="Tokyo", limit=10, offset=0)
+    page = repository.list_readings(cities=["Tokyo"], limit=10, offset=0)
 
     assert page.total == 1
     assert page.items[0].temperature_c == 16
@@ -69,6 +69,20 @@ def test_returns_the_latest_reading_of_each_city(repository):
 
     assert [(r.city.name, r.temperature_c) for r in latest] == [("London", 12), ("Tokyo", 17)]
     assert [r.city.name for r in repository.latest_readings(["Tokyo"])] == ["Tokyo"]
+
+
+def test_city_filters_ignore_case_and_take_several_cities(repository):
+    repository.save_run(
+        make_run(),
+        [reading(TOKYO, 15, 60, 3), reading(LONDON, 12, 70, 4), reading(NEW_YORK, 10, 80, 5)],
+    )
+
+    latest = repository.latest_readings(["tokyo", " LONDON"])
+    page = repository.list_readings(cities=["tokyo", " LONDON"], limit=10, offset=0)
+
+    assert [r.city.name for r in latest] == ["London", "Tokyo"]
+    assert sorted(r.city.name for r in page.items) == ["London", "Tokyo"]
+    assert page.total == 2
 
 
 def test_paginates_runs_newest_first_with_the_full_total(repository):

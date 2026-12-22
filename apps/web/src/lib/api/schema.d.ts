@@ -237,6 +237,7 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             /**
              * Requested Cities
+             * @description The names asked for, or the 10 predefined cities when none was named.
              * @example [
              *       "Tokyo",
              *       "Lisbon",
@@ -246,19 +247,25 @@ export interface components {
             requested_cities: string[];
             /**
              * Readings Collected
+             * @description Cities collected.
              * @example 2
              */
             readings_collected: number;
-            /** Failures */
+            /**
+             * Failures
+             * @description Every city not collected, and why.
+             */
             failures: components["schemas"]["CityFailure"][];
             /**
              * Started At
              * Format: date-time
+             * @description UTC.
              */
             started_at: string;
             /**
              * Finished At
              * Format: date-time
+             * @description UTC.
              */
             finished_at: string;
             /**
@@ -279,9 +286,15 @@ export interface components {
              * @description Items in the whole result, across every page.
              */
             total: number;
-            /** Limit */
+            /**
+             * Limit
+             * @description The page size asked for.
+             */
             limit: number;
-            /** Offset */
+            /**
+             * Offset
+             * @description Items skipped before this page.
+             */
             offset: number;
         };
         /** CollectionRunRequest */
@@ -297,18 +310,21 @@ export interface components {
              */
             cities?: string[];
         };
-        /** Health */
+        /**
+         * Health
+         * @description Only ever `ok`: when the database is unreachable the answer is a `503` problem instead.
+         */
         Health: {
             /**
              * Status
-             * @example ok
+             * @constant
              */
-            status: string;
+            status: "ok";
             /**
              * Database
-             * @example ok
+             * @constant
              */
-            database: string;
+            database: "ok";
         };
         /**
          * ImageFormat
@@ -505,9 +521,15 @@ export interface components {
              * @description Items in the whole result, across every page.
              */
             total: number;
-            /** Limit */
+            /**
+             * Limit
+             * @description The page size asked for.
+             */
             limit: number;
-            /** Offset */
+            /**
+             * Offset
+             * @description Items skipped before this page.
+             */
             offset: number;
         };
         /**
@@ -595,7 +617,7 @@ export interface operations {
             query?: {
                 /** @description Page size. */
                 limit?: number;
-                /** @description Runs to skip. */
+                /** @description Items to skip, for the next page. */
                 offset?: number;
             };
             header?: never;
@@ -735,7 +757,7 @@ export interface operations {
                 order?: components["schemas"]["Order"];
                 /** @description Keep only the first N cities after ranking. */
                 limit?: number | null;
-                /** @description Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
             };
             header?: never;
@@ -773,7 +795,7 @@ export interface operations {
                 order?: components["schemas"]["Order"];
                 /** @description Keep only the first N cities after ranking. */
                 limit?: number | null;
-                /** @description Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
@@ -819,7 +841,7 @@ export interface operations {
                 order?: components["schemas"]["Order"];
                 /** @description Keep only the first N cities after ranking. */
                 limit?: number | null;
-                /** @description Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
                 city?: string[];
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
@@ -856,7 +878,7 @@ export interface operations {
                      *       "type": "about:blank",
                      *       "title": "Not Found",
                      *       "status": 404,
-                     *       "detail": "No weather has been collected yet.",
+                     *       "detail": "No reading to chart: collect first (`POST /v1/collection-runs`), or check `city`.",
                      *       "instance": "/v1/…"
                      *     }
                      */
@@ -877,9 +899,11 @@ export interface operations {
     list_readings: {
         parameters: {
             query?: {
-                /** @description Only this city. */
-                city?: string | null;
+                /** @description Only these cities, in any case. Repeat it for more: `?city=Tokyo&city=Paris`. */
+                city?: string[];
+                /** @description Page size. */
                 limit?: number;
+                /** @description Items to skip, for the next page. */
                 offset?: number;
             };
             header?: never;
@@ -932,6 +956,7 @@ export interface operations {
         parameters: {
             query: {
                 name: string;
+                /** @description At most this many places. */
                 limit?: number;
             };
             header?: never;

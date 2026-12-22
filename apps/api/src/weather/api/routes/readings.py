@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from weather.api.dependencies import Repository
+from weather.api.parameters import CitiesQuery, OffsetQuery
 from weather.api.schemas import Reading, ReadingPage
 from weather.process.report import build_report
 
@@ -14,12 +15,12 @@ router = APIRouter(prefix="/v1/readings", tags=["Readings"])
 @router.get("", summary="List the reading history, newest first")
 def list_readings(
     repository: Repository,
-    city: Annotated[str | None, Query(description="Only this city.", examples=["Tokyo"])] = None,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    cities: CitiesQuery = [],  # noqa: B006 - FastAPI copies defaults, so this list is never shared
+    limit: Annotated[int, Query(ge=1, le=500, description="Page size.")] = 100,
+    offset: OffsetQuery = 0,
 ) -> ReadingPage:
     """Every reading ever stored, one per city and 15-minute window. Paginate with `offset`."""
-    page = repository.list_readings(city=city, limit=limit, offset=offset)
+    page = repository.list_readings(cities=cities, limit=limit, offset=offset)
     return ReadingPage(
         items=[Reading.from_report_row(row) for row in build_report(page.items)],
         total=page.total,

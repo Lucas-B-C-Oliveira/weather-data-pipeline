@@ -36,7 +36,7 @@ def list_cities() -> list[Location]:
 def search_locations(
     geocoder: GeocoderDep,
     name: Annotated[str, Query(min_length=2, max_length=100, examples=["Lisbon"])],
-    limit: Annotated[int, Query(ge=1, le=10)] = 5,
+    limit: Annotated[int, Query(ge=1, le=10, description="At most this many places.")] = 5,
 ) -> list[Location]:
     """Places matching the name, best match first, from Open-Meteo's geocoding API.
 

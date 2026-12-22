@@ -22,11 +22,13 @@ class WeatherRepository(Protocol):
     def list_runs(self, *, limit: int, offset: int) -> Page[CollectionRun]: ...
 
     def latest_readings(self, cities: Sequence[str] = ()) -> list[WeatherReading]:
-        """The most recent reading of each city, or only of the given cities."""
+        """The most recent reading of each city, or only of the given cities (any case)."""
         ...
 
-    def list_readings(self, *, city: str | None, limit: int, offset: int) -> Page[WeatherReading]:
-        """Every stored reading, newest first."""
+    def list_readings(
+        self, *, cities: Sequence[str] = (), limit: int, offset: int
+    ) -> Page[WeatherReading]:
+        """Every stored reading, newest first, or only those of the given cities (any case)."""
         ...
 
     def known_cities(self) -> list[City]:
@@ -83,7 +85,7 @@ SELECT DISTINCT ON (city)
     city, observed_at, country_code, latitude, longitude,
     temperature_c, humidity_percent, wind_speed_mps, issues
 FROM weather_readings
-WHERE cardinality(%(cities)s::text[]) = 0 OR city = ANY(%(cities)s)
+WHERE cardinality(%(cities)s::text[]) = 0 OR lower(city) = ANY(%(cities)s)
 ORDER BY city, observed_at DESC
 """
 
@@ -91,7 +93,7 @@ _SELECT_READINGS_PAGE = """
 SELECT city, observed_at, country_code, latitude, longitude,
        temperature_c, humidity_percent, wind_speed_mps, issues
 FROM weather_readings
-WHERE %(city)s::text IS NULL OR city = %(city)s
+WHERE cardinality(%(cities)s::text[]) = 0 OR lower(city) = ANY(%(cities)s)
 ORDER BY observed_at DESC, city
 LIMIT %(limit)s OFFSET %(offset)s
 """
@@ -99,7 +101,7 @@ LIMIT %(limit)s OFFSET %(offset)s
 _COUNT_READINGS = """
 SELECT COUNT(*) AS total
 FROM weather_readings
-WHERE %(city)s::text IS NULL OR city = %(city)s
+WHERE cardinality(%(cities)s::text[]) = 0 OR lower(city) = ANY(%(cities)s)
 """
 
 _SELECT_KNOWN_CITIES = """
@@ -146,12 +148,15 @@ class PostgresWeatherRepository:
 
     def latest_readings(self, cities: Sequence[str] = ()) -> list[WeatherReading]:
         with self._connect() as connection:
-            rows = connection.execute(_SELECT_LATEST_READINGS, {"cities": list(cities)}).fetchall()
+            params = {"cities": _lowercase(cities)}
+            rows = connection.execute(_SELECT_LATEST_READINGS, params).fetchall()
         return [_reading_from_row(row) for row in rows]
 
-    def list_readings(self, *, city: str | None, limit: int, offset: int) -> Page[WeatherReading]:
+    def list_readings(
+        self, *, cities: Sequence[str] = (), limit: int, offset: int
+    ) -> Page[WeatherReading]:
         with self._connect() as connection:
-            params = {"city": city, "limit": limit, "offset": offset}
+            params = {"cities": _lowercase(cities), "limit": limit, "offset": offset}
             rows = connection.execute(_SELECT_READINGS_PAGE, params).fetchall()
             total = _count(connection, _COUNT_READINGS, params)
         return Page([_reading_from_row(row) for row in rows], total)
@@ -183,6 +188,11 @@ def create_pool(database_url: str) -> ConnectionPool[DictConnection]:
         kwargs={"row_factory": dict_row},
         open=False,
     )
+
+
+def _lowercase(cities: Sequence[str]) -> list[str]:
+    """City filters ignore case; the index on `lower(city)` serves them."""
+    return [city.strip().lower() for city in cities]
 
 
 def _reading_params(reading: WeatherReading, run_id: UUID) -> dict[str, Any]:
