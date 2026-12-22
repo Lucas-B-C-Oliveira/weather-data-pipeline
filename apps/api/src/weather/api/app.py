@@ -6,7 +6,8 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
+from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
 
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.routes import cities, health, readings, runs, weather
@@ -69,6 +70,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_tags=TAGS,
         lifespan=lifespan,
         generate_unique_id_function=lambda route: route.name,
+        # The reference is served by Scalar at /docs instead of Swagger UI and ReDoc.
+        docs_url=None,
+        redoc_url=None,
     )
     install_problem_handlers(app)
     for module in (runs, weather, readings, cities, health):
@@ -77,6 +81,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     def redirect_to_docs() -> RedirectResponse:
         return RedirectResponse("/docs")
+
+    @app.get("/docs", include_in_schema=False)
+    def api_reference() -> HTMLResponse:
+        return get_scalar_api_reference(
+            openapi_url=app.openapi_url,
+            title=f"{app.title} reference",
+            theme=Theme.DEEP_SPACE,
+            dark_mode=True,
+            hide_dark_mode_toggle=True,
+            # A reference to read: no deploy toolbar, no AI chat, no tracking.
+            show_developer_tools="never",
+            agent=AgentScalarConfig(disabled=True),
+            telemetry=False,
+        )
 
     app.openapi = lambda: _openapi_with_problems(app)  # type: ignore[method-assign]
     return app

@@ -1,5 +1,6 @@
 import { DownloadIcon } from "lucide-react";
 import Link from "next/link";
+import { ScrollIntoView } from "@/components/scroll-into-view";
 import type { Metric } from "@/lib/api/client";
 import { flag, formatNumber, formatUtcTime } from "@/lib/format";
 import { barLengths, METRICS, type Ranking, rankingHref } from "@/lib/ranking";
@@ -11,8 +12,16 @@ import { getWeather } from "@/lib/weather";
  * Cities ranked by one metric. Bar length is the metric; bar colour is always the temperature,
  * so every row reads on two scales at once.
  */
-export async function RankingTable({ ranking }: { ranking: Ranking }) {
+export async function RankingTable({
+  ranking,
+  collected,
+}: {
+  ranking: Ranking;
+  /** Cities of the collection that just ran, lower-cased: they are highlighted. */
+  collected: Set<string>;
+}) {
   const readings = await getWeather(ranking);
+  const firstCollected = readings.find((r) => collected.has(r.city.toLowerCase()))?.city;
   const metric = METRICS[ranking.sort];
   const lengths = barLengths(readings.map(metric.value));
 
@@ -60,13 +69,27 @@ export async function RankingTable({ ranking }: { ranking: Ranking }) {
             </thead>
             <tbody>
               {readings.map((reading, index) => (
-                <tr key={reading.city} className="group">
+                <tr
+                  key={reading.city}
+                  className={cn(
+                    "transition-colors duration-700",
+                    collected.has(reading.city.toLowerCase()) && "bg-secondary/70",
+                  )}
+                >
                   <Td className="text-muted-foreground">{reading.rank}</Td>
                   <Td className="font-medium whitespace-nowrap">
                     <span aria-hidden className="mr-2">
                       {flag(reading.country_code)}
                     </span>
                     {reading.city}
+
+                    {collected.has(reading.city.toLowerCase()) && (
+                      <span className="ml-2 text-xs font-normal text-status-succeeded">
+                        Just collected
+                      </span>
+                    )}
+
+                    {reading.city === firstCollected && <ScrollIntoView />}
                   </Td>
                   <Td className="hidden w-[32%] sm:table-cell">
                     <div

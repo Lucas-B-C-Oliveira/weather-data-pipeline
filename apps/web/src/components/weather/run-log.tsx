@@ -45,8 +45,9 @@ function RunItem({ run }: { run: Run }) {
           <TimeAgo iso={run.started_at} />
         </span>
       </div>
-      <p className="mt-1 pl-4 text-muted-foreground tabular-nums">
-        {run.readings_collected} of {run.requested_cities.length} cities in{" "}
+      <p className="mt-1 pl-4 text-pretty">{summarizeCities(run.requested_cities)}</p>
+      <p className="mt-0.5 pl-4 text-muted-foreground tabular-nums">
+        {run.readings_collected} of {run.requested_cities.length} collected in{" "}
         {formatDuration(run.duration_ms)}
       </p>
       {run.failures.length > 0 && (
@@ -60,6 +61,13 @@ function RunItem({ run }: { run: Run }) {
       )}
     </li>
   );
+}
+
+/** "Lisbon, Tokyo" or "New York, Tokyo, London and 7 more". */
+function summarizeCities(cities: string[]): string {
+  const SHOWN = 3;
+  if (cities.length <= SHOWN) return cities.join(", ");
+  return `${cities.slice(0, SHOWN).join(", ")} and ${cities.length - SHOWN} more`;
 }
 
 export function RunLogSkeleton() {

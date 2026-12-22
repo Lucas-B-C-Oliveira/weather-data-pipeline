@@ -205,3 +205,11 @@ def test_redirects_the_root_to_the_docs(client):
     response = client.get("/", follow_redirects=False)
 
     assert response.headers["location"] == "/docs"
+
+
+def test_serves_the_scalar_reference(client):
+    response = client.get("/docs")
+
+    assert response.status_code == 200
+    assert "@scalar/api-reference" in response.text
+    assert client.get("/redoc").status_code == 404

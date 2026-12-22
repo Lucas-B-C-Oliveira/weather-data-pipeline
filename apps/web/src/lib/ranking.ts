@@ -40,6 +40,15 @@ export function parseRanking(searchParams: Record<string, string | string[] | un
   });
 }
 
+/** Cities named in `?collected=`, lower-cased, so the ranking can point them out. */
+export function parseCollected(
+  searchParams: Record<string, string | string[] | undefined>,
+): Set<string> {
+  const value = searchParams.collected;
+  const names = (Array.isArray(value) ? value : [value ?? ""]).flatMap((v) => v.split(","));
+  return new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean));
+}
+
 export function rankingHref({ sort, order }: Ranking): string {
   return `/?${new URLSearchParams({ sort, order })}`;
 }

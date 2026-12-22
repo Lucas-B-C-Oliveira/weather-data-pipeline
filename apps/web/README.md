@@ -8,7 +8,7 @@ Next.js (App Router, Cache Components, React Compiler), Tailwind CSS and shadcn/
 - Collecting runs as a Server Action (`src/app/actions.ts`): it validates the city names with zod,
   calls `POST /v1/runs` and re-renders the page with the result.
 - The ranking lives in the URL (`?sort=humidity&order=asc`), so every view can be shared.
-- `/weather.csv` downloads the CSV of the ranking on screen; `/api-docs` opens the API's Swagger UI.
+- `/weather.csv` downloads the CSV of the ranking on screen; `/api-docs` opens the API reference (Scalar).
 
 | Variable | Default | Used for |
 |---|---|---|

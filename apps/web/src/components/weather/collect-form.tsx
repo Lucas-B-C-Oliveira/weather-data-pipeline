@@ -1,10 +1,12 @@
 "use client";
 
 import { XIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { type KeyboardEvent, useActionState, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { type CollectState, collectWeather } from "@/app/actions";
 import { Button } from "@/components/ui/button";
+import type { Run } from "@/lib/api/client";
 
 const MAX_CITIES = 25;
 
@@ -18,14 +20,19 @@ export function CollectForm() {
   });
   const [cities, setCities] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
+  const router = useRouter();
 
   useEffect(() => {
     announce(state);
     if (state.status === "collected") {
       setCities([]);
       setDraft("");
+      // Point the ranking at the cities that were just collected.
+      const params = new URLSearchParams(window.location.search);
+      params.set("collected", collectedCities(state.run).join(","));
+      router.replace(`/?${params}`, { scroll: false });
     }
-  }, [state]);
+  }, [state, router]);
 
   function addDraft() {
     const name = draft.trim().replace(/,$/, "").trim();
@@ -100,10 +107,24 @@ function announce(state: CollectState) {
     toast.error(state.message);
   } else if (state.status === "collected") {
     const { run } = state;
-    const summary = `Collected ${run.readings_collected} of ${run.requested_cities.length} cities.`;
     const failures = run.failures.map((f) => `${f.city}: ${f.reason}`).join(" ");
+    if (run.status === "failed") {
+      toast.error("Collected no city.", { description: failures });
+      return;
+    }
+    const summary = `Collected ${listCities(collectedCities(run))}. Highlighted in the ranking.`;
     if (run.status === "succeeded") toast.success(summary);
-    else if (run.status === "partial") toast.warning(summary, { description: failures });
-    else toast.error("Collected no city.", { description: failures });
+    else toast.warning(summary, { description: failures });
   }
+}
+
+function collectedCities(run: Run): string[] {
+  const failed = new Set(run.failures.map((failure) => failure.city));
+  return run.requested_cities.filter((city) => !failed.has(city));
+}
+
+/** "Lisbon", "Lisbon and Tokyo", or "10 cities". */
+function listCities(cities: string[]): string {
+  if (cities.length > 3) return `${cities.length} cities`;
+  return new Intl.ListFormat("en", { type: "conjunction" }).format(cities);
 }

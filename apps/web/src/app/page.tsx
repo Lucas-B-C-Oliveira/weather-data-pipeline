@@ -4,7 +4,7 @@ import { CollectForm } from "@/components/weather/collect-form";
 import { Conditions, ConditionsSkeleton } from "@/components/weather/conditions";
 import { RankingSkeleton, RankingTable } from "@/components/weather/ranking";
 import { RunLog, RunLogSkeleton } from "@/components/weather/run-log";
-import { parseRanking } from "@/lib/ranking";
+import { parseCollected, parseRanking } from "@/lib/ranking";
 
 export default function Home({ searchParams }: PageProps<"/">) {
   return (
@@ -39,5 +39,6 @@ export default function Home({ searchParams }: PageProps<"/">) {
 }
 
 async function RankingFromUrl({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
-  return <RankingTable ranking={parseRanking(await searchParams)} />;
+  const params = await searchParams;
+  return <RankingTable ranking={parseRanking(params)} collected={parseCollected(params)} />;
 }

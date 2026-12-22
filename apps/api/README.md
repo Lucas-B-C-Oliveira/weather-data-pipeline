@@ -40,8 +40,7 @@ The committed [`output/weather_data.csv`](output/weather_data.csv) and
 
 `pnpm dev` at the repository root starts it with its database. Then:
 
-- Swagger UI: <http://localhost:8000/docs>
-- ReDoc: <http://localhost:8000/redoc>
+- API reference (Scalar): <http://localhost:8000/docs>
 - OpenAPI document: <http://localhost:8000/openapi.json>, also committed as [`openapi.json`](openapi.json)
 
 | Method and path | What it does |
