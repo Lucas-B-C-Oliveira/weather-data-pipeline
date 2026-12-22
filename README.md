@@ -4,7 +4,17 @@ A solution to the *Weather Data Scraping Exercise*: it collects the current weat
 from [Open-Meteo](https://open-meteo.com), processes it with pandas and exports `weather_data.csv`
 and charts. On top of the exercise's script, a REST API serves the data and a web app shows it.
 
-Every section opens on click.
+**Contents.** Every section opens on click.
+
+1. [Run it](#run-it): what you need, start
+2. [Use it](#use-it): the script, the API, the web app
+3. [The exercise, item by item](#the-exercise)
+4. [Beyond the exercise](#beyond-the-exercise): how it works, why it is built this way,
+   integration problems, what is checked in every response, the web app in depth, connectors,
+   swappable libraries, file names, every command
+5. [Appendix: installing the tools](#installing-the-tools): Git, Docker, Node.js, pnpm, uv
+
+<a name="run-it"></a>
 
 <details>
 <summary><h2>1. Run it</h2></summary>
@@ -80,6 +90,8 @@ cd apps/api && uv run weather
 </details>
 
 </details>
+
+<a name="use-it"></a>
 
 <details>
 <summary><h2>2. Use it</h2></summary>
@@ -188,6 +200,8 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 
 </details>
 
+<a name="the-exercise"></a>
+
 <details>
 <summary><h2>3. The exercise, item by item</h2></summary>
 
@@ -212,6 +226,8 @@ All paths are under `apps/api/src/weather/`.
 | Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
 
 </details>
+
+<a name="beyond-the-exercise"></a>
 
 <details>
 <summary><h2>4. Beyond the exercise</h2></summary>
@@ -484,6 +500,8 @@ pnpm db:shell
 </details>
 
 </details>
+
+<a name="installing-the-tools"></a>
 
 <details>
 <summary><h2>Appendix: installing the tools</h2></summary>
