@@ -12,8 +12,8 @@
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
+import { assertDockerIsRunning, isFree } from "./docker.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -24,15 +24,6 @@ const SERVICES = [
 ];
 
 const MAX_ATTEMPTS = 100;
-
-function isFree(port) {
-  return new Promise((resolve) => {
-    const server = createServer()
-      .once("error", () => resolve(false))
-      .once("listening", () => server.close(() => resolve(true)));
-    server.listen(port, "0.0.0.0");
-  });
-}
 
 /** The host port of a container of this project that is already running, if any. */
 function runningPort(service) {
@@ -57,15 +48,6 @@ async function choosePort(service, taken) {
     if (!taken.has(port) && (await isFree(port))) return port;
   }
   throw new Error(`No free port for ${service.name} from ${service.containerPort} upwards.`);
-}
-
-function assertDockerIsRunning() {
-  try {
-    execFileSync("docker", ["info"], { stdio: "ignore" });
-  } catch {
-    console.error("Docker is not running. Start Docker Desktop or OrbStack, then run this again.");
-    process.exit(1);
-  }
 }
 
 assertDockerIsRunning();

@@ -12,7 +12,7 @@ the API.
 | [Docker](#docker) | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
 | [Node.js](#nodejs) (with npm) | 26.15.1, LTS (in `.node-version`) | Running the monorepo scripts |
 | [pnpm](#pnpm) | 10.34.10 | Installing and running the workspaces |
-| [uv](#uv-and-python) (brings Python 3.14.11) | 0.14.0 | Only to run the script or the API checks outside Docker |
+| [uv](#uv-and-python) (brings Python 3.14.11) | 0.14.0 | Only for `pnpm test`, `pnpm check` and the script outside Docker |
 
 Each link goes to the install commands for macOS, Linux and Windows, in
 [Installing the tools](#installing-the-tools) at the end of this file.
@@ -47,7 +47,8 @@ It prints where everything is; usually:
 | `pnpm dev` | Same as `pnpm start` |
 | `pnpm down` | Stops every service |
 | `pnpm --filter api dev` | Starts only the API and its database |
-| `pnpm check` | Lint, type check and tests of every workspace |
+| `pnpm test` | Every test, database tests included, on a throwaway PostgreSQL that is removed afterwards |
+| `pnpm check` | Lint, type check and tests of every workspace (database tests skipped without a database) |
 | `pnpm db:migrate` | Applies pending migrations (`pnpm start` already does) |
 | `pnpm db:rollback` | Undoes the last migration |
 | `pnpm db:status` | Shows the migration the database is at |
@@ -215,7 +216,7 @@ All paths are under `apps/api/src/weather/`.
 | **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
 | **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/runs` |
 | **Easy to integrate** | OpenAPI 3.1 with examples, Scalar reference, RFC 9457 errors listing every invalid field, versioned paths (`/v1`), CORS | `api/` |
-| **Tested** | Python: pytest, 90+ tests, no network; database tests on a real PostgreSQL. Web: Vitest | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
+| **Tested** | `pnpm test`: pytest for Python (no network; database tests on a real, throwaway PostgreSQL) and Vitest for the web app | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
 | **Shipped the same way everywhere** | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
 
 ### What is checked in every response

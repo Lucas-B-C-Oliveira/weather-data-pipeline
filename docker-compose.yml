@@ -3,6 +3,7 @@
 #   pnpm --filter api dev        the API and its database
 #   pnpm --filter web dev        the web app and what it depends on
 #   pnpm db:<command>            migrate, rollback, status, seed, reset, shell
+#   pnpm test                    every test, on a throwaway database (the `test` profile)
 # `--watch` syncs code changes into the containers, where they hot-reload.
 
 name: weather
@@ -92,13 +93,28 @@ services:
         - action: sync
           path: apps/web/src
           target: /repo/apps/web/src
-        - action: sync
-          path: apps/web/public
-          target: /repo/apps/web/public
         - action: rebuild
           path: apps/web/package.json
         - action: rebuild
           path: pnpm-lock.yaml
+
+  # A throwaway database for `pnpm test`: in memory, removed when the tests end.
+  test-db:
+    profiles: [test]
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: weather
+      POSTGRES_PASSWORD: weather
+      POSTGRES_DB: weather_test
+    ports:
+      - "${TEST_POSTGRES_PORT:-5440}:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weather -d weather_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
 
 volumes:
   db-data:
