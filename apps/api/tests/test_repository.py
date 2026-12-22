@@ -110,3 +110,13 @@ def test_reset_leaves_an_empty_migrated_database(repository, monkeypatch):
 
     assert db_command(["reset"]) == 0
     assert repository.latest_readings() == []
+
+
+def test_setup_is_safe_to_run_again(repository, monkeypatch):
+    monkeypatch.setenv("WEATHER_DATABASE_URL", DATABASE_URL)
+    repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3)])
+
+    # Migrations are already applied and data exists: setup must change nothing, offline or not.
+    assert db_command(["setup"]) == 0
+    assert db_command(["setup"]) == 0
+    assert repository.list_runs(limit=10, offset=0).total == 1

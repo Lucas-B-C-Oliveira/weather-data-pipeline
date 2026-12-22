@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     database_url = Settings().database_url
 
     match command:
+        case "setup":
+            return _setup(Settings())
         case "migrate":
             upgrade_database(database_url)
         case "rollback":
@@ -42,6 +44,23 @@ def main(argv: list[str] | None = None) -> int:
             logger.info("Every table was dropped and recreated: the database is empty.")
         case "seed":
             return _seed(Settings())
+    return 0
+
+
+def _setup(settings: Settings) -> int:
+    """Bring the database up to date. Running it again changes nothing that is already done.
+
+    Migrations already applied are skipped. The seed runs only while no collection exists, and its
+    failure (Open-Meteo unreachable) does not stop the API from starting.
+    """
+    upgrade_database(settings.database_url)
+    with create_pool(settings.database_url) as pool:
+        has_data = PostgresWeatherRepository(pool).list_runs(limit=1, offset=0).total > 0
+    if has_data:
+        logger.info("The database already has data: no seed needed.")
+        return 0
+    if _seed(settings) != 0:
+        logger.warning("Seeding failed; the API starts empty. Retry with `pnpm db:seed`.")
     return 0
 
 
@@ -66,5 +85,7 @@ def _seed(settings: Settings) -> int:
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="weather-db", description="Manage the database.")
-    parser.add_argument("command", choices=("migrate", "rollback", "status", "seed", "reset"))
+    parser.add_argument(
+        "command", choices=("setup", "migrate", "rollback", "status", "seed", "reset")
+    )
     return parser.parse_args(argv)

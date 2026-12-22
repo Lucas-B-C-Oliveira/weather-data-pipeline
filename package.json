@@ -3,16 +3,18 @@
   "private": true,
   "packageManager": "pnpm@10.28.1",
   "engines": {
-    "node": ">=24"
+    "node": "24.24.0",
+    "pnpm": "10.28.1"
   },
   "scripts": {
+    "start": "node scripts/compose.mjs up --build --watch",
     "dev": "node scripts/compose.mjs up --build --watch",
     "down": "docker compose down",
-    "db:migrate": "node scripts/compose.mjs run --rm migrate weather-db migrate",
-    "db:rollback": "node scripts/compose.mjs run --rm migrate weather-db rollback",
-    "db:status": "node scripts/compose.mjs run --rm migrate weather-db status",
-    "db:seed": "node scripts/compose.mjs run --rm migrate weather-db seed",
-    "db:reset": "node scripts/compose.mjs run --rm migrate weather-db reset",
+    "db:migrate": "node scripts/compose.mjs run --rm setup weather-db migrate",
+    "db:rollback": "node scripts/compose.mjs run --rm setup weather-db rollback",
+    "db:status": "node scripts/compose.mjs run --rm setup weather-db status",
+    "db:seed": "node scripts/compose.mjs run --rm setup weather-db seed",
+    "db:reset": "node scripts/compose.mjs run --rm setup weather-db reset",
     "db:shell": "node scripts/compose.mjs exec db psql -U weather",
     "build": "turbo run build",
     "lint": "turbo run lint",
@@ -22,6 +24,6 @@
     "openapi": "turbo run openapi"
   },
   "devDependencies": {
-    "turbo": "^2.11.17"
+    "turbo": "2.11.17"
   }
 }

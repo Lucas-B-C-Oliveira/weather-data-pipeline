@@ -1,7 +1,7 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.22.0@sha256:4a43a54dd1fedceb30ba47e76cfcf2b47304f4161c0caeac2db1c61804ea3c91
 # Build context: the repository root, because the web app belongs to a pnpm workspace.
 
-FROM node:24-alpine AS base
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS base
 RUN npm install --global pnpm@10.28.1 turbo@2.11.17
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /repo
@@ -29,7 +29,7 @@ COPY --from=prune /repo/out/full/ .
 RUN turbo run build --filter=web
 
 # ---- runtime: the standalone server only, as a non-root user ----
-FROM node:24-alpine AS runtime
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 WORKDIR /app
 COPY --from=build --chown=node:node /repo/apps/web/.next/standalone ./

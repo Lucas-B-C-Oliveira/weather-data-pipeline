@@ -9,10 +9,10 @@ the API.
 | Tool | Version | Used for |
 |---|---|---|
 | [Git](#git) | any | Cloning the repository |
-| [Docker](#docker) | 24+, with Compose | Running PostgreSQL, the API and the web app |
-| [Node.js](#nodejs) (with npm) | 24+ | Running the monorepo scripts |
-| [pnpm](#pnpm) | 10 | Installing and running the workspaces |
-| [uv](#uv-and-python) (brings Python) | 0.11+ | Only to run the script or the API checks outside Docker |
+| [Docker](#docker) | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
+| [Node.js](#nodejs) (with npm) | 24.24.0 (in `.node-version`) | Running the monorepo scripts |
+| [pnpm](#pnpm) | 10.28.1 | Installing and running the workspaces |
+| [uv](#uv-and-python) (brings Python 3.14.6) | 0.11.3 | Only to run the script or the API checks outside Docker |
 
 Each link goes to the install commands for macOS, Linux and Windows, in
 [Installing the tools](#installing-the-tools) at the end of this file.
@@ -23,11 +23,18 @@ Each link goes to the install commands for macOS, Linux and Windows, in
 git clone <this repository> weather-data-pipeline
 cd weather-data-pipeline
 pnpm install
-pnpm dev
+pnpm start
 ```
 
-`pnpm dev` builds the images, applies the database migrations and starts every service, each on a
-free port. It prints where they are; usually:
+`pnpm start` does everything, and is safe to run every time:
+
+1. Builds the images, rebuilding only what changed.
+2. Starts PostgreSQL.
+3. Applies the migrations still pending; none, when the database is up to date.
+4. Seeds the exercise's 10 cities, only while the database has no data.
+5. Starts the API and the web app, each on a free port, with hot reload.
+
+It prints where everything is; usually:
 
 | Service | URL |
 |---|---|
@@ -35,17 +42,16 @@ free port. It prints where they are; usually:
 | API reference (Scalar) | <http://localhost:8000/docs> |
 | OpenAPI document | <http://localhost:8000/openapi.json> |
 
-First time? `pnpm db:seed` collects the 10 cities from the exercise, so the pages start with data.
-
 | Command | What it does |
 |---|---|
+| `pnpm dev` | Same as `pnpm start` |
 | `pnpm down` | Stops every service |
 | `pnpm --filter api dev` | Starts only the API and its database |
 | `pnpm check` | Lint, type check and tests of every workspace |
-| `pnpm db:migrate` | Applies pending migrations (`pnpm dev` already does) |
+| `pnpm db:migrate` | Applies pending migrations (`pnpm start` already does) |
 | `pnpm db:rollback` | Undoes the last migration |
 | `pnpm db:status` | Shows the migration the database is at |
-| `pnpm db:seed` | Collects the exercise's 10 cities: real, current readings |
+| `pnpm db:seed` | Collects the exercise's 10 cities again: real, current readings |
 | `pnpm db:reset` | Deletes every row and table, then migrates again |
 | `pnpm db:shell` | Opens `psql` on the database |
 
@@ -171,6 +177,9 @@ curl -o temperature.png localhost:8000/v1/weather/charts/temperature.png
 
 ## Installing the tools
 
+Every version in this repository is pinned: npm and Python packages, Docker images (by version and
+digest), GitHub Actions (by commit) and the runtimes. Dependabot proposes updates as pull requests.
+
 Run the commands in a terminal: Terminal on macOS, your shell on Linux, PowerShell on Windows.
 Open a new terminal after installing, then check everything with:
 
@@ -192,7 +201,7 @@ pnpm --version
 
 ### Docker
 
-Every option below includes Docker Compose. Docker must be running before `pnpm dev`.
+Every option below includes Docker Compose. Docker must be running before `pnpm start`.
 
 | System | Command |
 |---|---|
@@ -218,8 +227,8 @@ with Node.
 Then, on every system, in a new terminal:
 
 ```bash
-fnm install 24
-fnm default 24
+fnm install 24.24.0
+fnm default 24.24.0
 ```
 
 ### pnpm
@@ -227,16 +236,15 @@ fnm default 24
 On every system, once Node is installed:
 
 ```bash
-npm install --global pnpm@10
+npm install --global pnpm@10.28.1
 ```
 
 ### uv and Python
 
 Only to run the exercise's script or the Python checks on your machine: Docker brings its own Python.
-uv downloads the right Python (3.14) by itself the first time it runs.
+uv downloads the right Python (3.14.6, from `.python-version`) by itself the first time it runs.
 
 | System | Command |
 |---|---|
-| macOS | `brew install uv` |
-| Linux | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
-| Windows | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
+| macOS, Linux | `curl -LsSf https://astral.sh/uv/0.11.3/install.sh \| sh` |
+| Windows | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.11.3/install.ps1 \| iex"` |

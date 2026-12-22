@@ -1,5 +1,5 @@
 # Local development. Use it through pnpm (scripts/compose.mjs), which picks free host ports.
-#   pnpm dev                     every service
+#   pnpm start (or pnpm dev)     every service, after preparing the database
 #   pnpm --filter api dev        the API and its database
 #   pnpm --filter web dev        the web app and what it depends on
 #   pnpm db:<command>            migrate, rollback, status, seed, reset, shell
@@ -9,7 +9,7 @@ name: weather
 
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_USER: weather
       POSTGRES_PASSWORD: weather
@@ -24,13 +24,14 @@ services:
       timeout: 3s
       retries: 30
 
-  # Applies the database migrations, then exits. The API starts only after it succeeds.
-  migrate:
+  # Prepares the database, then exits: pending migrations, and the seed while there is no data.
+  # Safe on every start. The API starts only after it succeeds.
+  setup:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
       target: dev
-    command: ["weather-db", "migrate"]
+    command: ["weather-db", "setup"]
     environment:
       WEATHER_DATABASE_URL: postgresql://weather:weather@db:5432/weather
     depends_on:
@@ -47,7 +48,7 @@ services:
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:
-      migrate:
+      setup:
         condition: service_completed_successfully
     healthcheck:
       test:

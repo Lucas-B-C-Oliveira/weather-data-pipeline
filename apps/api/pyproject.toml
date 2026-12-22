@@ -3,19 +3,19 @@ name = "weather-api"
 version = "1.0.0"
 description = "Collects current weather from Open-Meteo, processes it with pandas and serves it over a REST API."
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = "==3.14.6"
 dependencies = [
-    "alembic>=1.16",
-    "connector-sdk",
-    "fastapi>=0.168",
-    "matplotlib>=3.11",
-    "pandas>=3.1",
-    "psycopg[binary,pool]>=3.3",
-    "pydantic>=2.14",
-    "pydantic-settings>=2.16",
-    "scalar-fastapi>=1.15",
-    "sqlalchemy>=2.0",
-    "uvicorn[standard]>=0.58",
+    "alembic==1.20.1",
+    "connector-sdk==1.0.0",
+    "fastapi==0.168.4",
+    "matplotlib==3.11.2",
+    "pandas==3.1.2",
+    "psycopg[binary,pool]==3.3.10",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "scalar-fastapi==1.15.0",
+    "sqlalchemy==2.1.10",
+    "uvicorn[standard]==0.58.0",
 ]
 
 [project.scripts]
@@ -27,16 +27,16 @@ connector-sdk = { path = "../../packages/connector-sdk", editable = true }
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.18",
-    "mypy>=2.5",
-    "pandas-stubs>=3.1",
-    "pytest>=9.2",
-    "responses>=0.26",
-    "ruff>=0.17",
+    "httpx2==2.18.1",
+    "mypy==2.5.0",
+    "pandas-stubs==3.1.2.261202",
+    "pytest==9.2.0",
+    "responses==0.26.3",
+    "ruff==0.17.8",
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]

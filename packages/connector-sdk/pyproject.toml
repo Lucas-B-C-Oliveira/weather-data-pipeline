@@ -3,22 +3,22 @@ name = "connector-sdk"
 version = "1.0.0"
 description = "The reusable base of every connector: HTTP with timeouts, retries, rate limiting and logs."
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = "==3.14.6"
 dependencies = [
-    "requests>=2.34",
+    "requests==2.34.2",
 ]
 
 [dependency-groups]
 dev = [
-    "mypy>=2.5",
-    "pytest>=9.2",
-    "responses>=0.26",
-    "ruff>=0.17",
-    "types-requests>=2.33",
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "responses==0.26.3",
+    "ruff==0.17.8",
+    "types-requests==2.33.0.20261030",
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
