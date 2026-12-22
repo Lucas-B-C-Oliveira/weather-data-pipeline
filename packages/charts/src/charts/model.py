@@ -31,6 +31,12 @@ class BarChart:
 
 @dataclass(frozen=True, slots=True)
 class Theme:
+    """The colours around the bars. Dark by default; `LIGHT` for light pages."""
+
     background: str = "#0c1020"
     text: str = "#e9edf7"
     muted: str = "#8e97b0"
+
+
+DARK = Theme()
+LIGHT = Theme(background="#ffffff", text="#0c1020", muted="#5d6680")

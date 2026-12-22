@@ -129,6 +129,10 @@ def render_weather_chart(
     metric: Metric,
     chart_format: ImageFormat,
     ranking: Filter,
+    theme: Annotated[
+        weather_charts.ChartTheme,
+        Query(description="The page the chart sits on: `dark` or `light` colours around the bars."),
+    ] = weather_charts.ChartTheme.DARK,
 ) -> Response:
     """A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.
 
@@ -142,7 +146,9 @@ def render_weather_chart(
         "weather-chart", f"{metric}-ranked-{ranking.order}", chart_format
     )
     return Response(
-        weather_charts.render_weather_chart(rows, metric, chart_format),
+        weather_charts.render_weather_chart(
+            rows, metric, chart_format, renderer=weather_charts.RENDERERS[theme]
+        ),
         media_type=chart_format.media_type,
         # `inline` shows the chart; the name is what a browser saves it as.
         headers={"Content-Disposition": f'inline; filename="{file_name}"'},

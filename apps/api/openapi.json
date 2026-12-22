@@ -406,6 +406,17 @@
             }
           },
           {
+            "name": "theme",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ChartTheme",
+              "description": "The page the chart sits on: `dark` or `light` colours around the bars.",
+              "default": "dark"
+            },
+            "description": "The page the chart sits on: `dark` or `light` colours around the bars."
+          },
+          {
             "name": "order",
             "in": "query",
             "required": false,
@@ -716,6 +727,15 @@
   },
   "components": {
     "schemas": {
+      "ChartTheme": {
+        "type": "string",
+        "enum": [
+          "dark",
+          "light"
+        ],
+        "title": "ChartTheme",
+        "description": "The page the chart sits on: dark (the default) or light."
+      },
       "CityFailure": {
         "properties": {
           "city": {

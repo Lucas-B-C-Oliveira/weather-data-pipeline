@@ -164,6 +164,15 @@ class TestWeather:
         assert response.headers["content-type"] == "image/svg+xml"
         assert b"<svg" in response.content
 
+    def test_draws_a_chart_for_a_light_page(self, client):
+        dark = client.get("/v1/weather/charts/humidity.svg").content
+        light = client.get("/v1/weather/charts/humidity.svg?theme=light").content
+
+        # The background of the figure: night blue by default, white for a light page.
+        assert b"fill: #0c1020" in dark
+        assert b"fill: #ffffff" in light
+        assert b"fill: #ffffff" not in dark
+
     def test_rejects_an_unknown_chart_format(self, client):
         assert_problem(client.get("/v1/weather/charts/humidity.gif"), 422)
 

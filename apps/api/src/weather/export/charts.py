@@ -2,8 +2,18 @@
 package's job, behind its `ChartRenderer` port (matplotlib today)."""
 
 from collections.abc import Sequence
+from enum import StrEnum
 
-from charts import Bar, BarChart, ChartRenderer, ColorScale, ImageFormat, MatplotlibRenderer
+from charts import (
+    DARK,
+    LIGHT,
+    Bar,
+    BarChart,
+    ChartRenderer,
+    ColorScale,
+    ImageFormat,
+    MatplotlibRenderer,
+)
 
 from weather.process.report import Metric, ReportRow
 
@@ -17,7 +27,19 @@ COLOR_SCALES = {
     Metric.WIND_SPEED: ColorScale(0, 15, ["#e3dbff", "#a98bff", "#7b4dff"]),
 }
 
-DEFAULT_RENDERER: ChartRenderer = MatplotlibRenderer()
+
+class ChartTheme(StrEnum):
+    """The page the chart sits on: dark (the default) or light."""
+
+    DARK = "dark"
+    LIGHT = "light"
+
+
+RENDERERS: dict[ChartTheme, ChartRenderer] = {
+    ChartTheme.DARK: MatplotlibRenderer(DARK),
+    ChartTheme.LIGHT: MatplotlibRenderer(LIGHT),
+}
+DEFAULT_RENDERER = RENDERERS[ChartTheme.DARK]
 
 
 def weather_chart(rows: Sequence[ReportRow], metric: Metric) -> BarChart:
