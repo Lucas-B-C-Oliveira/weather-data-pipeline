@@ -3,10 +3,11 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from weather.api.dependencies import Collector, Repository
 from weather.api.problems import problem_response
+from weather.api.rate_limit import limit_runs
 from weather.api.schemas import Run, RunPage, RunRequest
 from weather.errors import RunNotFoundError
 from weather.runs import execute_run
@@ -19,6 +20,19 @@ router = APIRouter(prefix="/v1/runs", tags=["Runs"])
     status_code=status.HTTP_201_CREATED,
     summary="Collect the current weather",
     response_description="The run, whatever its outcome. Its `Location` header points to it.",
+    dependencies=[Depends(limit_runs)],
+    responses={
+        429: problem_response(
+            429,
+            "At most 10 collections per minute, to spare Open-Meteo's quota. Try again in 12 s.",
+            headers={
+                "Retry-After": {
+                    "description": "Seconds to wait before collecting again.",
+                    "schema": {"type": "integer", "example": 12},
+                }
+            },
+        )
+    },
 )
 def create_run(
     response: Response,
@@ -33,6 +47,10 @@ def create_run(
 
     Collecting twice within the same 15-minute window updates the readings instead of
     duplicating them.
+
+    Collections are limited per minute, across every caller (`WEATHER_RUNS_PER_MINUTE`, 10 by
+    default): each one spends Open-Meteo's quota. Past the limit the answer is `429`, with
+    `Retry-After`.
     """
     run = execute_run(collector, repository, request.cities if request else [])
     response.headers["Location"] = f"{router.prefix}/{run.id}"

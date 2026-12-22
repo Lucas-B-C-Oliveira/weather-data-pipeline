@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { resilientFetch } from "@/lib/api/resilient-fetch";
 import { env } from "@/lib/env";
 
 /**
@@ -9,7 +10,7 @@ export async function GET(request: NextRequest) {
   const url = new URL("/v1/weather.csv", env.API_URL);
   url.search = request.nextUrl.search;
 
-  const upstream = await fetch(url, { cache: "no-store" }).catch(() => null);
+  const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
   if (!upstream?.ok) {
     return new Response("The Weather API is not answering.", { status: 502 });
   }

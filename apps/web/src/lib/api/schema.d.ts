@@ -23,6 +23,10 @@ export interface paths {
          *
          *     Collecting twice within the same 15-minute window updates the readings instead of
          *     duplicating them.
+         *
+         *     Collections are limited per minute, across every caller (`WEATHER_RUNS_PER_MINUTE`, 10 by
+         *     default): each one spends Open-Meteo's quota. Past the limit the answer is `429`, with
+         *     `Retry-After`.
          */
         post: operations["create_run"];
         delete?: never;
@@ -102,7 +106,7 @@ export interface paths {
          * Chart one metric across cities
          * @description A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.
          *
-         *     Drawn with matplotlib. Ask for `.png` (image) or `.svg` (plot):
+         *     Drawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):
          *     `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.
          */
         get: operations["render_weather_chart"];
@@ -197,11 +201,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /**
-         * ChartFormat
-         * @enum {string}
-         */
-        ChartFormat: "png" | "svg";
         /** CityFailure */
         CityFailure: {
             /**
@@ -228,6 +227,11 @@ export interface components {
              */
             database: string;
         };
+        /**
+         * ImageFormat
+         * @enum {string}
+         */
+        ImageFormat: "png" | "svg";
         /** Location */
         Location: {
             /**
@@ -628,6 +632,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before collecting again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Too Many Requests",
+                     *       "status": 429,
+                     *       "detail": "At most 10 collections per minute, to spare Open-Meteo's quota. Try again in 12 s.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_run: {
@@ -772,7 +796,7 @@ export interface operations {
             header?: never;
             path: {
                 metric: components["schemas"]["Metric"];
-                chart_format: components["schemas"]["ChartFormat"];
+                chart_format: components["schemas"]["ImageFormat"];
             };
             cookie?: never;
         };

@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { resilientFetch } from "@/lib/api/resilient-fetch";
 import { env } from "@/lib/env";
 import { METRICS } from "@/lib/ranking";
 
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
   const order = request.nextUrl.searchParams.get("order");
   if (order === "asc" || order === "desc") url.searchParams.set("order", order);
 
-  const upstream = await fetch(url, { cache: "no-store" }).catch(() => null);
+  const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
   if (!upstream?.ok) {
     return new Response("The chart is not available.", { status: upstream?.status ?? 502 });
   }

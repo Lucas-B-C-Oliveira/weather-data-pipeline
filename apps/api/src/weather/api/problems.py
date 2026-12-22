@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
-from weather.errors import RunNotFoundError
+from weather.errors import RateLimitedError, RunNotFoundError
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 
@@ -36,11 +36,14 @@ class Problem(BaseModel):
     )
 
 
-def problem_response(status: int, detail: str) -> dict[str, Any]:
+def problem_response(
+    status: int, detail: str, headers: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """An OpenAPI `responses` entry documenting a problem with this status."""
     phrase = HTTPStatus(status).phrase
     return {
         "description": phrase,
+        **({"headers": headers} if headers else {}),
         "content": {
             PROBLEM_MEDIA_TYPE: {
                 "schema": {"$ref": "#/components/schemas/Problem"},
@@ -60,6 +63,7 @@ def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(RunNotFoundError, _not_found)
+    app.add_exception_handler(RateLimitedError, _rate_limited)
     app.add_exception_handler(ConnectorError, _upstream_error)
     app.add_exception_handler(Exception, _unexpected_error)
 
@@ -100,6 +104,13 @@ async def _validation_error(request: Request, error: Exception) -> JSONResponse:
 
 async def _not_found(request: Request, error: Exception) -> JSONResponse:
     return _problem(request, HTTPStatus.NOT_FOUND, str(error))
+
+
+async def _rate_limited(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, RateLimitedError)  # noqa: S101
+    response = _problem(request, HTTPStatus.TOO_MANY_REQUESTS, str(error))
+    response.headers["Retry-After"] = str(error.retry_after_seconds)
+    return response
 
 
 async def _upstream_error(request: Request, error: Exception) -> JSONResponse:

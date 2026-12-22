@@ -1,6 +1,6 @@
 """Runtime settings, read from environment variables or a local `.env` file (via python-dotenv)."""
 
-from pydantic import Field, NonNegativeInt, PositiveFloat
+from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     )
     request_timeout_seconds: PositiveFloat = 10
     max_retries: NonNegativeInt = 3
+    runs_per_minute: PositiveInt = Field(
+        default=10,
+        description="Collections (`POST /v1/runs`) allowed per minute, across every caller.",
+    )
     cors_origins: list[str] = Field(
         default=["*"],
         description="Browser origins allowed to call the API. Open by default: it has no auth.",

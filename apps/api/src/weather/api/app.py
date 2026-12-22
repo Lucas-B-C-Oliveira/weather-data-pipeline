@@ -4,13 +4,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
 
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
+from weather.api.rate_limit import SlidingWindowLimiter
 from weather.api.routes import cities, health, readings, runs, weather
 from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
@@ -20,6 +21,8 @@ from weather.collect.adapters.open_meteo import (
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.storage.repository import PostgresWeatherRepository, create_pool
+
+OPENAPI_PATH = "/openapi.json"
 
 DESCRIPTION = """
 Collects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it
@@ -80,7 +83,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # The reference is served by Scalar at /docs instead of Swagger UI and ReDoc.
         docs_url=None,
         redoc_url=None,
+        # Served below, with this server's address added.
+        openapi_url=None,
     )
+    app.state.run_limiter = SlidingWindowLimiter(settings.runs_per_minute, window_seconds=60)
     install_problem_handlers(app)
     # Browser apps on other origins can call the API; `Location` stays readable after a POST.
     app.add_middleware(
@@ -97,10 +103,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def redirect_to_docs() -> RedirectResponse:
         return RedirectResponse("/docs")
 
+    @app.get(OPENAPI_PATH, include_in_schema=False)
+    def openapi_document(request: Request) -> JSONResponse:
+        # The address is the one the caller used, so the examples in the reference, Postman and
+        # Insomnia work on whatever port the API took. The committed openapi.json has none.
+        server = {"url": str(request.base_url).rstrip("/"), "description": "This server"}
+        return JSONResponse({**app.openapi(), "servers": [server]})
+
     @app.get("/docs", include_in_schema=False)
     def api_reference() -> HTMLResponse:
         return get_scalar_api_reference(
-            openapi_url=app.openapi_url,
+            openapi_url=OPENAPI_PATH,
             title=f"{app.title} reference",
             theme=Theme.DEEP_SPACE,
             dark_mode=True,

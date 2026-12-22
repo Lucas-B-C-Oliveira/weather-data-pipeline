@@ -20,7 +20,7 @@ Each link goes to the install commands for macOS, Linux and Windows, in
 ## Run it
 
 ```bash
-git clone <this repository> weather-data-pipeline
+git clone https://github.com/Lucas-B-C-Oliveira/weather-data-pipeline.git
 cd weather-data-pipeline
 pnpm install
 pnpm start
@@ -66,17 +66,47 @@ cd apps/api && uv run weather
 ## Overview
 
 An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pandas (`process/`),
-**load** it into a CSV, charts (`export/`) and PostgreSQL (`storage/`). A REST API serves the result.
+**load** it into a CSV and charts (`export/`) and PostgreSQL (`storage/`). The same steps serve two
+entry points: the exercise's script and the REST API.
 
+```mermaid
+flowchart LR
+    OM(["🌐 <b>Open-Meteo</b><br/>weather + geocoding"]):::ext
+
+    subgraph API["apps/api · Python"]
+        direction LR
+        C["<b>collect</b><br/>extract + validate"]:::collect
+        DB[("<b>storage</b><br/>PostgreSQL")]:::storage
+        P["<b>process</b><br/>pandas: °F, mph, ranking"]:::process
+        X["<b>export</b><br/>CSV · PNG · SVG"]:::export
+        R["<b>REST API</b><br/>FastAPI · /v1"]:::api
+    end
+
+    FILE[/"📄 <b>weather_data.csv</b><br/>+ chart"/]:::out
+    WEB["🖥️ <b>apps/web</b><br/>Next.js"]:::out
+
+    OM --> C
+    C -- "script" --> P
+    C -- "POST /v1/runs" --> DB
+    DB -- "GET /v1/weather…" --> P
+    P --> X
+    X -- "script" --> FILE
+    X -- "API" --> R
+    R --> WEB
+
+    classDef ext fill:#475569,stroke:#334155,color:#fff
+    classDef collect fill:#2563eb,stroke:#1d4ed8,color:#fff
+    classDef storage fill:#0369a1,stroke:#075985,color:#fff
+    classDef process fill:#7c3aed,stroke:#6d28d9,color:#fff
+    classDef export fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef api fill:#059669,stroke:#047857,color:#fff
+    classDef out fill:#ea580c,stroke:#c2410c,color:#fff
+    style API fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
-                 ┌────────────────────────── apps/api (Python) ──────────────────────────┐
- Open-Meteo ────▶│ collect ──────▶ process ──────▶ export ──▶ CSV, charts (PNG/SVG)      │
- (weather,       │ Open-Meteo      pandas          └──▶ storage (PostgreSQL)             │
-  geocoding)     │ connector                             └──▶ REST API (FastAPI) ────────┼──▶ apps/web
-                 │   │                                                                   │   (Next.js)
-                 └───┼───────────────────────────────────────────────────────────────────┘
-                     └─ adapter → packages/connector-open-meteo → packages/connector-sdk
-```
+
+- **Script** (`uv run weather`): collect → process → export, straight to `weather_data.csv`.
+- **API**: `POST /v1/runs` collects and stores; every read ranks the stored readings with pandas,
+  and returns them as JSON, CSV or a chart.
 
 | Workspace | What it is |
 |---|---|
@@ -88,10 +118,21 @@ An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pan
 | [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter (below) |
 
 **File names.** Every file the project generates (CSV, PNG, SVG) is named by one rule, in
-`packages/file-naming`: `<function>_<date>_<time>_<action>_<id>.<ext>`, for example
-`weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png`. The time is UTC, with `-`
-instead of `:` (Windows forbids it). The one exception is the script's `weather_data.csv`, whose
-name the exercise sets.
+`packages/file-naming`, so any file says what made it and when:
+
+```
+weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
+└─function──┘ └──date──┘ └─time─┘ └──────action─────┘ └─id─┘
+```
+
+| Part | Example | Meaning |
+|---|---|---|
+| function | `weather-chart` | What produced the file |
+| date, time | `2026-12-22_15-30-45` | When, in UTC; `-` instead of `:`, which Windows forbids |
+| action | `humidity-ranked-asc` | What the file holds |
+| id | `k3f9x2` | 6 random characters: two files from the same second never collide |
+
+The one exception is the script's `weather_data.csv`, whose name the exercise sets.
 
 **Swappable libraries.** Each third-party library sits behind one boundary, so replacing it touches
 one place:
@@ -104,19 +145,24 @@ one place:
 | PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
 
 **SDK, connectors and adapters.** Getting data from an external API takes three layers, each
-knowing a little more about this project:
+knowing a little more about this project, and nothing about the layer above it:
 
-```
-connector-sdk ─────────▶ connector-open-meteo ────────▶ adapters (apps/api)
-HTTP: timeouts, retries,  Open-Meteo: URLs, parameters,  our models: City, WeatherReading;
-rate limit, logs, errors  response contract, units       data quality; failures of a run
-```
+```mermaid
+flowchart LR
+    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors</i>"]:::sdk
+    OMC["<b>packages/connector-open-meteo</b><br/>knows Open-Meteo<br/><i>URLs · parameters<br/>response contract · units</i>"]:::conn
+    AD["<b>collect/adapters/open_meteo.py</b><br/>knows this project<br/><i>City · WeatherReading<br/>data quality · run failures</i>"]:::adapter
+    NEXT["<b>connector-‹next source›</b><br/><i>another weather API</i>"]:::next
+    NAD["<b>its adapter</b>"]:::next
 
-| Layer | Knows | Does not know |
-|---|---|---|
-| `packages/connector-sdk` | HTTP | Any particular API |
-| `packages/connector-open-meteo` | Open-Meteo | This project |
-| `apps/api/.../collect/adapters/open_meteo.py` | This project's models and ports | HTTP |
+    SDK --> OMC --> AD
+    SDK -.-> NEXT -.-> NAD
+
+    classDef sdk fill:#475569,stroke:#334155,color:#fff
+    classDef conn fill:#2563eb,stroke:#1d4ed8,color:#fff
+    classDef adapter fill:#059669,stroke:#047857,color:#fff
+    classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
+```
 
 A new data source is one connector package plus one adapter; the rest of the pipeline is unchanged.
 
@@ -142,29 +188,54 @@ All paths are under `apps/api/src/weather/`.
 | Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
 | Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
 
-## What makes the backend production-grade
+## Why it is built this way
 
-| Concern | How | Where |
+| Decision | Why |
+|---|---|
+| **Extract, transform and load as separate steps (ETL)** | Each step changes for its own reason: a new source touches only `collect/`, a new metric only `process/`, a new format only `export/`. Each is tested alone |
+| **Store what was collected, transform on read** | A new ranking, unit or format works on every past reading, with no need to collect again |
+| **SDK → connector → adapter** | HTTP problems are solved once, in the SDK, for every API. A connector knows one API and fits any project. Only the adapter knows ours. A new source is one connector plus one adapter |
+| **Every library behind a port** | Swapping matplotlib, pandas, requests or PostgreSQL touches one place; tests use fakes, with no network |
+| **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned and reversible |
+| **One OpenAPI contract, typed client generated from it** | The API and the web app cannot drift apart: a breaking change fails the build, not production |
+| **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |
+
+## Integration problems, handled
+
+| Problem | How, and why | Where |
 |---|---|---|
-| Timeout, retries with backoff | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 5xx), with exponential backoff; a 4xx fails at once | `packages/connector-sdk` |
-| Rate limits | A client-side limit, `Retry-After` on 429, and every city fetched in one request | `packages/connector-sdk`, `packages/connector-open-meteo` |
-| Response validation | See [the table below](#what-is-checked-in-every-response) | `packages/connector-open-meteo`, `collect/quality.py` |
-| One bad city never sinks the rest | Unknown names, invalid data and outages become `failures` on the run | `collect/collector.py` |
-| Collect, process and export apart | One package per step, as the exercise orders them | `collect/`, `process/`, `export/` |
-| New data sources are cheap | A connector package on the shared SDK, plus one adapter behind a port | `packages/connector-*`, `collect/adapters/` |
-| No duplicate cities | A known name skips geocoding; a place within 25 km of a known city becomes it | `collect/cities.py` |
-| Idempotent storage | One row per city and 15-minute observation: re-collecting updates it | `storage/repository.py` |
-| Migrations | Alembic, versioned and reversible; `pnpm db:*` commands | `storage/migrations/`, `storage/cli.py` |
-| Auditable runs | Every collection records what was asked, what came back and what failed | `POST /v1/runs`, `GET /v1/runs` |
-| Consistent errors | RFC 9457 problem details, with every invalid field listed | `api/problems.py` |
-| Easy to integrate | OpenAPI 3.1 with examples, Scalar reference, CORS, versioned paths (`/v1`), pagination | `api/` |
-| Tested | 80+ tests, no network; database tests on a real PostgreSQL | `apps/api/tests/` |
-| Shipped the same way everywhere | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
+| **Rate limits, both ways** | *Calling Open-Meteo:* at most 5 calls a second, `Retry-After` honoured, every city in one request. *Serving:* at most 10 collections a minute across all callers, then `429` with `Retry-After`: each collection spends Open-Meteo's quota, which refreshes only every 15 minutes. Global, not per IP: behind Docker every caller shares one IP; per-client limits belong to a production gateway. Reads are not limited | `packages/connector-sdk`, `api/rate_limit.py` |
+| **Timeouts and retries** | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 5xx), with exponential backoff, which gives the service room instead of hammering it; a 4xx fails at once. The web app does the same with our API, for reads only: retrying a collection would collect twice | `packages/connector-sdk`, `apps/web/src/lib/api/resilient-fetch.ts` |
+| **API inconsistencies, schema changes** | Every response is checked against the connector's contract; known unit changes are converted, not rejected. See [below](#what-is-checked-in-every-response) | `packages/connector-open-meteo`, `collect/quality.py` |
+| **Data freshness** | A reading too old, or from the future, is flagged. One row per city and 15-minute observation, Open-Meteo's own refresh rate | `collect/quality.py`, `storage/` |
+| **Partial failures** | One bad city never sinks the rest: unknown names, invalid data and outages become the run's `failures`, with the reason | `collect/collector.py` |
+| **Idempotent loads** | Re-collecting, or retrying a collection, updates the reading instead of duplicating it (`ON CONFLICT` upsert) | `storage/repository.py` |
+| **No duplicate cities** | A known name skips geocoding; a place within 25 km of a known city becomes it | `collect/cities.py` |
+| **Authentication** | The SDK takes any `requests` authentication: API key, bearer token, OAuth. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
+| **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
+| **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/runs` |
+| **Easy to integrate** | OpenAPI 3.1 with examples, Scalar reference, RFC 9457 errors listing every invalid field, versioned paths (`/v1`), CORS | `api/` |
+| **Tested** | Python: pytest, 90+ tests, no network; database tests on a real PostgreSQL. Web: Vitest | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
+| **Shipped the same way everywhere** | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
 
 ### What is checked in every response
 
 Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either. Every
 answer lands in one of three cases; none of them stops the other cities or the request.
+
+```mermaid
+flowchart LR
+    IN(["Open-Meteo answer<br/>for one city"]):::ext --> U{"Usable?<br/>fields, types,<br/>units, one per city"}
+    U -- no --> BAD["🔴 <b>Unusable</b><br/>not stored;<br/>listed in the run's failures"]:::bad
+    U -- yes --> PL{"Plausible?<br/>range, age,<br/>distance"}
+    PL -- no --> SUS["🟡 <b>Suspect</b><br/>stored and served,<br/>with the reasons"]:::warn
+    PL -- yes --> OK["🟢 <b>OK</b><br/>stored and served"]:::ok
+
+    classDef ext fill:#475569,stroke:#334155,color:#fff
+    classDef bad fill:#dc2626,stroke:#b91c1c,color:#fff
+    classDef warn fill:#d97706,stroke:#b45309,color:#fff
+    classDef ok fill:#16a34a,stroke:#15803d,color:#fff
+```
 
 | Case | Example | What happens |
 |---|---|---|
@@ -179,8 +250,22 @@ generated from it. It shows each failed city and its reason, and a clear page wh
 
 ## Using the API
 
-Interactive reference: <http://localhost:8000/docs>. In **Postman** or **Insomnia**, import
-<http://localhost:8000/openapi.json> to get every endpoint ready to call.
+### In the browser
+
+<http://localhost:8000/docs> is the interactive reference (Scalar, a modern take on Swagger UI). It
+sends real requests:
+
+1. Open <http://localhost:8000/docs>.
+2. In the left menu, pick an endpoint, such as **Runs → Collect the current weather**.
+3. Click **Test**: a panel opens with an example request ready.
+4. Change what you want: the JSON body (`{"cities": ["Lisbon", "Tokyo"]}`) or the query parameters.
+5. Click **Send**. The response shows below, with its status (`201 Created`).
+6. Then try **Weather → Rank the latest weather of each city** with `sort_by=humidity`.
+
+### From Postman, Insomnia or the terminal
+
+In **Postman** or **Insomnia**, import <http://localhost:8000/openapi.json> to get every endpoint
+ready to call.
 
 ```bash
 # Collect the 10 cities from the exercise (or name others: {"cities": ["Lisbon", "Tokyo"]})

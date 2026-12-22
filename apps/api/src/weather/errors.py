@@ -10,3 +10,11 @@ class WeatherError(Exception):
 
 class RunNotFoundError(WeatherError):
     """No collection run has the requested id."""
+
+
+class RateLimitedError(WeatherError):
+    """Too many requests: the caller should wait `retry_after_seconds` and try again."""
+
+    def __init__(self, message: str, retry_after_seconds: int) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds

@@ -232,6 +232,16 @@ def test_serves_the_scalar_reference(client):
     assert client.get("/redoc").status_code == 404
 
 
+def test_the_openapi_document_names_the_server_it_was_asked_from(client):
+    """So copied examples (curl, Postman, Insomnia) carry a full address on any port."""
+    response = client.get("/openapi.json", headers={"Host": "localhost:8001"})
+
+    assert response.status_code == 200
+    document = response.json()
+    assert document["servers"] == [{"url": "http://localhost:8001", "description": "This server"}]
+    assert "/v1/runs" in document["paths"]
+
+
 def test_allows_browser_apps_on_other_origins(client):
     response = client.options(
         "/v1/runs",
