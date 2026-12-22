@@ -1,0 +1,95 @@
+import logging
+
+import pytest
+import requests
+import responses
+from requests.auth import HTTPBasicAuth
+
+from connector_sdk import (
+    HttpClient,
+    InvalidResponseError,
+    RetryPolicy,
+    UpstreamRejectedError,
+    UpstreamUnavailableError,
+)
+
+URL = "https://api.example.com/data"
+
+
+def client(max_retries: int = 0, **options) -> HttpClient:
+    return HttpClient(
+        timeout_seconds=1, retry=RetryPolicy(max_retries, backoff_seconds=0), **options
+    )
+
+
+@responses.activate
+def test_returns_the_json_body():
+    responses.get(URL, json={"ok": True})
+
+    assert client().get_json(URL, {"q": "x"}) == {"ok": True}
+    assert responses.calls[0].request.params == {"q": "x"}
+
+
+@responses.activate
+def test_retries_transient_failures_and_honours_retry_after():
+    responses.get(URL, status=503)
+    responses.get(URL, status=429, headers={"Retry-After": "0"})
+    responses.get(URL, json={"ok": True})
+
+    assert client(max_retries=2).get_json(URL) == {"ok": True}
+    assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_gives_up_after_the_last_retry_as_unavailable():
+    responses.get(URL, status=503)
+
+    with pytest.raises(UpstreamUnavailableError, match="answered 503"):
+        client(max_retries=1).get_json(URL)
+
+
+@pytest.mark.parametrize("status", [400, 401, 404, 422])
+@responses.activate
+def test_never_retries_a_rejection(status):
+    responses.get(URL, status=status, body="latitude is required")
+
+    with pytest.raises(UpstreamRejectedError, match=f"answered {status}: latitude is required"):
+        client(max_retries=3).get_json(URL)
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_reports_an_unreachable_host():
+    responses.get(URL, body=requests.ConnectionError("refused"))
+
+    with pytest.raises(UpstreamUnavailableError, match="Could not reach"):
+        client().get_json(URL)
+
+
+@responses.activate
+def test_reports_a_body_that_is_not_json():
+    responses.get(URL, body="<html>")
+
+    with pytest.raises(InvalidResponseError, match="did not answer with JSON"):
+        client().get_json(URL)
+
+
+@responses.activate
+def test_identifies_itself_and_authenticates_when_asked():
+    responses.get(URL, json={})
+
+    client(user_agent="my-connector/2.0", auth=HTTPBasicAuth("key", "")).get_json(URL)
+
+    headers = responses.calls[0].request.headers
+    assert headers["User-Agent"] == "my-connector/2.0"
+    assert headers["Authorization"].startswith("Basic ")
+
+
+@responses.activate
+def test_logs_every_call(caplog):
+    responses.get(URL, json={})
+
+    with caplog.at_level(logging.INFO, logger="connector_sdk.http"):
+        client().get_json(URL)
+
+    assert "GET https://api.example.com/data → 200" in caplog.text

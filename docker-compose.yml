@@ -1,7 +1,8 @@
-# Local development. Start it through `pnpm dev` (scripts/compose.mjs), which picks free host ports.
+# Local development. Use it through pnpm (scripts/compose.mjs), which picks free host ports.
 #   pnpm dev                     every service
 #   pnpm --filter api dev        the API and its database
 #   pnpm --filter web dev        the web app and what it depends on
+#   pnpm db:<command>            migrate, rollback, status, seed, reset, shell
 # `--watch` syncs code changes into the containers, where they hot-reload.
 
 name: weather
@@ -26,9 +27,10 @@ services:
   # Applies the database migrations, then exits. The API starts only after it succeeds.
   migrate:
     build:
-      context: apps/api
+      context: .
+      dockerfile: apps/api/Dockerfile
       target: dev
-    command: ["alembic", "upgrade", "head"]
+    command: ["weather-db", "migrate"]
     environment:
       WEATHER_DATABASE_URL: postgresql://weather:weather@db:5432/weather
     depends_on:
@@ -37,7 +39,8 @@ services:
 
   api:
     build:
-      context: apps/api
+      context: .
+      dockerfile: apps/api/Dockerfile
       target: dev
     environment:
       WEATHER_DATABASE_URL: postgresql://weather:weather@db:5432/weather
@@ -59,10 +62,13 @@ services:
       watch:
         - action: sync
           path: apps/api/src
-          target: /app/src
+          target: /repo/apps/api/src
+        - action: sync
+          path: packages/connector-sdk/src
+          target: /repo/packages/connector-sdk/src
         - action: sync
           path: apps/api/alembic.ini
-          target: /app/alembic.ini
+          target: /repo/apps/api/alembic.ini
         - action: rebuild
           path: apps/api/uv.lock
 

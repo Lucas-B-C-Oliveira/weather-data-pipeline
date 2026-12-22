@@ -1,28 +1,30 @@
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 import responses
+from connector_sdk import ConnectorError, HttpClient, RetryPolicy
 
 from tests.conftest import LONDON, OBSERVED_AT, TOKYO
-from weather.collect.connectors.http import JsonHttpClient
 from weather.collect.connectors.open_meteo import (
     FORECAST_URL,
     GEOCODING_URL,
     OpenMeteoGeocoder,
     OpenMeteoWeatherProvider,
 )
-from weather.errors import ConnectorError
 from weather.models import City, WeatherReading
+
+NOW = OBSERVED_AT + timedelta(minutes=5)
 
 
 @pytest.fixture
-def http_client() -> JsonHttpClient:
-    return JsonHttpClient(timeout_seconds=1, max_retries=0)
+def http_client() -> HttpClient:
+    return HttpClient(timeout_seconds=1, retry=RetryPolicy(max_retries=0))
 
 
 @pytest.fixture
 def provider(http_client) -> OpenMeteoWeatherProvider:
-    return OpenMeteoWeatherProvider(http_client)
+    return OpenMeteoWeatherProvider(http_client, clock=lambda: NOW)
 
 
 @pytest.fixture
@@ -30,15 +32,25 @@ def geocoder(http_client) -> OpenMeteoGeocoder:
     return OpenMeteoGeocoder(http_client)
 
 
-def forecast(*, wind_unit: str = "m/s", **current: Any) -> dict[str, Any]:
+def forecast(
+    city: City = TOKYO,
+    *,
+    observed_at: datetime = OBSERVED_AT,
+    wind_unit: str = "m/s",
+    **current: Any,
+) -> dict[str, Any]:
+    """An Open-Meteo answer for one city, as valid as a real one unless told otherwise."""
     return {
+        # Open-Meteo answers for its grid cell's centre, a little off the requested point.
+        "latitude": city.latitude + 0.02,
+        "longitude": city.longitude - 0.03,
         "current_units": {
             "temperature_2m": "°C",
             "relative_humidity_2m": "%",
             "wind_speed_10m": wind_unit,
         },
         "current": {
-            "time": int(OBSERVED_AT.timestamp()),
+            "time": int(observed_at.timestamp()),
             "temperature_2m": 15.0,
             "relative_humidity_2m": 60,
             "wind_speed_10m": 3.0,
@@ -49,7 +61,7 @@ def forecast(*, wind_unit: str = "m/s", **current: Any) -> dict[str, Any]:
 
 @responses.activate
 def test_fetches_every_city_in_one_request(provider):
-    responses.get(FORECAST_URL, json=[forecast(), forecast(temperature_2m=12.0)])
+    responses.get(FORECAST_URL, json=[forecast(TOKYO), forecast(LONDON, temperature_2m=12.0)])
 
     collection = provider.fetch_current([TOKYO, LONDON])
 
@@ -79,19 +91,33 @@ def test_reads_the_bare_object_returned_for_one_city(provider):
     [
         pytest.param(forecast(wind_unit="km/h"), id="unit changed"),
         pytest.param(forecast(temperature_2m=None), id="value missing"),
-        pytest.param(forecast(relative_humidity_2m=140), id="value impossible"),
+        pytest.param(forecast(relative_humidity_2m=140), id="humidity above 100%"),
+        pytest.param(forecast(temperature_2m=71.5), id="temperature never recorded on Earth"),
+        pytest.param(forecast(wind_speed_10m=-1), id="negative wind"),
         pytest.param({}, id="schema changed"),
+        pytest.param(forecast(LONDON), id="answer for another place"),
+        pytest.param(forecast(observed_at=NOW - timedelta(hours=5)), id="stale reading"),
+        pytest.param(forecast(observed_at=NOW + timedelta(hours=2)), id="reading from the future"),
     ],
 )
 @responses.activate
 def test_reports_an_invalid_city_without_discarding_the_others(provider, invalid_forecast):
-    responses.get(FORECAST_URL, json=[invalid_forecast, forecast()])
+    responses.get(FORECAST_URL, json=[invalid_forecast, forecast(LONDON)])
 
     collection = provider.fetch_current([TOKYO, LONDON])
 
     assert [r.city.name for r in collection.readings] == ["London"]
     assert [f.city for f in collection.failures] == ["Tokyo"]
-    assert "Invalid response from Open-Meteo" in collection.failures[0].reason
+    assert "Open-Meteo" in collection.failures[0].reason
+
+
+@responses.activate
+def test_explains_which_field_was_invalid(provider):
+    responses.get(FORECAST_URL, json=forecast(temperature_2m=71.5))
+
+    reason = provider.fetch_current([TOKYO]).failures[0].reason
+
+    assert "current.temperature_2m: Input should be less than or equal to 60" in reason
 
 
 @responses.activate

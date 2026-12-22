@@ -69,15 +69,15 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problems (`applica
 ```
 src/weather/
 ├── collect/            1. Collect: city names → coordinates → current weather
-│   ├── connectors/        adapters to external APIs, behind ports
+│   ├── connectors/        connectors to external APIs, behind ports
 │   │   ├── base.py          the ports: WeatherProvider, Geocoder
-│   │   ├── http.py          shared HTTP client: timeout, retries with backoff, Retry-After
-│   │   └── open_meteo.py    Open-Meteo adapters and the contract their responses must meet
+│   │   └── open_meteo.py    Open-Meteo: URLs, response contract, mapping to our models
+│   │                        (HTTP itself comes from packages/connector-sdk)
 │   ├── cities.py          the exercise's 10 cities; known-city lookup by name or distance
 │   └── collector.py       resolves cities and collects them; every problem becomes a failure
 ├── process/report.py   2. Process: pandas DataFrame, °F and mph, ranking
 ├── export/             3. Export: csv.py (weather_data.csv), charts.py (matplotlib PNG/SVG)
-├── storage/            PostgreSQL: repository.py (raw SQL), migrations/ (Alembic)
+├── storage/            PostgreSQL: repository.py (raw SQL), migrations/ (Alembic), cli.py (weather-db)
 ├── runs.py             a collection, stored with its audit record
 ├── api/                FastAPI: routes, schemas, RFC 9457 errors, OpenAPI
 └── cli.py              the exercise's script
@@ -93,7 +93,7 @@ uv sync
 uv run pytest                     # database tests run when TEST_DATABASE_URL is set
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
-uv run alembic upgrade head       # apply migrations to WEATHER_DATABASE_URL
+uv run weather-db migrate         # also: rollback, status, seed, reset (WEATHER_DATABASE_URL)
 uv run alembic revision -m "..."  # new migration in src/weather/storage/migrations/versions
 pnpm openapi                      # regenerate openapi.json after changing the API
 ```

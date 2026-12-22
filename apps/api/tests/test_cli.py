@@ -1,13 +1,23 @@
+from datetime import UTC, datetime
+
 import responses
 
 from tests.test_open_meteo import forecast
 from weather.cli import main
+from weather.collect.cities import DEFAULT_CITIES
 from weather.collect.connectors.open_meteo import FORECAST_URL, GEOCODING_URL
 
 
 @responses.activate
 def test_saves_the_csv_and_the_chart(tmp_path, capsys):
-    responses.get(FORECAST_URL, json=[forecast(temperature_2m=t) for t in range(10)])
+    now = datetime.now(UTC)
+    responses.get(
+        FORECAST_URL,
+        json=[
+            forecast(city, observed_at=now, temperature_2m=t)
+            for t, city in enumerate(DEFAULT_CITIES)
+        ],
+    )
 
     exit_code = main(["--output-dir", str(tmp_path), "--limit", "3"])
 

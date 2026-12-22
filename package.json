@@ -8,7 +8,12 @@
   "scripts": {
     "dev": "node scripts/compose.mjs up --build --watch",
     "down": "docker compose down",
-    "db:migrate": "node scripts/compose.mjs run --rm migrate",
+    "db:migrate": "node scripts/compose.mjs run --rm migrate weather-db migrate",
+    "db:rollback": "node scripts/compose.mjs run --rm migrate weather-db rollback",
+    "db:status": "node scripts/compose.mjs run --rm migrate weather-db status",
+    "db:seed": "node scripts/compose.mjs run --rm migrate weather-db seed",
+    "db:reset": "node scripts/compose.mjs run --rm migrate weather-db reset",
+    "db:shell": "node scripts/compose.mjs exec db psql -U weather",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",

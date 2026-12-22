@@ -10,7 +10,7 @@
     "typecheck": "uv run mypy",
     "test": "uv run pytest",
     "openapi": "uv run python -m weather.api.openapi > openapi.json",
-    "db:migrate": "uv run alembic upgrade head",
+    "db:migrate": "uv run weather-db migrate",
     "db:revision": "uv run alembic revision -m"
   }
 }

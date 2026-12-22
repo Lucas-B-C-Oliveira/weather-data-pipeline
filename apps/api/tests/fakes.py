@@ -3,7 +3,8 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from weather.errors import ConnectorError
+from connector_sdk import UpstreamUnavailableError
+
 from weather.models import City, CityFailure, Collection, CollectionRun, Page, WeatherReading
 
 
@@ -58,7 +59,7 @@ class FakeProvider:
     def fetch_current(self, cities: Sequence[City]) -> Collection:
         self.requested = list(cities)
         if self._down:
-            raise ConnectorError("Open-Meteo answered 503")
+            raise UpstreamUnavailableError("Open-Meteo answered 503")
         return Collection(
             readings=[self._by_city[c.name] for c in cities if c.name in self._by_city],
             failures=[
@@ -74,5 +75,5 @@ class FakeGeocoder:
 
     def search(self, name: str, limit: int) -> list[City]:
         if self._down:
-            raise ConnectorError("Could not reach the geocoder")
+            raise UpstreamUnavailableError("Could not reach the geocoder")
         return [p for p in self._places if p.name.casefold() == name.casefold()][:limit]

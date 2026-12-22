@@ -1,0 +1,99 @@
+"""The HTTP client every connector builds on. It knows HTTP, not any particular API.
+
+- Timeout on every request.
+- Retries only what can recover (connection errors, timeouts, 429, 5xx), with exponential backoff,
+  honouring `Retry-After`. Only idempotent requests (GET) are retried.
+- Optional client-side rate limit, so a burst of calls never trips the API's own limit.
+- One log line per call: method, URL, status and duration.
+- Failures become typed errors (see `errors.py`), never raw `requests` exceptions.
+"""
+
+import logging
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import requests
+from requests.adapters import HTTPAdapter
+from requests.auth import AuthBase
+from urllib3.util import Retry
+
+from connector_sdk.errors import (
+    InvalidResponseError,
+    UpstreamRejectedError,
+    UpstreamUnavailableError,
+)
+from connector_sdk.rate_limit import RateLimiter
+
+TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class RetryPolicy:
+    max_retries: int = 3
+    # Waits grow as backoff * 2^(attempt - 1): 0.5 s, 1 s, 2 s... unless Retry-After says otherwise.
+    backoff_seconds: float = 0.5
+
+
+class HttpClient:
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float = 10,
+        retry: RetryPolicy = RetryPolicy(),
+        max_requests_per_second: float | None = None,
+        auth: AuthBase | None = None,
+        user_agent: str = "connector-sdk/1.0",
+    ) -> None:
+        """`auth` plugs in any `requests` authentication (API key, bearer token, OAuth…)."""
+        self._timeout_seconds = timeout_seconds
+        self._rate_limiter = (
+            RateLimiter(max_requests_per_second) if max_requests_per_second else None
+        )
+        self._session = requests.Session()
+        self._session.headers["User-Agent"] = user_agent
+        self._session.auth = auth
+        # `raise_on_status=False` hands back the last response, so its error body can be reported.
+        adapter = HTTPAdapter(
+            max_retries=Retry(
+                total=retry.max_retries,
+                backoff_factor=retry.backoff_seconds,
+                status_forcelist=TRANSIENT_STATUS_CODES,
+                allowed_methods=frozenset({"GET"}),
+                respect_retry_after_header=True,
+                raise_on_status=False,
+            )
+        )
+        self._session.mount("https://", adapter)
+        self._session.mount("http://", adapter)
+
+    def get_json(self, url: str, params: Mapping[str, str | int | float] | None = None) -> Any:
+        """GET `url` and return its JSON body, or raise a `ConnectorError` subclass."""
+        if self._rate_limiter:
+            self._rate_limiter.wait()
+
+        started = time.perf_counter()
+        try:
+            response = self._session.get(url, params=params, timeout=self._timeout_seconds)
+        except requests.RequestException as error:
+            logger.warning("GET %s failed: %s", url, error)
+            raise UpstreamUnavailableError(f"Could not reach {url}: {error}") from error
+
+        elapsed_ms = round((time.perf_counter() - started) * 1000)
+        logger.info("GET %s → %s in %d ms", response.url, response.status_code, elapsed_ms)
+
+        if response.status_code in TRANSIENT_STATUS_CODES:
+            raise UpstreamUnavailableError(_describe(url, response))
+        if not response.ok:
+            raise UpstreamRejectedError(_describe(url, response))
+        try:
+            return response.json()
+        except requests.JSONDecodeError as error:
+            raise InvalidResponseError(f"{url} did not answer with JSON") from error
+
+
+def _describe(url: str, response: requests.Response) -> str:
+    return f"{url} answered {response.status_code}: {response.text[:200]}"

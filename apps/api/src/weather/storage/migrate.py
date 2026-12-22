@@ -1,4 +1,4 @@
-"""Applies the database migrations from code, as `alembic upgrade head` does from the shell."""
+"""The database migrations from code, as `alembic` does from the shell."""
 
 from pathlib import Path
 
@@ -14,6 +14,11 @@ def upgrade_database(database_url: str, revision: str = "head") -> None:
 
 def downgrade_database(database_url: str, revision: str = "base") -> None:
     command.downgrade(_config(database_url), revision)
+
+
+def print_revision(database_url: str) -> None:
+    """Print the revision the database is at, marked `(head)` when it is up to date."""
+    command.current(_config(database_url))
 
 
 def _config(database_url: str) -> Config:

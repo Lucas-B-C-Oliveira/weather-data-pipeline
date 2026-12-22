@@ -12,6 +12,7 @@ import pytest
 
 from tests.conftest import LONDON, OBSERVED_AT, TOKYO, reading
 from weather.models import CityFailure, CollectionRun
+from weather.storage.cli import main as db_command
 from weather.storage.migrate import downgrade_database, upgrade_database
 from weather.storage.repository import PostgresWeatherRepository, create_pool
 
@@ -100,3 +101,12 @@ def test_migrations_apply_and_roll_back_cleanly(repository):
 
     repository.ping()
     assert repository.known_cities() == []
+
+
+def test_reset_leaves_an_empty_migrated_database(repository, monkeypatch):
+    # Point the command at the test database, never at the one in WEATHER_DATABASE_URL.
+    monkeypatch.setenv("WEATHER_DATABASE_URL", DATABASE_URL)
+    repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3)])
+
+    assert db_command(["reset"]) == 0
+    assert repository.latest_readings() == []

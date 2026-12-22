@@ -2,9 +2,10 @@
 
 from collections.abc import Callable, Iterable, Sequence
 
+from connector_sdk import ConnectorError
+
 from weather.collect.cities import DEFAULT_CITIES, CityDirectory
 from weather.collect.connectors.base import Geocoder, WeatherProvider
-from weather.errors import ConnectorError
 from weather.models import City, CityFailure, Collection
 
 

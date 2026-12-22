@@ -13,8 +13,11 @@ import logging
 from pathlib import Path
 
 from weather.collect.collector import WeatherCollector
-from weather.collect.connectors.http import JsonHttpClient
-from weather.collect.connectors.open_meteo import OpenMeteoGeocoder, OpenMeteoWeatherProvider
+from weather.collect.connectors.open_meteo import (
+    OpenMeteoGeocoder,
+    OpenMeteoWeatherProvider,
+    create_http_client,
+)
 from weather.config import Settings
 from weather.export.charts import render_bar_chart
 from weather.export.csv import CSV_FILENAME, CSV_HEADERS, to_csv
@@ -29,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     settings = Settings()
-    http_client = JsonHttpClient(settings.request_timeout_seconds, settings.max_retries)
+    http_client = create_http_client(settings.request_timeout_seconds, settings.max_retries)
     collector = WeatherCollector(
         OpenMeteoWeatherProvider(http_client), OpenMeteoGeocoder(http_client)
     )

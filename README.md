@@ -23,12 +23,21 @@ free port. It prints where they are; usually:
 | API reference (Scalar) | <http://localhost:8000/docs> |
 | OpenAPI document | <http://localhost:8000/openapi.json> |
 
+First time? `pnpm db:seed` collects the 10 cities from the exercise, so the pages start with data.
+
 | Command | What it does |
 |---|---|
 | `pnpm down` | Stops every service |
-| `pnpm db:migrate` | Applies pending migrations (`pnpm dev` already does) |
 | `pnpm --filter api dev` | Starts only the API and its database |
 | `pnpm check` | Lint, type check and tests of every workspace |
+| `pnpm db:migrate` | Applies pending migrations (`pnpm dev` already does) |
+| `pnpm db:rollback` | Undoes the last migration |
+| `pnpm db:status` | Shows the migration the database is at |
+| `pnpm db:seed` | Collects the exercise's 10 cities: real, current readings |
+| `pnpm db:reset` | Deletes every row and table, then migrates again |
+| `pnpm db:shell` | Opens `psql` on the database |
+
+Every command runs in Docker and finds the services on whatever ports they took.
 
 Only the exercise's script, without Docker or a database ([uv](https://docs.astral.sh/uv/) needed):
 
@@ -38,18 +47,29 @@ cd apps/api && uv run weather
 
 ## Overview
 
+An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pandas (`process/`),
+**load** it into a CSV, charts (`export/`) and PostgreSQL (`storage/`). A REST API serves the result.
+
 ```
-                ┌──────────────────────── apps/api (Python) ────────────────────────┐
- Open-Meteo ───▶│ 1. collect ──▶ 2. process ──▶ 3. export ──▶ CSV, charts (PNG/SVG)  │
- (weather,      │   requests      pandas         matplotlib                         │
-  geocoding)    │        └──▶ storage (PostgreSQL) ──▶ REST API (FastAPI) ──────────┼──▶ apps/web (Next.js)
-                └───────────────────────────────────────────────────────────────────┘
+                 ┌────────────────────────── apps/api (Python) ──────────────────────────┐
+ Open-Meteo ────▶│ collect ──────▶ process ──────▶ export ──▶ CSV, charts (PNG/SVG)      │
+ (weather,       │ Open-Meteo      pandas          └──▶ storage (PostgreSQL)             │
+  geocoding)     │ connector                             └──▶ REST API (FastAPI) ────────┼──▶ apps/web
+                 │   │                                                                   │   (Next.js)
+                 └───┼───────────────────────────────────────────────────────────────────┘
+                     └─ built on packages/connector-sdk: HTTP, retries, rate limit, logs
 ```
 
 | Workspace | What it is |
 |---|---|
 | [`apps/api`](apps/api) | The exercise's script, the pipeline and the REST API. Details in [its README](apps/api/README.md) |
 | [`apps/web`](apps/web) | Ranks the cities, collects new ones and shows the charts. It only talks to the API |
+| [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
+
+**SDK and connectors.** The SDK holds what every integration needs: timeouts, retries with backoff,
+rate limiting, logs and typed errors. A connector holds what is specific to one API: its URLs and
+parameters, the contract its responses must meet and their mapping to this project's models.
+Adding a data source means writing a connector; the SDK is already there.
 
 ## The exercise, item by item
 
@@ -58,7 +78,7 @@ All paths are under `apps/api/src/weather/`.
 | Asked | Done | Where |
 |---|---|---|
 | Current temperature, wind speed and humidity from Open-Meteo | ✅ | `collect/connectors/open_meteo.py` |
-| Use `requests` | ✅ | `collect/connectors/http.py` |
+| Use `requests` | ✅ Through the connector SDK | `packages/connector-sdk/src/connector_sdk/http.py` |
 | At least 10 cities, from the attached list | ✅ The 10 attached cities, same coordinates | `collect/cities.py` |
 | Bonus: lat/long from the city name with an external API | ✅ Open-Meteo geocoding, for any city not in the list | `collect/collector.py` |
 | pandas DataFrame | ✅ | `process/report.py` |
@@ -77,20 +97,37 @@ All paths are under `apps/api/src/weather/`.
 
 | Concern | How | Where |
 |---|---|---|
-| Timeout, retries with backoff | Every call has a timeout; only 429 and 5xx are retried, with exponential backoff | `collect/connectors/http.py` |
-| Rate limits | Honours `Retry-After`; every city is fetched in one request | `collect/connectors/` |
-| Response validation | Fields, ranges and units are checked; a changed unit is rejected, not exported wrong | `collect/connectors/open_meteo.py` |
+| Timeout, retries with backoff | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 5xx), with exponential backoff; a 4xx fails at once | `packages/connector-sdk` |
+| Rate limits | A client-side limit, `Retry-After` on 429, and every city fetched in one request | `packages/connector-sdk`, `collect/connectors/open_meteo.py` |
+| Response validation | See [the table below](#what-is-checked-in-every-response) | `collect/connectors/open_meteo.py` |
 | One bad city never sinks the rest | Unknown names, invalid data and outages become `failures` on the run | `collect/collector.py` |
 | Collect, process and export apart | One package per step, as the exercise orders them | `collect/`, `process/`, `export/` |
-| New data sources are cheap | Adapters behind ports: another provider is one class | `collect/connectors/base.py` |
+| New data sources are cheap | Connectors on a shared SDK, behind ports: another provider is one class | `collect/connectors/` |
 | No duplicate cities | A known name skips geocoding; a place within 25 km of a known city becomes it | `collect/cities.py` |
 | Idempotent storage | One row per city and 15-minute observation: re-collecting updates it | `storage/repository.py` |
-| Migrations | Alembic, versioned and reversible | `storage/migrations/` |
+| Migrations | Alembic, versioned and reversible; `pnpm db:*` commands | `storage/migrations/`, `storage/cli.py` |
 | Auditable runs | Every collection records what was asked, what came back and what failed | `POST /v1/runs`, `GET /v1/runs` |
 | Consistent errors | RFC 9457 problem details, with every invalid field listed | `api/problems.py` |
 | Easy to integrate | OpenAPI 3.1 with examples, Scalar reference, CORS, versioned paths (`/v1`), pagination | `api/` |
 | Tested | 80+ tests, no network; database tests on a real PostgreSQL | `apps/api/tests/` |
 | Shipped the same way everywhere | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
+
+### What is checked in every response
+
+Open-Meteo is trusted for nothing. A city whose answer fails any check is reported as a failure of
+the run, with the reason, and never stored or exported; the other cities carry on.
+
+| Check | Catches |
+|---|---|
+| Every expected field is present and typed | Schema changes |
+| Units are °C, % and m/s | A changed default unit, such as wind in km/h |
+| Temperature between −90 and 60 °C, humidity 0–100 %, wind 0–120 m/s | Impossible values |
+| The answer is for the requested place (within 50 km) | Cities returned out of order |
+| The reading is current: at most 3 hours old, not in the future | Stale or corrupt timestamps |
+| As many answers as cities asked | Truncated responses |
+
+The web app reads only this API, whose responses follow its OpenAPI contract, with TypeScript types
+generated from it. It shows each failed city and its reason, and a clear page when the API is down.
 
 ## Using the API
 

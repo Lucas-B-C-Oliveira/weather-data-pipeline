@@ -37,6 +37,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: uv sync --locked
         working-directory: apps/api
+      - run: uv sync --locked
+        working-directory: packages/connector-sdk
       - run: pnpm check
       - run: pnpm build
 
@@ -44,5 +46,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: docker build --target runtime apps/api
+      - run: docker build --target runtime -f apps/api/Dockerfile .
       - run: docker build --target runtime -f apps/web/Dockerfile .

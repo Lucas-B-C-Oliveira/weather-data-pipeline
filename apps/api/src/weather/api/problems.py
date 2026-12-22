@@ -4,13 +4,14 @@ import logging
 from http import HTTPStatus
 from typing import Any
 
+from connector_sdk import ConnectorError
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
-from weather.errors import ConnectorError, RunNotFoundError
+from weather.errors import RunNotFoundError
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 

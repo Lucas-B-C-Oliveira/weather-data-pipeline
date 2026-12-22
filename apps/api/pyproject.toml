@@ -6,13 +6,13 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.16",
+    "connector-sdk",
     "fastapi>=0.168",
     "matplotlib>=3.11",
     "pandas>=3.1",
     "psycopg[binary,pool]>=3.3",
     "pydantic>=2.14",
     "pydantic-settings>=2.16",
-    "requests>=2.34",
     "scalar-fastapi>=1.15",
     "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.58",
@@ -20,6 +20,10 @@ dependencies = [
 
 [project.scripts]
 weather = "weather.cli:main"
+weather-db = "weather.storage.cli:main"
+
+[tool.uv.sources]
+connector-sdk = { path = "../../packages/connector-sdk", editable = true }
 
 [dependency-groups]
 dev = [
@@ -29,7 +33,6 @@ dev = [
     "pytest>=9.2",
     "responses>=0.26",
     "ruff>=0.17",
-    "types-requests>=2.33",
 ]
 
 [build-system]
