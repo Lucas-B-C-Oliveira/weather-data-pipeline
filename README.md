@@ -4,30 +4,28 @@ A solution to the *Weather Data Scraping Exercise*: it collects the current weat
 from [Open-Meteo](https://open-meteo.com), processes it with pandas and exports `weather_data.csv`
 and charts. On top of the exercise's script, a REST API serves the data and a web app shows it.
 
-**Contents**
+Every section opens on click.
 
-1. [Run it](#1-run-it): [what you need](#what-you-need), [start](#start)
-2. [Use it](#2-use-it): [the script](#the-script), [the API](#the-api), [the web app](#the-web-app)
-3. [The exercise, item by item](#3-the-exercise-item-by-item)
-4. [Beyond the exercise](#4-beyond-the-exercise): how it works and why, integration problems,
-   data quality, the web app in depth, connectors, every command
-5. [Appendix: installing the tools](#appendix-installing-the-tools)
+<details>
+<summary><h2>1. Run it</h2></summary>
 
-## 1. Run it
-
-### What you need
+<details>
+<summary><h3>What you need</h3></summary>
 
 | Tool | Version | Used for |
 |---|---|---|
-| [Git](#git) | any | Cloning the repository |
-| [Docker](#docker) | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
-| [Node.js](#nodejs) | 26.15.1 (LTS) | Running the project's commands |
-| [pnpm](#pnpm) | 10.34.10 | Installing and running the workspaces |
-| [uv](#uv-and-python) (brings Python) | 0.14.0 | Only for `pnpm test` and for the script without Docker |
+| Git | any | Cloning the repository |
+| Docker | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
+| Node.js | 26.15.1 (LTS) | Running the project's commands |
+| pnpm | 10.34.10 | Installing and running the workspaces |
+| uv (brings Python) | 0.14.0 | Only for `pnpm test` and for the script without Docker |
 
-Each link goes to the install commands for macOS, Linux and Windows, [at the end](#appendix-installing-the-tools).
+Install commands for macOS, Linux and Windows are in the appendix, at the end.
 
-### Start
+</details>
+
+<details>
+<summary><h3>Start</h3></summary>
 
 ```bash
 git clone https://github.com/Lucas-B-C-Oliveira/weather-data-pipeline.git
@@ -79,9 +77,15 @@ pnpm test
 cd apps/api && uv run weather
 ```
 
-## 2. Use it
+</details>
 
-### The script
+</details>
+
+<details>
+<summary><h2>2. Use it</h2></summary>
+
+<details>
+<summary><h3>The script</h3></summary>
 
 No Docker or database needed. Go to the API's folder:
 
@@ -109,7 +113,10 @@ uv run weather --sort-by humidity --order asc
 
 Each run prints the ranking and saves `output/weather_data.csv` and a chart.
 
-### The API
+</details>
+
+<details>
+<summary><h3>The API</h3></summary>
 
 **In the browser**, at <http://localhost:8000/docs> (Scalar, an interactive reference like Swagger
 UI):
@@ -157,7 +164,10 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 | `GET /v1/cities`, `GET /v1/locations?name=` | The exercise's cities; any city's coordinates |
 | `GET /health` | API and database readiness |
 
-### The web app
+</details>
+
+<details>
+<summary><h3>The web app</h3></summary>
 
 <http://localhost:3000>. It works on phones, tablets and wide screens, in a dark or a light theme.
 
@@ -174,7 +184,12 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 
 <img src="docs/screenshots/web-city.png" alt="A city's page: its latest reading and the last 24 hours as charts" width="72%">
 
-## 3. The exercise, item by item
+</details>
+
+</details>
+
+<details>
+<summary><h2>3. The exercise, item by item</h2></summary>
 
 All paths are under `apps/api/src/weather/`.
 
@@ -196,12 +211,15 @@ All paths are under `apps/api/src/weather/`.
 | Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
 | Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
 
-## 4. Beyond the exercise
+</details>
+
+<details>
+<summary><h2>4. Beyond the exercise</h2></summary>
 
 Each topic opens on click.
 
 <details>
-<summary><strong>How it works</strong></summary>
+<summary><h3>How it works</h3></summary>
 
 An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pandas (`process/`),
 **load** it into a CSV and charts (`export/`) and PostgreSQL (`storage/`).
@@ -257,7 +275,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>Why it is built this way</strong></summary>
+<summary><h3>Why it is built this way</h3></summary>
 
 | Decision | Why |
 |---|---|
@@ -272,7 +290,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>Integration problems, handled</strong></summary>
+<summary><h3>Integration problems, handled</h3></summary>
 
 | Problem | How, and why | Where |
 |---|---|---|
@@ -295,7 +313,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>What is checked in every response</strong></summary>
+<summary><h3>What is checked in every response</h3></summary>
 
 Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either.
 
@@ -324,7 +342,7 @@ Known unit changes are converted instead of rejected: °F to °C, km/h, mph and 
 </details>
 
 <details>
-<summary><strong>The web app, in depth</strong></summary>
+<summary><h3>The web app, in depth</h3></summary>
 
 | What | How |
 |---|---|
@@ -337,7 +355,7 @@ Known unit changes are converted instead of rejected: °F to °C, km/h, mph and 
 </details>
 
 <details>
-<summary><strong>SDK, connectors and adapters</strong></summary>
+<summary><h3>SDK, connectors and adapters</h3></summary>
 
 Getting data from an external API takes three layers, each knowing a little more about this
 project, and nothing about the layer above it. A new source is one connector plus one adapter.
@@ -362,7 +380,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>Swappable libraries</strong></summary>
+<summary><h3>Swappable libraries</h3></summary>
 
 | Library | Boundary | Replacing it means |
 |---|---|---|
@@ -374,7 +392,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>File names</strong></summary>
+<summary><h3>File names</h3></summary>
 
 Every generated file (CSV, PNG, SVG) is named by one rule, in `packages/file-naming`:
 
@@ -395,7 +413,7 @@ The one exception is the script's `weather_data.csv`, whose name the exercise se
 </details>
 
 <details>
-<summary><strong>Every command</strong></summary>
+<summary><h3>Every command</h3></summary>
 
 Every service, production images (what CI builds):
 
@@ -465,7 +483,10 @@ pnpm db:shell
 
 </details>
 
-## Appendix: installing the tools
+</details>
+
+<details>
+<summary><h2>Appendix: installing the tools</h2></summary>
 
 Every version in this repository is pinned: npm and Python packages, Docker images (by version and
 digest), GitHub Actions (by commit) and the runtimes. Dependabot proposes updates as pull requests.
@@ -480,7 +501,8 @@ node --version
 pnpm --version
 ```
 
-### Git
+<details>
+<summary><h3>Git</h3></summary>
 
 macOS:
 
@@ -506,7 +528,10 @@ Windows:
 winget install --id Git.Git -e
 ```
 
-### Docker
+</details>
+
+<details>
+<summary><h3>Docker</h3></summary>
 
 Every option below includes Docker Compose. Docker must be running before `pnpm start`.
 
@@ -544,7 +569,10 @@ wsl --install
 winget install -e --id Docker.DockerDesktop
 ```
 
-### Node.js
+</details>
+
+<details>
+<summary><h3>Node.js</h3></summary>
 
 Through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per project. npm comes
 with Node.
@@ -583,7 +611,10 @@ Using [asdf](https://asdf-vm.com) instead? Run this in the repository; it reads 
 asdf install
 ```
 
-### pnpm
+</details>
+
+<details>
+<summary><h3>pnpm</h3></summary>
 
 On every system, once Node is installed:
 
@@ -591,7 +622,10 @@ On every system, once Node is installed:
 npm install --global pnpm@10.34.10
 ```
 
-### uv and Python
+</details>
+
+<details>
+<summary><h3>uv and Python</h3></summary>
 
 Only for `pnpm test` and for the script without Docker: Docker brings its own Python. uv downloads
 the right Python (3.14.11, from `.python-version`) by itself the first time it runs.
@@ -607,3 +641,7 @@ Windows:
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.14.0/install.ps1 | iex"
 ```
+
+</details>
+
+</details>
