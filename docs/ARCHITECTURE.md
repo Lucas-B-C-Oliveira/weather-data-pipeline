@@ -1,0 +1,100 @@
+# Architecture
+
+How the Weather Data Pipeline is built, and why. Start with the [README](../README.md); its [How it works](../README.md#beyond-the-exercise) section has the overview.
+
+## Why it is built this way
+
+| Decision | Why |
+|---|---|
+| **Extract, transform and load as separate steps (ETL)** | Each step changes for its own reason: a new source touches only `collect/`, a new metric only `process/`, a new format only `export/`. Each is tested alone |
+| **Store what was collected, transform on read** | A new ranking, unit or format works on every past reading, with no need to collect again |
+| **SDK → connector → adapter** | HTTP problems are solved once, in the SDK, for every API. A connector knows one API and fits any project. Only the adapter knows ours. A new source is one connector plus one adapter |
+| **Every library behind a port** | Swapping matplotlib, pandas, requests or PostgreSQL touches one place; tests use fakes, with no network |
+| **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned and reversible |
+| **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
+| **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |
+
+## What is checked in every response
+
+Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either.
+
+```mermaid
+flowchart LR
+    IN(["Open-Meteo answer<br/>for one city"]):::ext --> U{"Usable?<br/>fields, types,<br/>units, one per city"}
+    U -- no --> BAD["🔴 <b>Unusable</b><br/>not stored;<br/>listed in the run's failures"]:::bad
+    U -- yes --> PL{"Plausible?<br/>range, age,<br/>distance"}
+    PL -- no --> SUS["🟡 <b>Suspect</b><br/>stored and served,<br/>with the reasons"]:::warn
+    PL -- yes --> OK["🟢 <b>OK</b><br/>stored and served"]:::ok
+
+    classDef ext fill:#475569,stroke:#334155,color:#fff
+    classDef bad fill:#dc2626,stroke:#b91c1c,color:#fff
+    classDef warn fill:#d97706,stroke:#b45309,color:#fff
+    classDef ok fill:#16a34a,stroke:#15803d,color:#fff
+```
+
+| Case | Example | What happens |
+|---|---|---|
+| **OK** | Plausible values, current, for the right place | Stored and served with `quality.status: "ok"` |
+| **Suspect** | Humidity 140 %, temperature beyond Earth's records, a reading 5 hours old or in the future, data for a point 300 km away | **Kept**, stored and served with `quality: {"status": "suspect", "issues": [...]}`. The web app marks the row and shows why |
+| **Unusable** | A missing field, a value that is not a number, an unknown unit, fewer answers than cities | Not stored: it has no value to show. Reported in the run's `failures`, with the reason |
+
+Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
+
+## The web app, in depth
+
+| What | How |
+|---|---|
+| **Units** | °C, °F or both; m/s, mph or both, kept in cookies so pages render in them from the first byte. The API draws the chart and writes the CSV in them; the exercise's `weather_data.csv` always keeps its six columns |
+| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), ageing, then stale after 3 hours |
+| **Collections, as audit records** | Each city a collection asked for, what came back and why anything failed |
+| **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
+| **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the chart for either theme |
+
+## SDK, connectors and adapters
+
+Getting data from an external API takes three layers, each knowing a little more about this
+project, and nothing about the layer above it. A new source is one connector plus one adapter.
+
+```mermaid
+flowchart LR
+    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors</i>"]:::sdk
+    OMC["<b>packages/connector-open-meteo</b><br/>knows Open-Meteo<br/><i>URLs · parameters<br/>response contract · units</i>"]:::conn
+    AD["<b>collect/adapters/open_meteo.py</b><br/>knows this project<br/><i>City · WeatherReading<br/>data quality · run failures</i>"]:::adapter
+    NEXT["<b>connector-‹next source›</b><br/><i>another weather API</i>"]:::next
+    NAD["<b>its adapter</b>"]:::next
+
+    SDK --> OMC --> AD
+    SDK -.-> NEXT -.-> NAD
+
+    classDef sdk fill:#475569,stroke:#334155,color:#fff
+    classDef conn fill:#2563eb,stroke:#1d4ed8,color:#fff
+    classDef adapter fill:#059669,stroke:#047857,color:#fff
+    classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
+```
+
+## Swappable libraries
+
+| Library | Boundary | Replacing it means |
+|---|---|---|
+| matplotlib | `ChartRenderer` port in `packages/charts`; `MatplotlibRenderer` is the adapter | Writing another adapter |
+| pandas | Used only inside `process/report.py` (and `export/csv.py`, which writes the DataFrame as the exercise asks); everything else gets typed `ReportRow`s | Rewriting those two files |
+| requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
+| PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
+
+## File names
+
+Every generated file (CSV, PNG, SVG) is named by one rule, in `packages/file-naming`:
+
+```
+weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
+└─function──┘ └──date──┘ └─time─┘ └──────action─────┘ └─id─┘
+```
+
+| Part | Example | Meaning |
+|---|---|---|
+| function | `weather-chart` | What produced the file |
+| date, time | `2026-12-22_15-30-45` | When, in UTC; `-` instead of `:`, which Windows forbids |
+| action | `humidity-ranked-asc` | What the file holds |
+| id | `k3f9x2` | 6 random characters: two files from the same second never collide |
+
+The one exception is the script's `weather_data.csv`, whose name the exercise sets.

@@ -4,15 +4,25 @@ A solution to the *Weather Data Scraping Exercise*: it collects the current weat
 from [Open-Meteo](https://open-meteo.com), processes it with pandas and exports `weather_data.csv`
 and charts. On top of the exercise's script, a REST API serves the data and a web app shows it.
 
+**The exercise's script alone** needs only [uv](#install-uv): no Docker, no database. From the
+cloned repository:
+
+```bash
+cd apps/api && uv run weather
+```
+
+It prints the exercise's 10 cities, hottest first, and writes `apps/api/output/weather_data.csv`
+and a chart. Options: [The script](#use-it).
+
 **Contents.** Every section opens on click.
 
-1. [Run it](#run-it): what you need, start
+1. [Run it](#run-it): what you need, start, every other command
 2. [Use it](#use-it): the script, the API, the web app
 3. [The exercise, item by item](#the-exercise)
-4. [Beyond the exercise](#beyond-the-exercise): how it works, why it is built this way,
-   integration problems, what is checked in every response, the web app in depth, connectors,
-   swappable libraries, file names, every command
-5. [Appendix: installing the tools](#installing-the-tools): Git, Docker, Node.js, pnpm, uv
+4. [Beyond the exercise](#beyond-the-exercise): how it works, integration problems
+5. [Architecture](docs/ARCHITECTURE.md): why it is built this way, what is checked in every
+   response, connectors, swappable libraries, file names, the web app in depth
+6. [Appendix: installing the tools](#installing-the-tools): Git, Docker, Node.js, pnpm, uv
 
 <a name="run-it"></a>
 
@@ -95,10 +105,55 @@ Run every test, on a throwaway database:
 pnpm test
 ```
 
-**Only the exercise's script**, without Docker or a database:
+</dd></dl>
+
+</details>
+
+<details>
+<summary><h3>Every other command</h3></summary>
+
+<dl><dd>
+
+Lint, type check and tests (database tests skipped without a database):
 
 ```bash
-cd apps/api && uv run weather
+pnpm check
+```
+
+Apply the pending migrations:
+
+```bash
+pnpm db:migrate
+```
+
+Undo the last migration:
+
+```bash
+pnpm db:rollback
+```
+
+Show the migration the database is at:
+
+```bash
+pnpm db:status
+```
+
+Collect the exercise's 10 cities again:
+
+```bash
+pnpm db:seed
+```
+
+Delete every row and table, then migrate again:
+
+```bash
+pnpm db:reset
+```
+
+Open `psql` on the database:
+
+```bash
+pnpm db:shell
 ```
 
 </dd></dl>
@@ -146,6 +201,17 @@ uv run weather --sort-by humidity --order asc
 ```
 
 Each run prints the ranking and saves `output/weather_data.csv` and a chart.
+
+The CSV's columns:
+
+| Column | Meaning |
+|---|---|
+| `City` | City name |
+| `Temperature (C)` | Air temperature 2 m above ground, from Open-Meteo |
+| `Temperature (F)` | `°C × 9/5 + 32`, calculated with pandas |
+| `Humidity (%)` | Relative humidity 2 m above ground |
+| `Wind Speed (m/s)` | Wind speed 10 m above ground, requested in m/s from Open-Meteo |
+| `Wind Speed (mph)` | `m/s × 2.236936`, calculated with pandas |
 
 </dd></dl>
 
@@ -200,7 +266,8 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 | `GET /v1/weather.csv` | The same ranking, as the exercise's CSV | As above, plus `temperature_unit`, `wind_speed_unit` |
 | `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `theme`, `temperature_unit`, `wind_speed_unit` |
 | `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `limit`, `offset` |
-| `GET /v1/cities` | The exercise's 10 cities, with coordinates | None |
+| `GET /v1/cities` | Every known city, with coordinates; `predefined` marks the exercise's 10 | None |
+| `GET /v1/predefined-cities` | The exercise's 10 cities, with coordinates | None |
 | `GET /v1/locations` | Places matching a name, with coordinates (Open-Meteo geocoding) | `name`, `limit` |
 | `GET /health` | Whether the API and its database are up | None |
 
@@ -274,7 +341,8 @@ All paths are under `apps/api/src/weather/`.
 
 <dl><dd>
 
-Each topic opens on click.
+Each topic opens on click. The rest of the design, and why, is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 <details>
 <summary><h3>How it works</h3></summary>
@@ -329,31 +397,13 @@ flowchart LR
 | [`apps/web`](apps/web) | Ranks the cities, collects new ones, shows each city's history and every collection. It only talks to the API |
 | [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
 | [`packages/connector-open-meteo`](packages/connector-open-meteo) | The Open-Meteo connector. It knows Open-Meteo, not this project |
-| [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
-| [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter (below) |
+| [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file ([File names](docs/ARCHITECTURE.md#file-names)) |
+| [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter ([Swappable libraries](docs/ARCHITECTURE.md#swappable-libraries)) |
 
 </dd></dl>
 
 </details>
 
-<details>
-<summary><h3>Why it is built this way</h3></summary>
-
-<dl><dd>
-
-| Decision | Why |
-|---|---|
-| **Extract, transform and load as separate steps (ETL)** | Each step changes for its own reason: a new source touches only `collect/`, a new metric only `process/`, a new format only `export/`. Each is tested alone |
-| **Store what was collected, transform on read** | A new ranking, unit or format works on every past reading, with no need to collect again |
-| **SDK → connector → adapter** | HTTP problems are solved once, in the SDK, for every API. A connector knows one API and fits any project. Only the adapter knows ours. A new source is one connector plus one adapter |
-| **Every library behind a port** | Swapping matplotlib, pandas, requests or PostgreSQL touches one place; tests use fakes, with no network |
-| **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned and reversible |
-| **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
-| **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |
-
-</dd></dl>
-
-</details>
 
 <details>
 <summary><h3>Integration problems, handled</h3></summary>
@@ -364,7 +414,7 @@ flowchart LR
 |---|---|---|
 | **Rate limits, both ways** | *Calling Open-Meteo:* at most 5 calls a second, `Retry-After` honoured, every city in one request. *Serving:* at most 10 collections a minute across all callers, then `429` with `Retry-After`: each collection spends Open-Meteo's quota, which refreshes only every 15 minutes. Global, not per IP: behind Docker every caller shares one IP; per-client limits belong to a production gateway. Reads are not limited | `packages/connector-sdk`, `api/rate_limit.py` |
 | **Timeouts and retries** | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 5xx), with exponential backoff, which gives the service room instead of hammering it; a 4xx fails at once. The web app does the same with our API, for reads only: retrying a collection would collect twice | `packages/connector-sdk`, `apps/web/src/lib/api/resilient-fetch.ts` |
-| **API inconsistencies, schema changes** | Every response is checked against the connector's contract; known unit changes are converted, not rejected. See *What is checked in every response* | `packages/connector-open-meteo`, `collect/quality.py` |
+| **API inconsistencies, schema changes** | Every response is checked against the connector's contract; known unit changes are converted, not rejected. See [What is checked in every response](docs/ARCHITECTURE.md#what-is-checked-in-every-response) | `packages/connector-open-meteo`, `collect/quality.py` |
 | **Data freshness** | A reading too old, or from the future, is flagged. One row per city and 15-minute observation, Open-Meteo's own refresh rate | `collect/quality.py`, `storage/` |
 | **Partial failures** | One bad city never sinks the rest: unknown names, invalid data and outages become the run's `failures`, with the reason | `collect/collector.py` |
 | **Idempotent loads** | Re-collecting, or retrying a collection, updates the reading instead of duplicating it (`ON CONFLICT` upsert) | `storage/repository.py` |
@@ -382,200 +432,11 @@ flowchart LR
 
 </details>
 
-<details>
-<summary><h3>What is checked in every response</h3></summary>
 
-<dl><dd>
 
-Open-Meteo is trusted for nothing, but a doubtful value is never silently dropped either.
 
-```mermaid
-flowchart LR
-    IN(["Open-Meteo answer<br/>for one city"]):::ext --> U{"Usable?<br/>fields, types,<br/>units, one per city"}
-    U -- no --> BAD["🔴 <b>Unusable</b><br/>not stored;<br/>listed in the run's failures"]:::bad
-    U -- yes --> PL{"Plausible?<br/>range, age,<br/>distance"}
-    PL -- no --> SUS["🟡 <b>Suspect</b><br/>stored and served,<br/>with the reasons"]:::warn
-    PL -- yes --> OK["🟢 <b>OK</b><br/>stored and served"]:::ok
 
-    classDef ext fill:#475569,stroke:#334155,color:#fff
-    classDef bad fill:#dc2626,stroke:#b91c1c,color:#fff
-    classDef warn fill:#d97706,stroke:#b45309,color:#fff
-    classDef ok fill:#16a34a,stroke:#15803d,color:#fff
-```
 
-| Case | Example | What happens |
-|---|---|---|
-| **OK** | Plausible values, current, for the right place | Stored and served with `quality.status: "ok"` |
-| **Suspect** | Humidity 140 %, temperature beyond Earth's records, a reading 5 hours old or in the future, data for a point 300 km away | **Kept**, stored and served with `quality: {"status": "suspect", "issues": [...]}`. The web app marks the row and shows why |
-| **Unusable** | A missing field, a value that is not a number, an unknown unit, fewer answers than cities | Not stored: it has no value to show. Reported in the run's `failures`, with the reason |
-
-Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
-
-</dd></dl>
-
-</details>
-
-<details>
-<summary><h3>The web app, in depth</h3></summary>
-
-<dl><dd>
-
-| What | How |
-|---|---|
-| **Units** | °C, °F or both; m/s, mph or both, kept in cookies so pages render in them from the first byte. The API draws the chart and writes the CSV in them; the exercise's `weather_data.csv` always keeps its six columns |
-| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), ageing, then stale after 3 hours |
-| **Collections, as audit records** | Each city a collection asked for, what came back and why anything failed |
-| **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
-| **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the chart for either theme |
-
-</dd></dl>
-
-</details>
-
-<details>
-<summary><h3>SDK, connectors and adapters</h3></summary>
-
-<dl><dd>
-
-Getting data from an external API takes three layers, each knowing a little more about this
-project, and nothing about the layer above it. A new source is one connector plus one adapter.
-
-```mermaid
-flowchart LR
-    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors</i>"]:::sdk
-    OMC["<b>packages/connector-open-meteo</b><br/>knows Open-Meteo<br/><i>URLs · parameters<br/>response contract · units</i>"]:::conn
-    AD["<b>collect/adapters/open_meteo.py</b><br/>knows this project<br/><i>City · WeatherReading<br/>data quality · run failures</i>"]:::adapter
-    NEXT["<b>connector-‹next source›</b><br/><i>another weather API</i>"]:::next
-    NAD["<b>its adapter</b>"]:::next
-
-    SDK --> OMC --> AD
-    SDK -.-> NEXT -.-> NAD
-
-    classDef sdk fill:#475569,stroke:#334155,color:#fff
-    classDef conn fill:#2563eb,stroke:#1d4ed8,color:#fff
-    classDef adapter fill:#059669,stroke:#047857,color:#fff
-    classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
-```
-
-</dd></dl>
-
-</details>
-
-<details>
-<summary><h3>Swappable libraries</h3></summary>
-
-<dl><dd>
-
-| Library | Boundary | Replacing it means |
-|---|---|---|
-| matplotlib | `ChartRenderer` port in `packages/charts`; `MatplotlibRenderer` is the adapter | Writing another adapter |
-| pandas | Used only inside `process/report.py` (and `export/csv.py`, which writes the DataFrame as the exercise asks); everything else gets typed `ReportRow`s | Rewriting those two files |
-| requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
-| PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
-
-</dd></dl>
-
-</details>
-
-<details>
-<summary><h3>File names</h3></summary>
-
-<dl><dd>
-
-Every generated file (CSV, PNG, SVG) is named by one rule, in `packages/file-naming`:
-
-```
-weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
-└─function──┘ └──date──┘ └─time─┘ └──────action─────┘ └─id─┘
-```
-
-| Part | Example | Meaning |
-|---|---|---|
-| function | `weather-chart` | What produced the file |
-| date, time | `2026-12-22_15-30-45` | When, in UTC; `-` instead of `:`, which Windows forbids |
-| action | `humidity-ranked-asc` | What the file holds |
-| id | `k3f9x2` | 6 random characters: two files from the same second never collide |
-
-The one exception is the script's `weather_data.csv`, whose name the exercise sets.
-
-</dd></dl>
-
-</details>
-
-<details>
-<summary><h3>Every command</h3></summary>
-
-<dl><dd>
-
-Every service, production images (what CI builds):
-
-```bash
-pnpm start
-```
-
-Every service, with hot reload:
-
-```bash
-pnpm dev
-```
-
-Stop every service:
-
-```bash
-pnpm down
-```
-
-Every test, database tests included, on a throwaway PostgreSQL:
-
-```bash
-pnpm test
-```
-
-Lint, type check and tests (database tests skipped without a database):
-
-```bash
-pnpm check
-```
-
-Apply the pending migrations:
-
-```bash
-pnpm db:migrate
-```
-
-Undo the last migration:
-
-```bash
-pnpm db:rollback
-```
-
-Show the migration the database is at:
-
-```bash
-pnpm db:status
-```
-
-Collect the exercise's 10 cities again:
-
-```bash
-pnpm db:seed
-```
-
-Delete every row and table, then migrate again:
-
-```bash
-pnpm db:reset
-```
-
-Open `psql` on the database:
-
-```bash
-pnpm db:shell
-```
-
-</dd></dl>
-
-</details>
 
 </dd></dl>
 
