@@ -29,7 +29,8 @@ def test_saves_the_csv_and_the_chart(tmp_path, capsys):
     )
     assert rows[1].startswith("Rio de Janeiro,9.0,48.2")
     assert len(rows) == 4
-    assert (tmp_path / "temperature.png").read_bytes().startswith(b"\x89PNG")
+    (chart,) = tmp_path.glob("weather-chart_*_temperature-ranked-desc_*.png")
+    assert chart.read_bytes().startswith(b"\x89PNG")
     assert "Rio de Janeiro" in capsys.readouterr().out
 
 

@@ -5,6 +5,7 @@ from typing import Annotated
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from file_naming import generate_file_name
 
 from weather.api.dependencies import Repository
 from weather.api.problems import problem_response
@@ -78,7 +79,8 @@ def list_weather(
     response_class=Response,
     responses={
         200: {
-            "description": "`weather_data.csv`, with the columns of the exercise.",
+            "description": "The exercise's CSV columns. Saved as "
+            "`weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
             "content": {
                 "text/csv": {
                     "example": "City,Temperature (C),Temperature (F),Humidity (%),"
@@ -97,10 +99,11 @@ def download_weather_csv(
 ) -> Response:
     """The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for."""
     report = _ranked_report(repository, sort_by, ranking)
+    file_name = generate_file_name("weather-csv", f"{sort_by}-ranked-{ranking.order}", "csv")
     return Response(
         to_csv(report),
         media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="weather_data.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
     )
 
 
@@ -131,6 +134,12 @@ def render_weather_chart(
     report = _ranked_report(repository, metric, ranking)
     if report.empty:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No weather has been collected yet.")
+    file_name = generate_file_name(
+        "weather-chart", f"{metric}-ranked-{ranking.order}", chart_format
+    )
     return Response(
-        render_bar_chart(report, metric, chart_format), media_type=chart_format.media_type
+        render_bar_chart(report, metric, chart_format),
+        media_type=chart_format.media_type,
+        # `inline` shows the chart; the name is what a browser saves it as.
+        headers={"Content-Disposition": f'inline; filename="{file_name}"'},
     )

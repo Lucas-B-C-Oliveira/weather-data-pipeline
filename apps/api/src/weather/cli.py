@@ -12,6 +12,8 @@ import argparse
 import logging
 from pathlib import Path
 
+from file_naming import generate_file_name
+
 from weather.collect.collector import WeatherCollector
 from weather.collect.connectors.open_meteo import (
     OpenMeteoGeocoder,
@@ -55,12 +57,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(report[list(CSV_HEADERS)].rename(columns=CSV_HEADERS).to_string(index=False))
 
-    # d. Save the CSV, plus a chart of the metric the cities were ranked by.
+    # d. Save the CSV under the exact name the exercise asks for, plus a chart of the metric.
     output_dir: Path = arguments.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = output_dir / CSV_FILENAME
     csv_path.write_text(to_csv(report), encoding="utf-8")
-    chart_path = output_dir / f"{metric}.png"
+    chart_path = output_dir / generate_file_name(
+        "weather-chart", f"{metric}-ranked-{arguments.order}", "png"
+    )
     chart_path.write_bytes(render_bar_chart(report, metric))
     logger.info("Saved %s and %s", csv_path, chart_path)
     return 0

@@ -1,0 +1,38 @@
+[project]
+name = "file-naming"
+version = "1.0.0"
+description = "One naming rule for every generated file: function, date and time, action, random id."
+readme = "README.md"
+requires-python = "==3.14.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/file_naming"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "N", "RUF", "PL", "PT", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["PLR2004", "S101"]
+
+[tool.mypy]
+strict = true
+packages = ["file_naming"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

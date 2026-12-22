@@ -735,7 +735,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description `weather_data.csv`, with the columns of the exercise. */
+            /** @description The exercise's CSV columns. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`. */
             200: {
                 headers: {
                     [name: string]: unknown;

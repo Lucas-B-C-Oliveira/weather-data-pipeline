@@ -1,3 +1,4 @@
+import re
 from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid7
@@ -139,7 +140,11 @@ class TestWeather:
         response = client.get("/v1/weather.csv", params={"sort_by": "wind_speed"})
 
         assert response.headers["content-type"].startswith("text/csv")
-        assert 'filename="weather_data.csv"' in response.headers["content-disposition"]
+        assert re.search(
+            r'filename="weather-csv_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
+            r'_wind-speed-ranked-desc_[a-z0-9]{6}\.csv"',
+            response.headers["content-disposition"],
+        )
         assert response.text.splitlines()[:2] == [
             "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)",
             "New York,10.0,50.0,80.0,5.0,11.2",
@@ -151,6 +156,7 @@ class TestWeather:
 
         assert response.headers["content-type"] == "image/png"
         assert response.content.startswith(b"\x89PNG")
+        assert "weather-chart_" in response.headers["content-disposition"]
 
     def test_renders_a_chart_as_a_scalable_plot(self, client):
         response = client.get("/v1/weather/charts/humidity.svg")

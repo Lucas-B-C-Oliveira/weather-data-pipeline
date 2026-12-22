@@ -1,5 +1,7 @@
 # Weather API
 
+> What to install, and how, on macOS, Linux and Windows: [What you need](../../README.md#what-you-need).
+
 Python service that collects the current weather from [Open-Meteo](https://open-meteo.com),
 processes it with pandas, stores it in PostgreSQL and serves it over a documented REST API. It also
 ships the exercise's script as a command-line tool.
@@ -20,10 +22,10 @@ It prints the table and writes, in `output/`:
 | File | Content |
 |---|---|
 | `weather_data.csv` | One row per city, in ranking order |
-| `<metric>.png` | Bar chart of the metric the cities were ranked by |
+| `weather-chart_<date>_<time>_<metric>-ranked-<order>_<id>.png` | Bar chart of the metric the cities were ranked by |
 
 The committed [`output/weather_data.csv`](output/weather_data.csv) and
-[`output/temperature.png`](output/temperature.png) come from a real run.
+[`output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png`](output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png) come from a real run.
 
 ### Reading the CSV
 

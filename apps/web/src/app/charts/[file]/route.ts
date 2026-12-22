@@ -27,6 +27,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
     headers: {
       "Content-Type": FORMATS[format as keyof typeof FORMATS],
       "Cache-Control": "no-store",
+      // The API names the file (see packages/file-naming); pass its name through unchanged.
+      "Content-Disposition": upstream.headers.get("Content-Disposition") ?? "inline",
     },
   });
 }

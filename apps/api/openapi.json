@@ -334,7 +334,7 @@
         ],
         "responses": {
           "200": {
-            "description": "`weather_data.csv`, with the columns of the exercise.",
+            "description": "The exercise's CSV columns. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
             "content": {
               "text/csv": {
                 "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)\nTokyo,15.0,59.0,60.0,3.0,6.7\n"

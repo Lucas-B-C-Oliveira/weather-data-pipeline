@@ -28,7 +28,7 @@ export function ChartFigure({
             <a
               key={format}
               href={chartUrl(format)}
-              download={`${ranking.sort}.${format}`}
+              download
               className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted-foreground uppercase transition-colors hover:bg-secondary hover:text-foreground"
             >
               <DownloadIcon className="size-4" aria-hidden />

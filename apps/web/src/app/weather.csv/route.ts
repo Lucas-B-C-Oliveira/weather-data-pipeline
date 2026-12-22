@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { env } from "@/lib/env";
 
 /**
- * `weather_data.csv`, served from this origin. It forwards the ranking parameters to the API, so
+ * The weather CSV, served from this origin. It forwards the ranking parameters to the API, so
  * the file matches the ranking on screen.
  */
 export async function GET(request: NextRequest) {
@@ -13,10 +13,11 @@ export async function GET(request: NextRequest) {
   if (!upstream?.ok) {
     return new Response("The Weather API is not answering.", { status: 502 });
   }
+  // The API names the file (see packages/file-naming); pass its name through unchanged.
   return new Response(upstream.body, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": 'attachment; filename="weather_data.csv"',
+      "Content-Disposition": upstream.headers.get("Content-Disposition") ?? "attachment",
     },
   });
 }

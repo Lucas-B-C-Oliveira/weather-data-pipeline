@@ -10,9 +10,9 @@ the API.
 |---|---|---|
 | [Git](#git) | any | Cloning the repository |
 | [Docker](#docker) | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
-| [Node.js](#nodejs) (with npm) | 24.24.0 (in `.node-version`) | Running the monorepo scripts |
-| [pnpm](#pnpm) | 10.28.1 | Installing and running the workspaces |
-| [uv](#uv-and-python) (brings Python 3.14.6) | 0.11.3 | Only to run the script or the API checks outside Docker |
+| [Node.js](#nodejs) (with npm) | 26.15.1, LTS (in `.node-version`) | Running the monorepo scripts |
+| [pnpm](#pnpm) | 10.34.10 | Installing and running the workspaces |
+| [uv](#uv-and-python) (brings Python 3.14.11) | 0.14.0 | Only to run the script or the API checks outside Docker |
 
 Each link goes to the install commands for macOS, Linux and Windows, in
 [Installing the tools](#installing-the-tools) at the end of this file.
@@ -83,6 +83,13 @@ An ETL pipeline: **extract** the weather (`collect/`), **transform** it with pan
 | [`apps/api`](apps/api) | The exercise's script, the pipeline and the REST API. Details in [its README](apps/api/README.md) |
 | [`apps/web`](apps/web) | Ranks the cities, collects new ones and shows the charts. It only talks to the API |
 | [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
+| [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
+
+**File names.** Every file the project generates (CSV, PNG, SVG) is named by one rule, in
+`packages/file-naming`: `<function>_<date>_<time>_<action>_<id>.<ext>`, for example
+`weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png`. The time is UTC, with `-`
+instead of `:` (Windows forbids it). The one exception is the script's `weather_data.csv`, whose
+name the exercise sets.
 
 **SDK and connectors.** The SDK holds what every integration needs: timeouts, retries with backoff,
 rate limiting, logs and typed errors. A connector holds what is specific to one API: its URLs and
@@ -107,7 +114,7 @@ All paths are under `apps/api/src/weather/`.
 | Program: user input → retrieve → process and display → save CSV | ✅ `weather --cities Lisbon "New York"` | `cli.py` |
 | Submit the CSV | ✅ From a real run | [`apps/api/output/weather_data.csv`](apps/api/output/weather_data.csv) |
 | Comments and a README | ✅ | Code, this file, [apps/api](apps/api/README.md) |
-| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, [`output/temperature.png`](apps/api/output/temperature.png) |
+| Bonus: chart with matplotlib | ✅ One bar per city, coloured by value | `export/charts.py`, [`output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png`](apps/api/output/weather-chart_2026-12-22_15-31-50_temperature-ranked-desc_kiambo.png) |
 | Bonus plus: charts over HTTP (FastAPI) | ✅ As an image (PNG) or a plot (SVG) | `GET /v1/weather/charts/{metric}.{png,svg}` |
 | Bonus plus: CSV download over HTTP | ✅ | `GET /v1/weather.csv` |
 
@@ -158,9 +165,9 @@ curl -X POST localhost:8000/v1/runs
 # The latest weather of each city, least humid first
 curl 'localhost:8000/v1/weather?sort_by=humidity&order=asc'
 
-# The same as the exercise's CSV, and as a chart
-curl -O localhost:8000/v1/weather.csv
-curl -o temperature.png localhost:8000/v1/weather/charts/temperature.png
+# The same as a CSV and as a chart, saved under the names the API gives them
+curl -OJ localhost:8000/v1/weather.csv
+curl -OJ localhost:8000/v1/weather/charts/temperature.png
 ```
 
 | Method and path | What it does |
@@ -226,24 +233,26 @@ with Node.
 Then, on every system, in a new terminal:
 
 ```bash
-fnm install 24.24.0
-fnm default 24.24.0
+fnm install 26.15.1
+fnm default 26.15.1
 ```
+
+Using [asdf](https://asdf-vm.com) instead? `asdf install` in the repository reads `.tool-versions`.
 
 ### pnpm
 
 On every system, once Node is installed:
 
 ```bash
-npm install --global pnpm@10.28.1
+npm install --global pnpm@10.34.10
 ```
 
 ### uv and Python
 
 Only to run the exercise's script or the Python checks on your machine: Docker brings its own Python.
-uv downloads the right Python (3.14.6, from `.python-version`) by itself the first time it runs.
+uv downloads the right Python (3.14.11, from `.python-version`) by itself the first time it runs.
 
 | System | Command |
 |---|---|
-| macOS, Linux | `curl -LsSf https://astral.sh/uv/0.11.3/install.sh \| sh` |
-| Windows | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.11.3/install.ps1 \| iex"` |
+| macOS, Linux | `curl -LsSf https://astral.sh/uv/0.14.0/install.sh \| sh` |
+| Windows | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/0.14.0/install.ps1 \| iex"` |

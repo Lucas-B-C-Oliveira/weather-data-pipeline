@@ -1,6 +1,6 @@
 version = 1
-revision = 3
-requires-python = "==3.14.6"
+revision = 5
+requires-python = "==3.14.11"
 resolution-markers = [
     "sys_platform == 'win32'",
     "sys_platform == 'emscripten'",
@@ -286,6 +286,20 @@ wheels = [
 ]
 
 [[package]]
+name = "file-naming"
+version = "1.0.0"
+source = { editable = "../../packages/file-naming" }
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = "==2.5.0" },
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "ruff", specifier = "==0.17.8" },
+]
+
+[[package]]
 name = "fonttools"
 version = "4.69.1"
 source = { registry = "https://pypi.org/simple" }
@@ -326,8 +340,8 @@ name = "httpcore2"
 version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11", marker = "sys_platform != 'emscripten'" },
-    { name = "truststore", marker = "sys_platform != 'emscripten'" },
+    { name = "h11" },
+    { name = "truststore" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
 wheels = [
@@ -1211,6 +1225,7 @@ dependencies = [
     { name = "alembic" },
     { name = "connector-sdk" },
     { name = "fastapi" },
+    { name = "file-naming" },
     { name = "matplotlib" },
     { name = "pandas" },
     { name = "psycopg", extra = ["binary", "pool"] },
@@ -1236,6 +1251,7 @@ requires-dist = [
     { name = "alembic", specifier = "==1.20.1" },
     { name = "connector-sdk", editable = "../../packages/connector-sdk" },
     { name = "fastapi", specifier = "==0.168.4" },
+    { name = "file-naming", editable = "../../packages/file-naming" },
     { name = "matplotlib", specifier = "==3.11.2" },
     { name = "pandas", specifier = "==3.1.2" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = "==3.3.10" },

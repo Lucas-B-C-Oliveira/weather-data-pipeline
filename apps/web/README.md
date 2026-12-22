@@ -1,5 +1,7 @@
 # Web app
 
+> What to install, and how, on macOS, Linux and Windows: [What you need](../../README.md#what-you-need).
+
 Next.js (App Router, Cache Components, React Compiler), Tailwind CSS and shadcn/ui.
 
 - Server Components read the Weather API through a typed client generated from its OpenAPI

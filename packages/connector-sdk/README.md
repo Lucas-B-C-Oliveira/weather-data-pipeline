@@ -1,5 +1,7 @@
 # connector-sdk
 
+> What to install, and how, on macOS, Linux and Windows: [What you need](../../README.md#what-you-need).
+
 The reusable base of every connector. It knows HTTP, not any particular API: a connector adds the
 URLs, parameters, response validation and the mapping to its project's models.
 
