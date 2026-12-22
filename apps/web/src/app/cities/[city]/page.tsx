@@ -1,0 +1,215 @@
+import { ArrowLeftIcon } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { PageShell } from "@/components/page-shell";
+import { FreshnessBadge } from "@/components/weather/freshness-badge";
+import { HistoryChart, type HistoryPoint } from "@/components/weather/history-chart";
+import { QualityFlag } from "@/components/weather/quality-flag";
+import type { Reading } from "@/lib/api/client";
+import { flag, formatNumber, formatUtcTime } from "@/lib/format";
+import { thermalColor } from "@/lib/thermal";
+import { getCityHistory } from "@/lib/weather";
+
+type Props = PageProps<"/cities/[city]">;
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { city } = await params;
+  return { title: `${decodeURIComponent(city)} · Weather Pipeline` };
+}
+
+/** One city: its latest reading, how it moved over the last day, and every reading behind it. */
+export default function CityPage({ params }: Props) {
+  return (
+    <PageShell>
+      <Link
+        href="/"
+        className="-mb-8 inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ArrowLeftIcon className="size-4" aria-hidden />
+        All cities
+      </Link>
+      <Suspense fallback={<CitySkeleton />}>
+        <CityHistory params={params} />
+      </Suspense>
+    </PageShell>
+  );
+}
+
+async function CityHistory({ params }: Pick<Props, "params">) {
+  const city = decodeURIComponent((await params).city);
+  await connection();
+  const history = await getCityHistory(city);
+  if (history.length === 0) notFound();
+
+  const latest = history[0];
+  const since = Date.parse(latest.observed_at) - DAY;
+  const readings = history.filter((r) => Date.parse(r.observed_at) >= since);
+  const series = (value: (r: Reading) => number): HistoryPoint[] =>
+    readings.map((r) => ({
+      time: Date.parse(r.observed_at),
+      value: value(r),
+      observedAt: r.observed_at,
+      color: thermalColor(r.temperature_celsius),
+    }));
+
+  return (
+    <>
+      <section aria-labelledby="city-title" className="space-y-6">
+        <div className="space-y-3">
+          <h1
+            id="city-title"
+            className="font-display text-4xl leading-[1.05] font-semibold tracking-[-0.03em] sm:text-6xl"
+          >
+            <span aria-hidden className="mr-3">
+              {flag(latest.country_code)}
+            </span>
+            {latest.city}
+          </h1>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            <span className="tabular-nums">
+              {formatNumber(latest.latitude, 2)}, {formatNumber(latest.longitude, 2)}
+            </span>
+            <FreshnessBadge observedAt={latest.observed_at} />
+            <QualityFlag quality={latest.quality} />
+          </div>
+        </div>
+        <dl className="grid grid-cols-3 gap-4 sm:max-w-2xl">
+          <Stat
+            label="Temperature"
+            value={`${formatNumber(latest.temperature_celsius)} °C`}
+            detail={`${formatNumber(latest.temperature_fahrenheit)} °F`}
+            color={thermalColor(latest.temperature_celsius)}
+          />
+          <Stat label="Humidity" value={`${formatNumber(latest.humidity_percent, 0)}%`} />
+          <Stat
+            label="Wind"
+            value={`${formatNumber(latest.wind_speed_mps)} m/s`}
+            detail={`${formatNumber(latest.wind_speed_mph)} mph`}
+          />
+        </dl>
+      </section>
+
+      <section aria-labelledby="history-title" className="space-y-5">
+        <div className="space-y-1">
+          <h2 id="history-title" className="font-display text-2xl font-semibold tracking-tight">
+            Last 24 hours
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {readings.length === 1
+              ? "One reading so far. Collect this city again later to see it change."
+              : `${readings.length} readings, one per 15-minute window collected.`}
+          </p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-3">
+          <HistoryChart
+            title="Temperature"
+            unit=" °C"
+            minSpan={2}
+            points={series((r) => r.temperature_celsius)}
+          />
+          <HistoryChart
+            title="Humidity"
+            unit="%"
+            fractionDigits={0}
+            minSpan={10}
+            points={series((r) => r.humidity_percent)}
+          />
+          <HistoryChart
+            title="Wind"
+            unit=" m/s"
+            minSpan={2}
+            points={series((r) => r.wind_speed_mps)}
+          />
+        </div>
+      </section>
+
+      <section aria-labelledby="readings-title" className="space-y-5">
+        <h2 id="readings-title" className="font-display text-2xl font-semibold tracking-tight">
+          Readings
+        </h2>
+        <table className="w-full border-separate border-spacing-0 text-sm tabular-nums">
+          <caption className="sr-only">Every reading of {latest.city}, newest first</caption>
+          <thead className="text-muted-foreground">
+            <tr>
+              <th scope="col" className="pb-3 text-left font-normal">
+                Observed
+              </th>
+              <th scope="col" className="pr-4 pb-3 text-right font-normal">
+                Temperature
+              </th>
+              <th scope="col" className="pr-4 pb-3 text-right font-normal">
+                Humidity
+              </th>
+              <th scope="col" className="pb-3 text-right font-normal">
+                Wind
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {readings.map((r) => (
+              <tr key={r.observed_at}>
+                <td className="border-t border-border py-3 pr-4 whitespace-nowrap">
+                  {formatUtcTime(r.observed_at)}
+                  <QualityFlag quality={r.quality} />
+                </td>
+                <td className="border-t border-border py-3 pr-4 text-right whitespace-nowrap">
+                  {formatNumber(r.temperature_celsius)} °C
+                  <span className="ml-2 hidden text-muted-foreground/70 sm:inline">
+                    {formatNumber(r.temperature_fahrenheit)} °F
+                  </span>
+                </td>
+                <td className="border-t border-border py-3 pr-4 text-right">
+                  {formatNumber(r.humidity_percent, 0)}%
+                </td>
+                <td className="border-t border-border py-3 text-right whitespace-nowrap">
+                  {formatNumber(r.wind_speed_mps)} m/s
+                  <span className="ml-2 hidden text-muted-foreground/70 sm:inline">
+                    {formatNumber(r.wind_speed_mph)} mph
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  detail,
+  color,
+}: {
+  label: string;
+  value: string;
+  detail?: string;
+  color?: string;
+}) {
+  return (
+    <div className="space-y-1 border-l-2 pl-3" style={color ? { borderColor: color } : undefined}>
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="font-display text-2xl font-semibold tabular-nums sm:text-3xl">{value}</dd>
+      {detail && <dd className="text-sm text-muted-foreground tabular-nums">{detail}</dd>}
+    </div>
+  );
+}
+
+function CitySkeleton() {
+  return (
+    <div className="space-y-10" aria-hidden>
+      <div className="h-16 w-72 animate-pulse rounded-lg bg-muted" />
+      <div className="grid gap-4 md:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="h-44 animate-pulse rounded-xl bg-muted/60" />
+        ))}
+      </div>
+    </div>
+  );
+}

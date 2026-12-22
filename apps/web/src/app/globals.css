@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* `light:` styles apply when the reader picked the light theme (see src/lib/theme.ts). */
+@custom-variant light (&:where(.light, .light *));
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -36,10 +39,12 @@
 }
 
 /*
- * One theme, dark: a night sky, not a grey. Colour carries data (the thermal scale in
- * src/lib/thermal.ts); the interface around it stays quiet.
+ * Dark first: a night sky, not a grey. Colour carries data (the thermal scale in
+ * src/lib/thermal.ts); the interface around it stays quiet. The light theme is the same page by
+ * day: paper instead of night, ink instead of starlight, status colours deep enough to read.
  */
 :root {
+  color-scheme: dark;
   --night: #0c1020;
   --surface: #131a2e;
   --line: #232c45;
@@ -69,6 +74,26 @@
   --status-succeeded: #a8e6b5;
   --status-partial: #ffc766;
   --status-failed: #ff7a59;
+}
+
+:root.light {
+  color-scheme: light;
+  --night: #f6f7fb;
+  --surface: #ffffff;
+  --line: #e2e6ef;
+  --ink: #0c1020;
+  --dust: #5d6680;
+
+  --secondary: #eceff6;
+  --muted: #eceff6;
+  --accent: #eceff6;
+  --input: #d5dbe8;
+  --ring: #4b5b86;
+  --destructive: #d9481f;
+
+  --status-succeeded: #1f9d55;
+  --status-partial: #b86e00;
+  --status-failed: #d9481f;
 }
 
 @layer base {

@@ -2,7 +2,7 @@
 
 import { XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type KeyboardEvent, useActionState, useEffect, useState } from "react";
+import { type KeyboardEvent, useActionState, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { type CollectState, collectWeather } from "@/app/actions";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,10 @@ export function CollectForm() {
   const [cities, setCities] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const router = useRouter();
+  // Set while the submit button is being pressed. Turning the draft into a chip on that blur would
+  // grow the field, once chips wrap to a new line, and move the button away before the click
+  // lands; the draft is submitted as it is instead.
+  const pressingSubmit = useRef(false);
 
   useEffect(() => {
     announce(state);
@@ -82,14 +86,24 @@ export function CollectForm() {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
-            onBlur={addDraft}
+            onBlur={() => {
+              if (!pressingSubmit.current) addDraft();
+              pressingSubmit.current = false;
+            }}
             placeholder={cities.length ? "Add another city" : "Lisbon, Buenos Aires, Nairobi…"}
             autoComplete="off"
             maxLength={100}
             className="min-w-40 flex-1 bg-transparent py-1 text-base outline-none placeholder:text-muted-foreground/70"
           />
         </label>
-        <Button type="submit" disabled={pending} className="h-12 rounded-xl px-5 text-base">
+        <Button
+          type="submit"
+          disabled={pending}
+          onPointerDown={() => {
+            pressingSubmit.current = true;
+          }}
+          className="h-12 rounded-xl px-5 text-base"
+        >
           {pending ? "Collecting…" : "Collect weather"}
         </Button>
       </div>

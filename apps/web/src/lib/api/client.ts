@@ -17,6 +17,7 @@ export const api = createClient<paths>({
 
 export type RankedReading = components["schemas"]["RankedReading"];
 export type Run = components["schemas"]["Run"];
+export type Reading = components["schemas"]["Reading"];
 export type Metric = components["schemas"]["Metric"];
 export type Order = components["schemas"]["Order"];
 export type Problem = components["schemas"]["Problem"];

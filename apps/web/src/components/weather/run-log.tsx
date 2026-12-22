@@ -1,6 +1,8 @@
+import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
 import type { Run } from "@/lib/api/client";
-import { formatDuration } from "@/lib/format";
+import { formatDuration, formatUtcTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getRecentRuns } from "@/lib/weather";
 
@@ -10,8 +12,12 @@ const STATUS: Record<Run["status"], { label: string; dot: string }> = {
   failed: { label: "Failed", dot: "bg-status-failed" },
 };
 
-/** The latest collections: when they ran, what they brought back and what went wrong. */
+/**
+ * The latest collections, each one an audit record: open it to see every city it asked for, what
+ * came back and why anything failed.
+ */
 export async function RunLog() {
+  await connection();
   const runs = await getRecentRuns();
 
   return (
@@ -22,7 +28,7 @@ export async function RunLog() {
       {runs.length === 0 ? (
         <p className="text-muted-foreground">Each collection shows up here with its outcome.</p>
       ) : (
-        <ol className="space-y-px">
+        <ol>
           {runs.map((run) => (
             <RunItem key={run.id} run={run} />
           ))}
@@ -34,40 +40,68 @@ export async function RunLog() {
 
 function RunItem({ run }: { run: Run }) {
   const status = STATUS[run.status];
+  const failures = new Map(run.failures.map((f) => [f.city, f.reason]));
+
   return (
-    <li className="border-t border-border py-3.5 text-sm">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="flex items-center gap-2 font-medium">
-          <span aria-hidden className={cn("size-2 rounded-full", status.dot)} />
-          {status.label}
-        </span>
-        <span className="text-muted-foreground">
-          <TimeAgo iso={run.started_at} />
-        </span>
-      </div>
-      <p className="mt-1 pl-4 text-pretty">{summarizeCities(run.requested_cities)}</p>
-      <p className="mt-0.5 pl-4 text-muted-foreground tabular-nums">
-        {run.readings_collected} of {run.requested_cities.length} collected in{" "}
-        {formatDuration(run.duration_ms)}
-      </p>
-      {run.failures.length > 0 && (
-        <ul className="mt-2 space-y-1 pl-4">
-          {run.failures.map((failure) => (
-            <li key={failure.city} className="text-muted-foreground">
-              <span className="text-foreground">{failure.city}</span>: {failure.reason}
-            </li>
-          ))}
-        </ul>
-      )}
+    <li className="border-t border-border text-sm">
+      {/* Opens by itself when something failed: that is what a reader looks for first. */}
+      <details className="group py-3.5" open={run.failures.length > 0}>
+        <summary className="cursor-pointer list-none rounded-md outline-ring focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="flex items-center gap-2 font-medium">
+              <span aria-hidden className={cn("size-2 rounded-full", status.dot)} />
+              {status.label}
+            </span>
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <TimeAgo iso={run.started_at} />
+              <ChevronRightIcon
+                aria-hidden
+                className="size-3.5 transition-transform group-open:rotate-90"
+              />
+            </span>
+          </div>
+          <p className="mt-0.5 pl-4 text-muted-foreground tabular-nums">
+            {run.readings_collected} of {run.requested_cities.length}{" "}
+            {run.requested_cities.length === 1 ? "city" : "cities"} in{" "}
+            {formatDuration(run.duration_ms)}
+          </p>
+        </summary>
+
+        <div className="mt-3 space-y-3 pl-4">
+          <ul className="space-y-1.5">
+            {run.requested_cities.map((city) => {
+              const reason = failures.get(city);
+              return (
+                <li key={city} className="flex gap-2">
+                  {reason ? (
+                    <XIcon className="mt-0.5 size-3.5 shrink-0 text-status-failed" aria-hidden />
+                  ) : (
+                    <CheckIcon
+                      className="mt-0.5 size-3.5 shrink-0 text-status-succeeded"
+                      aria-hidden
+                    />
+                  )}
+                  <span>
+                    <span className="sr-only">{reason ? "Failed: " : "Collected: "}</span>
+                    {city}
+                    {reason && <span className="block text-muted-foreground">{reason}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <dt>Started</dt>
+            <dd className="tabular-nums">{formatUtcTime(run.started_at)}</dd>
+            <dt>Run</dt>
+            <dd className="truncate font-mono" title={run.id}>
+              {run.id}
+            </dd>
+          </dl>
+        </div>
+      </details>
     </li>
   );
-}
-
-/** "Lisbon, Tokyo" or "New York, Tokyo, London and 7 more". */
-function summarizeCities(cities: string[]): string {
-  const SHOWN = 3;
-  if (cities.length <= SHOWN) return cities.join(", ");
-  return `${cities.slice(0, SHOWN).join(", ")} and ${cities.length - SHOWN} more`;
 }
 
 export function RunLogSkeleton() {

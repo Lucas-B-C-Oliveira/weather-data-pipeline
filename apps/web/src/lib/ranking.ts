@@ -5,6 +5,8 @@ type MetricView = {
   label: string;
   value: (reading: RankedReading) => number;
   unit: string;
+  /** What each order means for this metric: "Warmest first", not "Highest first". */
+  orders: Record<Order, string>;
 };
 
 export const METRICS: Record<Metric, MetricView> = {
@@ -12,16 +14,19 @@ export const METRICS: Record<Metric, MetricView> = {
     label: "Temperature",
     value: (r) => r.temperature_celsius,
     unit: "°C",
+    orders: { desc: "Warmest", asc: "Coldest" },
   },
   humidity: {
     label: "Humidity",
     value: (r) => r.humidity_percent,
     unit: "%",
+    orders: { desc: "Most humid", asc: "Driest" },
   },
   wind_speed: {
     label: "Wind",
     value: (r) => r.wind_speed_mps,
     unit: "m/s",
+    orders: { desc: "Windiest", asc: "Calmest" },
   },
 };
 
@@ -51,6 +56,11 @@ export function parseCollected(
 
 export function rankingHref({ sort, order }: Ranking): string {
   return `/?${new URLSearchParams({ sort, order })}`;
+}
+
+/** The page of one city: its history. */
+export function cityHref(city: string): `/cities/${string}` {
+  return `/cities/${encodeURIComponent(city)}`;
 }
 
 /**

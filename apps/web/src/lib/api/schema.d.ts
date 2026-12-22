@@ -201,6 +201,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ChartTheme
+         * @description The page the chart sits on: dark (the default) or light.
+         * @enum {string}
+         */
+        ChartTheme: "dark" | "light";
         /** CityFailure */
         CityFailure: {
             /**
@@ -786,6 +792,8 @@ export interface operations {
     render_weather_chart: {
         parameters: {
             query?: {
+                /** @description The page the chart sits on: `dark` or `light` colours around the bars. */
+                theme?: components["schemas"]["ChartTheme"];
                 /** @description `desc` puts the highest value first, `asc` the lowest. */
                 order?: components["schemas"]["Order"];
                 /** @description Keep only the first N cities after ranking. */

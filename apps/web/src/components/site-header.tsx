@@ -1,3 +1,4 @@
+import { ThemeToggle } from "@/components/theme-toggle";
 import { thermalColor } from "@/lib/thermal";
 
 const MARK_STOPS = [-10, 5, 15, 25, 35];
@@ -17,13 +18,14 @@ export function SiteHeader() {
         </span>
         Weather Pipeline
       </a>
-      <nav className="text-sm">
+      <nav className="flex items-center gap-1 text-sm">
         <a
           href="/api-docs"
           className="rounded-lg px-3 py-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
         >
           API reference
         </a>
+        <ThemeToggle />
       </nav>
     </header>
   );

@@ -1,8 +1,11 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh, updateTag } from "next/cache";
+import { cookies } from "next/headers";
 import { z } from "zod";
 import { api, type Run } from "@/lib/api/client";
+import { parseUnitSystem, UNIT_COOKIE } from "@/lib/units";
+import { WEATHER_TAG } from "@/lib/weather";
 
 const MAX_CITIES = 25;
 
@@ -17,7 +20,7 @@ export type CollectState =
 
 /**
  * Collects the current weather of the named cities (or of the 10 predefined ones when none is
- * named), then re-renders the page with the new readings.
+ * named), then expires the cached readings, so the page re-renders with the new ones.
  */
 export async function collectWeather(
   _previous: CollectState,
@@ -40,7 +43,7 @@ export async function collectWeather(
         message: error?.detail ?? "The Weather API rejected the request.",
       };
     }
-    refresh();
+    updateTag(WEATHER_TAG);
     return { status: "collected", run: data };
   } catch {
     return {
@@ -48,4 +51,17 @@ export async function collectWeather(
       message: "The Weather API is not answering. Is it running?",
     };
   }
+}
+
+const YEAR_IN_SECONDS = 60 * 60 * 24 * 365;
+
+/** Remembers which units the summary speaks in (°C and m/s, or °F and mph). */
+export async function setUnits(formData: FormData): Promise<void> {
+  const units = parseUnitSystem(formData.get("units")?.toString());
+  (await cookies()).set(UNIT_COOKIE, units, {
+    path: "/",
+    maxAge: YEAR_IN_SECONDS,
+    sameSite: "lax",
+  });
+  refresh();
 }

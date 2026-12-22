@@ -1,11 +1,13 @@
-import { DownloadIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, DownloadIcon } from "lucide-react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { ScrollIntoView } from "@/components/scroll-into-view";
 import { ChartFigure } from "@/components/weather/chart-figure";
+import { FreshnessBadge } from "@/components/weather/freshness-badge";
 import { QualityFlag } from "@/components/weather/quality-flag";
-import type { Metric } from "@/lib/api/client";
-import { flag, formatNumber, formatUtcTime } from "@/lib/format";
-import { barLengths, METRICS, type Ranking, rankingHref } from "@/lib/ranking";
+import type { Metric, Order, RankedReading } from "@/lib/api/client";
+import { flag, formatNumber } from "@/lib/format";
+import { barLengths, cityHref, METRICS, type Ranking, rankingHref } from "@/lib/ranking";
 import { thermalColor } from "@/lib/thermal";
 import { cn } from "@/lib/utils";
 import { getWeather } from "@/lib/weather";
@@ -13,6 +15,8 @@ import { getWeather } from "@/lib/weather";
 /**
  * Cities ranked by one metric. Bar length is the metric; bar colour is always the temperature,
  * so every row reads on two scales at once.
+ *
+ * On a phone only the ranked metric keeps its column; the other two move under the city's name.
  */
 export async function RankingTable({
   ranking,
@@ -22,10 +26,12 @@ export async function RankingTable({
   /** Cities of the collection that just ran, lower-cased: they are highlighted. */
   collected: Set<string>;
 }) {
+  await connection();
   const readings = await getWeather(ranking);
   const firstCollected = readings.find((r) => collected.has(r.city.toLowerCase()))?.city;
   const metric = METRICS[ranking.sort];
   const lengths = barLengths(readings.map(metric.value));
+  const others = (Object.keys(METRICS) as Metric[]).filter((m) => m !== ranking.sort);
 
   return (
     <section aria-labelledby="ranking-title" className="space-y-5">
@@ -41,59 +47,78 @@ export async function RankingTable({
           Cities appear here after the first collection.
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-separate border-spacing-0 text-sm tabular-nums">
-            <caption className="sr-only">
-              Cities by {metric.label.toLowerCase()},{" "}
-              {ranking.order === "desc" ? "highest" : "lowest"} first
-            </caption>
-            <thead className="text-left text-muted-foreground">
-              <tr>
-                <th scope="col" className="w-10 pb-3 font-normal">
-                  <span className="sr-only">Rank</span>
-                </th>
-                <th scope="col" className="pb-3 font-normal">
-                  City
-                </th>
-                <th scope="col" className="hidden pb-3 font-normal sm:table-cell">
-                  <span className="sr-only">{metric.label} bar</span>
-                </th>
-                <Th active={ranking.sort === "temperature"}>Temperature</Th>
-                <Th active={ranking.sort === "humidity"}>Humidity</Th>
-                <Th active={ranking.sort === "wind_speed"}>Wind</Th>
+        <table className="w-full border-separate border-spacing-0 text-sm tabular-nums">
+          <caption className="sr-only">
+            Cities by {metric.label.toLowerCase()}, {metric.orders[ranking.order].toLowerCase()}{" "}
+            first
+          </caption>
+          <thead className="text-left text-muted-foreground">
+            <tr>
+              <th scope="col" className="w-8 pb-3 font-normal">
+                <span className="sr-only">Rank</span>
+              </th>
+              <th scope="col" className="pb-3 font-normal">
+                City
+              </th>
+              <th scope="col" className="hidden pb-3 font-normal sm:table-cell">
+                <span className="sr-only">{metric.label} bar</span>
+              </th>
+              {(Object.keys(METRICS) as Metric[]).map((m) => (
                 <th
+                  key={m}
                   scope="col"
-                  className="hidden pb-3 text-right font-normal whitespace-nowrap lg:table-cell"
+                  className={cn(
+                    "pr-4 pb-3 text-right font-normal last:pr-0",
+                    m === ranking.sort ? "text-foreground" : "hidden sm:table-cell",
+                  )}
                 >
-                  Observed
+                  {METRICS[m].label}
                 </th>
-              </tr>
-            </thead>
-            <tbody>
-              {readings.map((reading, index) => (
+              ))}
+              <th
+                scope="col"
+                className="hidden pb-3 text-right font-normal whitespace-nowrap lg:table-cell"
+              >
+                Updated
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {readings.map((reading, index) => {
+              const justCollected = collected.has(reading.city.toLowerCase());
+              return (
                 <tr
                   key={reading.city}
                   className={cn(
                     "transition-colors duration-700",
-                    collected.has(reading.city.toLowerCase()) && "bg-secondary/70",
+                    justCollected && "bg-secondary/70",
                   )}
                 >
                   <Td className="text-muted-foreground">{reading.rank}</Td>
-                  <Td className="font-medium whitespace-nowrap">
-                    <span aria-hidden className="mr-2">
-                      {flag(reading.country_code)}
-                    </span>
-                    {reading.city}
-                    <QualityFlag quality={reading.quality} />
-                    {collected.has(reading.city.toLowerCase()) && (
-                      <span className="ml-2 text-xs font-normal text-status-succeeded">
-                        Just collected
-                      </span>
-                    )}
-
+                  <Td>
+                    <div className="flex flex-wrap items-center gap-x-2 font-medium">
+                      <Link
+                        href={cityHref(reading.city)}
+                        className="whitespace-nowrap underline-offset-4 hover:underline focus-visible:underline"
+                      >
+                        <span aria-hidden className="mr-2">
+                          {flag(reading.country_code)}
+                        </span>
+                        {reading.city}
+                      </Link>
+                      <QualityFlag quality={reading.quality} />
+                      {justCollected && (
+                        <span className="text-xs font-normal text-status-succeeded">
+                          Just collected
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground sm:hidden">
+                      {others.map((m) => primaryValue(reading, m)).join(" · ")}
+                    </p>
                     {reading.city === firstCollected && <ScrollIntoView />}
                   </Td>
-                  <Td className="hidden w-[32%] sm:table-cell">
+                  <Td className="hidden w-[30%] sm:table-cell">
                     <div
                       className="bar-grow h-2 rounded-full"
                       style={{
@@ -103,64 +128,104 @@ export async function RankingTable({
                       }}
                     />
                   </Td>
-                  <Value
-                    active={ranking.sort === "temperature"}
-                    primary={`${formatNumber(reading.temperature_celsius)} °C`}
-                    secondary={`${formatNumber(reading.temperature_fahrenheit)} °F`}
-                  />
-                  <Value
-                    active={ranking.sort === "humidity"}
-                    primary={`${formatNumber(reading.humidity_percent, 0)}%`}
-                  />
-                  <Value
-                    active={ranking.sort === "wind_speed"}
-                    primary={`${formatNumber(reading.wind_speed_mps)} m/s`}
-                    secondary={`${formatNumber(reading.wind_speed_mph)} mph`}
-                  />
+                  {(Object.keys(METRICS) as Metric[]).map((m) => (
+                    <Td
+                      key={m}
+                      className={cn(
+                        "text-right whitespace-nowrap",
+                        m !== ranking.sort && "hidden sm:table-cell",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          m === ranking.sort
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {primaryValue(reading, m)}
+                      </span>
+                      {secondaryValue(reading, m) && (
+                        <span className="ml-2 hidden text-muted-foreground/70 md:inline">
+                          {secondaryValue(reading, m)}
+                        </span>
+                      )}
+                    </Td>
+                  ))}
                   <Td className="hidden text-right whitespace-nowrap text-muted-foreground lg:table-cell">
-                    <time dateTime={reading.observed_at}>{formatUtcTime(reading.observed_at)}</time>
+                    <FreshnessBadge observedAt={reading.observed_at} />
                   </Td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              );
+            })}
+          </tbody>
+        </table>
       )}
       {readings.length > 0 && <ChartFigure ranking={ranking} readings={readings} />}
     </section>
   );
 }
 
+/** The metric in its main unit: "31.7 °C", "65%", "3.3 m/s". */
+function primaryValue(reading: RankedReading, metric: Metric): string {
+  switch (metric) {
+    case "temperature":
+      return `${formatNumber(reading.temperature_celsius)} °C`;
+    case "humidity":
+      return `${formatNumber(reading.humidity_percent, 0)}%`;
+    case "wind_speed":
+      return `${formatNumber(reading.wind_speed_mps)} m/s`;
+  }
+}
+
+/** The same value in imperial units, where it has one. */
+function secondaryValue(reading: RankedReading, metric: Metric): string | null {
+  switch (metric) {
+    case "temperature":
+      return `${formatNumber(reading.temperature_fahrenheit)} °F`;
+    case "wind_speed":
+      return `${formatNumber(reading.wind_speed_mph)} mph`;
+    case "humidity":
+      return null;
+  }
+}
+
+const ORDER_ICONS: Record<Order, typeof ArrowDownIcon> = {
+  desc: ArrowDownIcon,
+  asc: ArrowUpIcon,
+};
+
+/** Two segmented controls, metric and order, so the selected option reads as a state. */
 function RankingControls({ ranking }: { ranking: Ranking }) {
-  const flipped = {
-    ...ranking,
-    order: ranking.order === "desc" ? "asc" : "desc",
-  } as const;
+  const metric = METRICS[ranking.sort];
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <nav aria-label="Rank by" className="flex rounded-lg bg-secondary p-1">
+      <Segmented label="Rank by">
         {(Object.keys(METRICS) as Metric[]).map((sort) => (
-          <Link
+          <SegmentLink
             key={sort}
             href={rankingHref({ ...ranking, sort })}
-            scroll={false}
-            aria-current={sort === ranking.sort ? "page" : undefined}
-            className={cn(
-              "rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground",
-              "aria-[current=page]:bg-background aria-[current=page]:text-foreground",
-            )}
+            current={sort === ranking.sort}
           >
             {METRICS[sort].label}
-          </Link>
+          </SegmentLink>
         ))}
-      </nav>
-      <Link
-        href={rankingHref(flipped)}
-        scroll={false}
-        className="rounded-lg px-3 py-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-      >
-        {ranking.order === "desc" ? "Highest first" : "Lowest first"}
-      </Link>
+      </Segmented>
+      <Segmented label="Order">
+        {(["desc", "asc"] as const).map((order) => {
+          const Icon = ORDER_ICONS[order];
+          return (
+            <SegmentLink
+              key={order}
+              href={rankingHref({ ...ranking, order })}
+              current={order === ranking.order}
+            >
+              <Icon className="size-3.5" aria-hidden />
+              {metric.orders[order]}
+            </SegmentLink>
+          );
+        })}
+      </Segmented>
       <a
         href={`/weather.csv?${new URLSearchParams({ sort_by: ranking.sort, order: ranking.order })}`}
         download
@@ -173,38 +238,48 @@ function RankingControls({ ranking }: { ranking: Ranking }) {
   );
 }
 
-function Th({ active, children }: { active: boolean; children: React.ReactNode }) {
+function Segmented({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <th scope="col" className={cn("pr-4 pb-3 text-right font-normal", active && "text-foreground")}>
+    <nav aria-label={label} className="flex rounded-lg bg-secondary p-1">
       {children}
-    </th>
+    </nav>
+  );
+}
+
+function SegmentLink({
+  href,
+  current,
+  children,
+}: {
+  href: string;
+  current: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      scroll={false}
+      aria-current={current ? "page" : undefined}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
+        "aria-[current=page]:bg-background aria-[current=page]:text-foreground aria-[current=page]:shadow-sm",
+      )}
+    >
+      {children}
+    </Link>
   );
 }
 
 function Td({ className, children }: { className?: string; children?: React.ReactNode }) {
   return (
-    <td className={cn("border-t border-border py-3.5 pr-4 last:pr-0", className)}>{children}</td>
-  );
-}
-
-function Value({
-  active,
-  primary,
-  secondary,
-}: {
-  active: boolean;
-  primary: string;
-  secondary?: string;
-}) {
-  return (
-    <Td className="text-right whitespace-nowrap">
-      <span className={cn(active ? "font-medium text-foreground" : "text-muted-foreground")}>
-        {primary}
-      </span>
-      {secondary && (
-        <span className="ml-2 hidden text-muted-foreground/70 md:inline">{secondary}</span>
+    <td
+      className={cn(
+        "border-t border-border py-3.5 pr-4 align-top last:pr-0 sm:align-middle",
+        className,
       )}
-    </Td>
+    >
+      {children}
+    </td>
   );
 }
 

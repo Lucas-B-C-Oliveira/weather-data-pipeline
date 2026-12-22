@@ -1,8 +1,24 @@
 import "server-only";
-import { connection } from "next/server";
-import { api, type RankedReading, type Run } from "@/lib/api/client";
+import { cacheLife, cacheTag } from "next/cache";
+import { api, type RankedReading, type Reading, type Run } from "@/lib/api/client";
 import { env } from "@/lib/env";
 import type { Ranking } from "@/lib/ranking";
+
+/**
+ * Every read of the Weather API is cached on this server (`"use cache"`), under one tag.
+ *
+ * - A collection made from this app expires the tag at once (`updateTag` in `app/actions.ts`), so
+ *   the page shows the new readings straight away.
+ * - A collection made elsewhere (curl, the API reference) shows up within a minute.
+ *
+ * Weather only changes when someone collects, so most page views cost the API nothing.
+ *
+ * Callers render at request time (`await connection()`): the API is not there while the app is
+ * built, so nothing may be fetched during prerendering.
+ */
+export const WEATHER_TAG = "weather";
+
+const WEATHER_CACHE = { stale: 30, revalidate: 60, expire: 600 };
 
 /** The API could not be reached or answered with an error. `error.tsx` shows it. */
 export class ApiUnavailableError extends Error {
@@ -12,8 +28,6 @@ export class ApiUnavailableError extends Error {
 }
 
 async function request<T>(call: () => Promise<{ data?: T; error?: unknown }>): Promise<T> {
-  // Weather changes between requests: never bake it into the prerendered page.
-  await connection();
   try {
     const { data, error } = await call();
     if (data === undefined) throw new ApiUnavailableError(error);
@@ -23,11 +37,29 @@ async function request<T>(call: () => Promise<{ data?: T; error?: unknown }>): P
   }
 }
 
-export function getWeather({ sort, order }: Ranking): Promise<RankedReading[]> {
+export async function getWeather({ sort, order }: Ranking): Promise<RankedReading[]> {
+  "use cache";
+  cacheTag(WEATHER_TAG);
+  cacheLife(WEATHER_CACHE);
   return request(() => api.GET("/v1/weather", { params: { query: { sort_by: sort, order } } }));
 }
 
 export async function getRecentRuns(limit = 6): Promise<Run[]> {
+  "use cache";
+  cacheTag(WEATHER_TAG);
+  cacheLife(WEATHER_CACHE);
   const page = await request(() => api.GET("/v1/runs", { params: { query: { limit } } }));
+  return page.items;
+}
+
+/** The last day of readings of one city (one per 15-minute window), newest first. */
+export async function getCityHistory(city: string): Promise<Reading[]> {
+  "use cache";
+  cacheTag(WEATHER_TAG);
+  cacheLife(WEATHER_CACHE);
+  const ONE_DAY_OF_WINDOWS = 96;
+  const page = await request(() =>
+    api.GET("/v1/readings", { params: { query: { city, limit: ONE_DAY_OF_WINDOWS } } }),
+  );
   return page.items;
 }

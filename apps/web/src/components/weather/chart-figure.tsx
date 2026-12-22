@@ -1,10 +1,15 @@
 import { DownloadIcon } from "lucide-react";
 import type { RankedReading } from "@/lib/api/client";
 import { METRICS, type Ranking } from "@/lib/ranking";
+import type { Theme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 
 /**
  * The chart the API renders with matplotlib, for the ranking on screen. Its URL carries a version
  * of the data, so the browser fetches a new image whenever a collection changes the numbers.
+ *
+ * The API draws it for a dark or a light page. Both versions are in the markup and CSS shows the
+ * one of the current theme; the hidden one is lazy, so the browser does not fetch it.
  */
 export function ChartFigure({
   ranking,
@@ -14,8 +19,13 @@ export function ChartFigure({
   readings: RankedReading[];
 }) {
   const metric = METRICS[ranking.sort];
-  const params = new URLSearchParams({ order: ranking.order, v: dataVersion(readings) });
-  const chartUrl = (format: "png" | "svg") => `/charts/${ranking.sort}.${format}?${params}`;
+  const chartUrl = (format: "png" | "svg", theme: Theme) =>
+    `/charts/${ranking.sort}.${format}?${new URLSearchParams({
+      order: ranking.order,
+      theme,
+      v: dataVersion(readings),
+    })}`;
+  const onlyIn = (theme: Theme) => (theme === "dark" ? "light:hidden" : "hidden light:flex");
 
   return (
     <figure className="space-y-3">
@@ -23,28 +33,40 @@ export function ChartFigure({
         <figcaption className="text-sm text-muted-foreground">
           {metric.label} by city, drawn by the API with matplotlib.
         </figcaption>
-        <div className="flex gap-1">
-          {(["png", "svg"] as const).map((format) => (
-            <a
-              key={format}
-              href={chartUrl(format)}
-              download
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted-foreground uppercase transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              <DownloadIcon className="size-4" aria-hidden />
-              {format}
-            </a>
-          ))}
-        </div>
+        {(["dark", "light"] as const).map((theme) => (
+          <div key={theme} className={cn("flex gap-1", onlyIn(theme))}>
+            {(["png", "svg"] as const).map((format) => (
+              <a
+                key={format}
+                href={chartUrl(format, theme)}
+                download
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted-foreground uppercase transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <DownloadIcon className="size-4" aria-hidden />
+                {format}
+              </a>
+            ))}
+          </div>
+        ))}
       </div>
-      {/* biome-ignore lint/performance/noImgElement: a chart drawn by the API, not an asset to optimize */}
-      <img
-        src={chartUrl("svg")}
-        alt={`Bar chart of ${metric.label.toLowerCase()} for ${readings.length} cities`}
-        width={1200}
-        height={Math.round((1.4 + 0.42 * readings.length) * 150)}
-        className="h-auto w-full rounded-xl border border-border"
-      />
+      {/* On a phone the chart keeps a readable width and scrolls sideways. */}
+      <div className="overflow-x-auto rounded-xl border border-border">
+        {(["dark", "light"] as const).map((theme) => (
+          // biome-ignore lint/performance/noImgElement: a chart drawn by the API, not an asset to optimize
+          <img
+            key={theme}
+            src={chartUrl("svg", theme)}
+            alt={`Bar chart of ${metric.label.toLowerCase()} for ${readings.length} cities`}
+            width={1200}
+            height={Math.round((1.4 + 0.42 * readings.length) * 150)}
+            loading={theme === "light" ? "lazy" : undefined}
+            className={cn(
+              "h-auto w-full min-w-[36rem]",
+              theme === "dark" ? "light:hidden" : "hidden light:block",
+            )}
+          />
+        ))}
+      </div>
     </figure>
   );
 }

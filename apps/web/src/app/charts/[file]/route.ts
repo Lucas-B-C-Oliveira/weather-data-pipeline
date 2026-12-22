@@ -19,6 +19,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
   const url = new URL(`/v1/weather/charts/${metric}.${format}`, env.API_URL);
   const order = request.nextUrl.searchParams.get("order");
   if (order === "asc" || order === "desc") url.searchParams.set("order", order);
+  const theme = request.nextUrl.searchParams.get("theme");
+  if (theme === "dark" || theme === "light") url.searchParams.set("theme", theme);
 
   const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
   if (!upstream?.ok) {

@@ -108,11 +108,13 @@ flowchart LR
 - **Script** (`uv run weather`): collect → process → export, straight to `weather_data.csv`.
 - **API**: `POST /v1/runs` collects and stores; every read ranks the stored readings with pandas,
   and returns them as JSON, CSV or a chart.
+- **Web app**: not a step of the pipeline but its consumer, downstream. It reads only the API, and
+  starts collections, like the "Sync now" button of a data platform.
 
 | Workspace | What it is |
 |---|---|
 | [`apps/api`](apps/api) | The exercise's script, the pipeline and the REST API. Details in [its README](apps/api/README.md) |
-| [`apps/web`](apps/web) | Ranks the cities, collects new ones and shows the charts. It only talks to the API |
+| [`apps/web`](apps/web) | Ranks the cities, collects new ones, shows each city's history and every collection. It only talks to the API ([below](#the-web-app)) |
 | [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
 | [`packages/connector-open-meteo`](packages/connector-open-meteo) | The Open-Meteo connector. It knows Open-Meteo, not this project |
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file (below) |
@@ -246,8 +248,20 @@ flowchart LR
 
 Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
 
-The web app reads only this API, whose responses follow its OpenAPI contract, with TypeScript types
-generated from it. It shows each failed city and its reason, and a clear page when the API is down.
+## The web app
+
+It reads only the API, with TypeScript types generated from its OpenAPI contract, and shows a clear
+page when the API is down.
+
+| What it shows | How |
+|---|---|
+| **The moment, in one sentence** | The warmest, coldest, most humid and windiest city. A °C/°F toggle changes this summary only; the ranking always shows both units |
+| **The ranking** | By temperature, humidity or wind, either order; each city's bar in the colour of its temperature. Suspect readings are marked, with the reason |
+| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), then ageing, then stale after 3 hours, time to collect again |
+| **Collections, as audit records** | Open one to see each city it asked for, what came back and why anything failed |
+| **A page per city** | The last 24 hours as charts, and every reading behind them |
+| **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
+| **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the matplotlib chart for either theme (`?theme=light`) |
 
 ## Using the API
 
@@ -286,7 +300,7 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 | `GET /v1/runs`, `GET /v1/runs/{id}` | Past collections: status, cities, failures and why |
 | `GET /v1/weather` | Latest reading of each city, ranked (`sort_by`, `order`, `limit`, `city`) |
 | `GET /v1/weather.csv` | The same ranking as `weather_data.csv` |
-| `GET /v1/weather/charts/{metric}.{png,svg}` | Chart of `temperature`, `humidity` or `wind_speed` |
+| `GET /v1/weather/charts/{metric}.{png,svg}` | Chart of `temperature`, `humidity` or `wind_speed`, for a dark or light page (`theme`) |
 | `GET /v1/readings` | Every stored reading, newest first, paginated |
 | `GET /v1/cities`, `GET /v1/locations?name=` | The predefined cities; any city's coordinates |
 | `GET /health` | API and database readiness |
