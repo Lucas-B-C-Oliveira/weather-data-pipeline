@@ -59,7 +59,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             repository.create_schema()
             app.state.repository = repository
             app.state.geocoder = geocoder
-            app.state.collector = WeatherCollector(OpenMeteoWeatherProvider(http_client), geocoder)
+            app.state.collector = WeatherCollector(
+                OpenMeteoWeatherProvider(http_client),
+                geocoder,
+                known_cities=repository.known_cities,
+            )
             yield
 
     app = FastAPI(

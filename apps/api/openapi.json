@@ -354,13 +354,13 @@
         }
       }
     },
-    "/v1/weather/charts/{metric}.png": {
+    "/v1/weather/charts/{metric}.{chart_format}": {
       "get": {
         "tags": [
           "Weather"
         ],
         "summary": "Chart one metric across cities",
-        "description": "A PNG bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.",
+        "description": "A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.\n\nDrawn with matplotlib. Ask for `.png` (image) or `.svg` (plot):\n`/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.",
         "operationId": "render_weather_chart",
         "parameters": [
           {
@@ -369,6 +369,14 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/Metric"
+            }
+          },
+          {
+            "name": "chart_format",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChartFormat"
             }
           },
           {
@@ -420,9 +428,10 @@
         ],
         "responses": {
           "200": {
-            "description": "A bar chart, one bar per city.",
+            "description": "A bar chart, one bar per city, coloured by its value: `png` is an image, `svg` a scalable plot that stays sharp at any size.",
             "content": {
-              "image/png": {}
+              "image/png": {},
+              "image/svg+xml": {}
             }
           },
           "404": {
@@ -681,6 +690,14 @@
   },
   "components": {
     "schemas": {
+      "ChartFormat": {
+        "type": "string",
+        "enum": [
+          "png",
+          "svg"
+        ],
+        "title": "ChartFormat"
+      },
       "CityFailure": {
         "properties": {
           "city": {

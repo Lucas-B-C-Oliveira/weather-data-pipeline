@@ -86,3 +86,9 @@ def test_paginates_runs_newest_first_with_the_full_total(repository):
 
 def test_pings_the_database(repository):
     repository.ping()
+
+
+def test_lists_known_cities_with_their_latest_coordinates(repository):
+    repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3), reading(LONDON, 12, 70, 4)])
+
+    assert {city.name for city in repository.known_cities()} == {"Tokyo", "London"}

@@ -39,6 +39,9 @@ class InMemoryRepository:
         )
         return Page(readings[offset : offset + limit], len(readings))
 
+    def known_cities(self) -> list[City]:
+        return [reading.city for reading in self.latest_readings()]
+
     def ping(self) -> None:
         if not self.healthy:
             from psycopg import OperationalError  # noqa: PLC0415

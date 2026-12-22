@@ -2,7 +2,7 @@ from tests.conftest import LISBON, TOKYO, reading
 from tests.fakes import FakeGeocoder, FakeProvider
 from weather.cities import DEFAULT_CITIES
 from weather.collector import WeatherCollector
-from weather.models import CityFailure
+from weather.models import City, CityFailure
 
 
 def test_collects_the_predefined_cities_when_none_is_named():
@@ -52,3 +52,35 @@ def test_reports_a_city_when_the_geocoder_is_down():
     collection = collector.collect(["Lisbon"])
 
     assert collection.failures == [CityFailure("Lisbon", "Could not reach the geocoder")]
+
+
+MOSCOW = next(city for city in DEFAULT_CITIES if city.name == "Moscow")
+
+
+def test_a_geocoded_place_at_a_known_city_becomes_that_city():
+    moskva = City("Moskva", 55.7522, 37.6156, "RU")
+    provider = FakeProvider([reading(MOSCOW, -3, 90, 2)])
+
+    collection = WeatherCollector(provider, FakeGeocoder(moskva)).collect(["Moskva"])
+
+    assert provider.requested == [MOSCOW]
+    assert collection.failures == []
+
+
+def test_a_place_far_from_every_known_city_stays_itself():
+    moscou_puerto_rico = City("Moscou", 18.14857, -65.43266, "PR")
+    provider = FakeProvider()
+
+    WeatherCollector(provider, FakeGeocoder(moscou_puerto_rico)).collect(["Moscou"])
+
+    assert provider.requested == [moscou_puerto_rico]
+
+
+def test_reuses_a_city_collected_before_without_geocoding_it_again():
+    provider = FakeProvider([reading(LISBON, 18, 70, 4)])
+    collector = WeatherCollector(provider, FakeGeocoder(down=True), known_cities=lambda: [LISBON])
+
+    collection = collector.collect(["LISBON"])
+
+    assert provider.requested == [LISBON]
+    assert collection.failures == []

@@ -15,7 +15,7 @@ export function ChartFigure({
 }) {
   const metric = METRICS[ranking.sort];
   const params = new URLSearchParams({ order: ranking.order, v: dataVersion(readings) });
-  const src = `/charts/${ranking.sort}.png?${params}`;
+  const chartUrl = (format: "png" | "svg") => `/charts/${ranking.sort}.${format}?${params}`;
 
   return (
     <figure className="space-y-3">
@@ -23,18 +23,23 @@ export function ChartFigure({
         <figcaption className="text-sm text-muted-foreground">
           {metric.label} by city, drawn by the API with matplotlib.
         </figcaption>
-        <a
-          href={src}
-          download={`${ranking.sort}.png`}
-          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <DownloadIcon className="size-4" aria-hidden />
-          PNG
-        </a>
+        <div className="flex gap-1">
+          {(["png", "svg"] as const).map((format) => (
+            <a
+              key={format}
+              href={chartUrl(format)}
+              download={`${ranking.sort}.${format}`}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted-foreground uppercase transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <DownloadIcon className="size-4" aria-hidden />
+              {format}
+            </a>
+          ))}
+        </div>
       </div>
-      {/* biome-ignore lint/performance/noImgElement: a server-rendered PNG, not an asset to optimize */}
+      {/* biome-ignore lint/performance/noImgElement: a chart drawn by the API, not an asset to optimize */}
       <img
-        src={src}
+        src={chartUrl("svg")}
         alt={`Bar chart of ${metric.label.toLowerCase()} for ${readings.length} cities`}
         width={1200}
         height={Math.round((1.4 + 0.42 * readings.length) * 150)}

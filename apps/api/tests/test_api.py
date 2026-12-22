@@ -144,11 +144,20 @@ class TestWeather:
         ]
 
     @pytest.mark.parametrize("metric", ["temperature", "humidity", "wind_speed"])
-    def test_renders_a_chart(self, client, metric):
+    def test_renders_a_chart_as_an_image(self, client, metric):
         response = client.get(f"/v1/weather/charts/{metric}.png")
 
         assert response.headers["content-type"] == "image/png"
         assert response.content.startswith(b"\x89PNG")
+
+    def test_renders_a_chart_as_a_scalable_plot(self, client):
+        response = client.get("/v1/weather/charts/humidity.svg")
+
+        assert response.headers["content-type"] == "image/svg+xml"
+        assert b"<svg" in response.content
+
+    def test_rejects_an_unknown_chart_format(self, client):
+        assert_problem(client.get("/v1/weather/charts/humidity.gif"), 422)
 
 
 class TestWeatherBeforeAnyRun:

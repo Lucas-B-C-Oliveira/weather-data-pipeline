@@ -30,6 +30,10 @@ class WeatherRepository(Protocol):
         """Every stored reading, newest first."""
         ...
 
+    def known_cities(self) -> list[City]:
+        """Every city collected before, with its latest coordinates."""
+        ...
+
     def ping(self) -> None:
         """Raise if the database cannot be reached."""
         ...
@@ -98,6 +102,12 @@ FROM weather_readings
 WHERE %(city)s::text IS NULL OR city = %(city)s
 """
 
+_SELECT_KNOWN_CITIES = """
+SELECT DISTINCT ON (city) city, country_code, latitude, longitude
+FROM weather_readings
+ORDER BY city, observed_at DESC
+"""
+
 type DictConnection = Connection[dict[str, Any]]
 
 
@@ -151,6 +161,14 @@ class PostgresWeatherRepository:
             rows = connection.execute(_SELECT_READINGS_PAGE, params).fetchall()
             total = _count(connection, _COUNT_READINGS, params)
         return Page([_reading_from_row(row) for row in rows], total)
+
+    def known_cities(self) -> list[City]:
+        with self._connect() as connection:
+            rows = connection.execute(_SELECT_KNOWN_CITIES).fetchall()
+        return [
+            City(row["city"], row["latitude"], row["longitude"], row["country_code"])
+            for row in rows
+        ]
 
     def ping(self) -> None:
         with self._connect() as connection:

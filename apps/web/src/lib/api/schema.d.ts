@@ -91,7 +91,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/weather/charts/{metric}.png": {
+    "/v1/weather/charts/{metric}.{chart_format}": {
         parameters: {
             query?: never;
             header?: never;
@@ -100,7 +100,10 @@ export interface paths {
         };
         /**
          * Chart one metric across cities
-         * @description A PNG bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.
+         * @description A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.
+         *
+         *     Drawn with matplotlib. Ask for `.png` (image) or `.svg` (plot):
+         *     `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.
          */
         get: operations["render_weather_chart"];
         put?: never;
@@ -194,6 +197,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ChartFormat
+         * @enum {string}
+         */
+        ChartFormat: "png" | "svg";
         /** CityFailure */
         CityFailure: {
             /**
@@ -741,18 +749,20 @@ export interface operations {
             header?: never;
             path: {
                 metric: components["schemas"]["Metric"];
+                chart_format: components["schemas"]["ChartFormat"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description A bar chart, one bar per city. */
+            /** @description A bar chart, one bar per city, coloured by its value: `png` is an image, `svg` a scalable plot that stays sharp at any size. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "image/png": unknown;
+                    "image/svg+xml": unknown;
                 };
             };
             /** @description Not Found */
