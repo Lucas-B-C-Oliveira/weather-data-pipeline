@@ -119,5 +119,4 @@ export function RunLogSkeleton() {
   );
 }
 
-/** Shrinking placeholder rows, echoing a ranking while the data loads. */
 const PLACEHOLDER_WIDTHS = [100, 92, 84, 76];

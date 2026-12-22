@@ -1,11 +1,10 @@
 """The exercise's script: collect the current weather, display it and save it as CSV and PNG.
 
-It needs no database: it talks to Open-Meteo and writes files.
+No database needed: it calls Open-Meteo and writes files.
 
     weather                                       # the 10 predefined cities, hottest first
-    weather --cities Lisbon "New York" Nairobi    # any city, geocoded by name
+    weather --cities Lisbon "New York" Nairobi    # any city, located by name
     weather --sort-by humidity --order asc        # least humid first
-    weather --sort-by wind_speed --limit 5        # the 5 windiest
 """
 
 import argparse
@@ -37,7 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
     collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
 
-    # a + b. Take the cities from the user (or the predefined list) and retrieve their weather.
+    # Exercise steps a and b: the user's cities (or the predefined 10) and their weather. A city
+    # that fails is reported and skipped, so one bad name never loses the others.
     collection = collector.collect(arguments.cities or [])
     for failure in collection.failures:
         logger.warning("Skipped %s: %s", failure.city, failure.reason)
@@ -45,14 +45,14 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("No city could be collected.")
         return 1
 
-    # c. Process with pandas (°F, mph, ranking) and display.
+    # Step c: pandas adds °F and mph and ranks the cities.
     metric: Metric = arguments.sort_by
     rows = rank_cities(
         collection.readings, metric, ascending=arguments.order == "asc", limit=arguments.limit
     )
     print(to_text_table(rows))
 
-    # d. Save the CSV under the exact name the exercise asks for, plus a chart of the metric.
+    # Step d: `weather_data.csv`, the name the exercise sets, plus the bonus chart.
     output_dir: Path = arguments.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = output_dir / CSV_FILENAME

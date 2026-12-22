@@ -58,7 +58,6 @@ export function rankingHref({ sort, order }: Ranking): string {
   return `/?${new URLSearchParams({ sort, order })}`;
 }
 
-/** The page of one city: its history. */
 export function cityHref(city: string): `/cities/${string}` {
   return `/cities/${encodeURIComponent(city)}`;
 }

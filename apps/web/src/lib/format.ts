@@ -1,5 +1,3 @@
-/** Display helpers. Pure functions, so they are trivial to test. */
-
 const MINUS = "\u2212";
 
 /** One decimal, with a true minus sign so negative values align with positive ones. */

@@ -1,7 +1,7 @@
 """2. Process: the report, its unit conversions and the ranking.
 
-pandas does the work, but it never leaves this module: callers get `ReportRow`s, plain typed rows.
-Replacing pandas means rewriting this file and nothing else.
+pandas does the work here, and callers get `ReportRow`s, plain typed rows. The only other module
+that uses pandas is `export/csv.py`, which writes the exercise's CSV from a DataFrame.
 """
 
 from collections.abc import Sequence
@@ -15,8 +15,6 @@ import pandas as pd
 from weather.models import WeatherReading
 
 MPH_PER_MPS = 2.236936
-
-# Both conversions work on one number or on a whole pandas column at once.
 
 
 def celsius_to_fahrenheit[N: (float, "pd.Series[float]")](celsius: N) -> N:

@@ -98,7 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Added first, so it runs innermost: its 415s still get the security headers and CORS.
     app.add_middleware(HttpSemanticsMiddleware)
     install_security(app)
-    # Browser apps on other origins can call the API; `Location` stays readable after a POST.
+    # Exposed, so a browser app can read `Location` after a POST.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
