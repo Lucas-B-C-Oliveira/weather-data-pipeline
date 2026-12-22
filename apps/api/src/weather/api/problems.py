@@ -68,7 +68,7 @@ def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(Exception, _unexpected_error)
 
 
-def _problem(
+def problem_response_for(
     request: Request,
     status: int,
     detail: str,
@@ -88,7 +88,7 @@ def _problem(
 
 async def _http_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, HTTPException)  # noqa: S101 - narrows the type for mypy
-    return _problem(request, error.status_code, str(error.detail))
+    return problem_response_for(request, error.status_code, str(error.detail))
 
 
 async def _validation_error(request: Request, error: Exception) -> JSONResponse:
@@ -97,27 +97,29 @@ async def _validation_error(request: Request, error: Exception) -> JSONResponse:
         InvalidParam(location=".".join(str(part) for part in item["loc"]), message=item["msg"])
         for item in error.errors()
     ]
-    return _problem(
+    return problem_response_for(
         request, HTTPStatus.UNPROCESSABLE_CONTENT, "The request is invalid.", invalid_params
     )
 
 
 async def _not_found(request: Request, error: Exception) -> JSONResponse:
-    return _problem(request, HTTPStatus.NOT_FOUND, str(error))
+    return problem_response_for(request, HTTPStatus.NOT_FOUND, str(error))
 
 
 async def _rate_limited(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, RateLimitedError)  # noqa: S101
-    response = _problem(request, HTTPStatus.TOO_MANY_REQUESTS, str(error))
+    response = problem_response_for(request, HTTPStatus.TOO_MANY_REQUESTS, str(error))
     response.headers["Retry-After"] = str(error.retry_after_seconds)
     return response
 
 
 async def _upstream_error(request: Request, error: Exception) -> JSONResponse:
     logger.warning("Upstream API failed: %s", error)
-    return _problem(request, HTTPStatus.BAD_GATEWAY, f"An upstream API failed: {error}")
+    return problem_response_for(request, HTTPStatus.BAD_GATEWAY, f"An upstream API failed: {error}")
 
 
 async def _unexpected_error(request: Request, error: Exception) -> JSONResponse:
     logger.exception("Unexpected error on %s", request.url.path, exc_info=error)
-    return _problem(request, HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong on our side.")
+    return problem_response_for(
+        request, HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong on our side."
+    )

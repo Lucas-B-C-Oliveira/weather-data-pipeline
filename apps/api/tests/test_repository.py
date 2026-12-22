@@ -1,6 +1,6 @@
 """PostgreSQL integration tests. They run only when TEST_DATABASE_URL points to a database.
 
-TEST_DATABASE_URL=postgresql://weather:weather@localhost:5432/weather_test uv run pytest
+TEST_DATABASE_URL=postgresql://weather@localhost:5440/weather_test uv run pytest (or `pnpm test`)
 """
 
 import os

@@ -1,15 +1,22 @@
-"""Runtime settings, read from environment variables or a local `.env` file (via python-dotenv)."""
+"""Runtime settings, read from environment variables or a local `.env` file (via python-dotenv).
 
-from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt
+Every variable starts with `WEATHER_`; `.env.example` lists them. No secret has a default here:
+the database URL, which holds a password, must come from the environment.
+"""
+
+from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from weather.errors import ConfigurationError
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="WEATHER_", env_file=".env", extra="ignore")
 
-    database_url: str = Field(
-        default="postgresql://weather:weather@localhost:5432/weather",
-        description="PostgreSQL connection string. Only the HTTP API needs it; the CLI does not.",
+    database_url: SecretStr | None = Field(
+        default=None,
+        description="PostgreSQL connection string. Only the HTTP API and `weather-db` need it; the "
+        "exercise's script does not. A secret: never logged, never shown in errors.",
     )
     request_timeout_seconds: PositiveFloat = 10
     max_retries: NonNegativeInt = 3
@@ -21,3 +28,12 @@ class Settings(BaseSettings):
         default=["*"],
         description="Browser origins allowed to call the API. Open by default: it has no auth.",
     )
+
+    def require_database_url(self) -> str:
+        """The database URL, or a clear error saying how to set it."""
+        if self.database_url is None:
+            raise ConfigurationError(
+                "WEATHER_DATABASE_URL is not set. `pnpm start` sets it from .env; outside Docker, "
+                "copy apps/api/.env.example to apps/api/.env and fill it in."
+            )
+        return self.database_url.get_secret_value()

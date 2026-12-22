@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { env } from "@/lib/env";
+import { env } from "@/env";
 
 /** Sends the browser to the API reference (Scalar), wherever the API is published. */
 export async function GET() {

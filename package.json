@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node scripts/compose.mjs up --build --watch",
     "dev": "node scripts/compose.mjs up --build --watch",
-    "down": "docker compose down",
+    "down": "node scripts/compose.mjs down",
     "db:migrate": "node scripts/compose.mjs run --rm --build setup weather-db migrate",
     "db:rollback": "node scripts/compose.mjs run --rm --build setup weather-db rollback",
     "db:status": "node scripts/compose.mjs run --rm --build setup weather-db status",

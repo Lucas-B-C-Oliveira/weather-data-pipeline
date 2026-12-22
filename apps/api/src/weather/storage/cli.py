@@ -27,23 +27,23 @@ logger = logging.getLogger("weather")
 def main(argv: list[str] | None = None) -> int:
     command = _parse_arguments(argv).command
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    database_url = Settings().database_url
 
+    settings = Settings()
     match command:
         case "setup":
-            return _setup(Settings())
+            return _setup(settings)
         case "migrate":
-            upgrade_database(database_url)
+            upgrade_database(settings.require_database_url())
         case "rollback":
-            downgrade_database(database_url, "-1")
+            downgrade_database(settings.require_database_url(), "-1")
         case "status":
-            print_revision(database_url)
+            print_revision(settings.require_database_url())
         case "reset":
-            downgrade_database(database_url)
-            upgrade_database(database_url)
+            downgrade_database(settings.require_database_url())
+            upgrade_database(settings.require_database_url())
             logger.info("Every table was dropped and recreated: the database is empty.")
         case "seed":
-            return _seed(Settings())
+            return _seed(settings)
     return 0
 
 
@@ -53,8 +53,8 @@ def _setup(settings: Settings) -> int:
     Migrations already applied are skipped. The seed runs only while no collection exists, and its
     failure (Open-Meteo unreachable) does not stop the API from starting.
     """
-    upgrade_database(settings.database_url)
-    with create_pool(settings.database_url) as pool:
+    upgrade_database(settings.require_database_url())
+    with create_pool(settings.require_database_url()) as pool:
         has_data = PostgresWeatherRepository(pool).list_runs(limit=1, offset=0).total > 0
     if has_data:
         logger.info("The database already has data: no seed needed.")
@@ -68,7 +68,7 @@ def _seed(settings: Settings) -> int:
     """Collect real, current weather for the exercise's cities: the seed is never made-up data."""
     client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
     collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
-    with create_pool(settings.database_url) as pool:
+    with create_pool(settings.require_database_url()) as pool:
         run = execute_run(collector, PostgresWeatherRepository(pool))
     logger.info(
         "Seeded %d of %d cities (run %s).",

@@ -12,10 +12,7 @@
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { assertDockerIsRunning, isFree } from "./docker.mjs";
-
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
+import { assertDockerIsRunning, ensureEnvFile, isFree, ROOT } from "./docker.mjs";
 
 const SERVICES = [
   { name: "web", env: "WEB_PORT", containerPort: 3000, label: "Web app", path: "/" },
@@ -51,6 +48,7 @@ async function choosePort(service, taken) {
 }
 
 assertDockerIsRunning();
+ensureEnvFile();
 
 const taken = new Set();
 const ports = {};
@@ -64,7 +62,7 @@ for (const service of SERVICES) {
   const port = ports[service.env];
   const address =
     service.name === "db"
-      ? `postgresql://weather:weather@localhost:${port}/weather`
+      ? `postgresql://localhost:${port} (user and password in .env)`
       : `http://localhost:${port}${service.path}`;
   console.log(`${service.label.padEnd(11)} ${address}`);
 }

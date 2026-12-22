@@ -12,7 +12,7 @@ def sqlalchemy_url(database_url: str) -> str:
 
 
 def run_migrations() -> None:
-    url = context.config.get_main_option("sqlalchemy.url") or Settings().database_url
+    url = context.config.get_main_option("sqlalchemy.url") or Settings().require_database_url()
     engine = create_engine(sqlalchemy_url(url))
     with engine.connect() as connection:
         context.configure(connection=connection, transaction_per_migration=True)

@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
+import { env } from "@/env";
 import { resilientFetch } from "@/lib/api/resilient-fetch";
-import { env } from "@/lib/env";
 
 /**
  * The weather CSV, served from this origin. It forwards the ranking parameters to the API, so

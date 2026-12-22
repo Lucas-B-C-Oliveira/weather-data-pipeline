@@ -13,6 +13,7 @@ from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.rate_limit import SlidingWindowLimiter
 from weather.api.routes import cities, health, readings, runs, weather
+from weather.api.security import install_security
 from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
     OpenMeteoWeatherProvider,
@@ -61,7 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
         geocoder = OpenMeteoGeocoder(client)
-        with create_pool(settings.database_url) as pool:
+        with create_pool(settings.require_database_url()) as pool:
             repository = PostgresWeatherRepository(pool)
             app.state.repository = repository
             app.state.geocoder = geocoder
@@ -88,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.run_limiter = SlidingWindowLimiter(settings.runs_per_minute, window_seconds=60)
     install_problem_handlers(app)
+    install_security(app)
     # Browser apps on other origins can call the API; `Location` stays readable after a POST.
     app.add_middleware(
         CORSMiddleware,
@@ -110,22 +112,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         server = {"url": str(request.base_url).rstrip("/"), "description": "This server"}
         return JSONResponse({**app.openapi(), "servers": [server]})
 
+    reference_page = _reference_page(app.title)
+
     @app.get("/docs", include_in_schema=False)
     def api_reference() -> HTMLResponse:
-        return get_scalar_api_reference(
-            openapi_url=OPENAPI_PATH,
-            title=f"{app.title} reference",
-            theme=Theme.DEEP_SPACE,
-            dark_mode=True,
-            hide_dark_mode_toggle=True,
-            # A reference to read: no deploy toolbar, no AI chat, no tracking.
-            show_developer_tools="never",
-            agent=AgentScalarConfig(disabled=True),
-            telemetry=False,
-        )
+        return HTMLResponse(reference_page)
 
     app.openapi = lambda: _openapi_with_problems(app)  # type: ignore[method-assign]
     return app
+
+
+# The reference's script, pinned like every other dependency and checked by the browser against
+# its hash (Subresource Integrity): a changed file on the CDN is refused, not run.
+SCALAR_VERSION = "1.89.0"
+SCALAR_JS_URL = f"https://cdn.jsdelivr.net/npm/@scalar/api-reference@{SCALAR_VERSION}/dist/browser/standalone.js"
+SCALAR_JS_INTEGRITY = "sha384-xe2T/vWpnA8/GyHv6E94/qAF/Ajwj9UzVI2Q5fRon0voFzu5RRIIc+3+XDsFp5zB"
+# Inline, so opening the reference asks no third party for an icon.
+THERMAL_COLORS = ("5aa9ff", "79d3e6", "a8e6b5", "ffc766", "ff7a59")
+FAVICON = (
+    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 4'>"
+    + "".join(
+        f"<rect x='{i}' width='1' height='4' fill='%23{color}'/>"
+        for i, color in enumerate(THERMAL_COLORS)
+    )
+    + "</svg>"
+)
+
+
+def _reference_page(title: str) -> str:
+    """The Scalar reference, rendered once: the page never changes while the API runs."""
+    body = get_scalar_api_reference(
+        openapi_url=OPENAPI_PATH,
+        title=f"{title} reference",
+        scalar_js_url=SCALAR_JS_URL,
+        scalar_favicon_url=FAVICON,
+        theme=Theme.DEEP_SPACE,
+        dark_mode=True,
+        hide_dark_mode_toggle=True,
+        # A reference to read: no deploy toolbar, no AI chat, no tracking.
+        show_developer_tools="never",
+        agent=AgentScalarConfig(disabled=True),
+        telemetry=False,
+    ).body
+    page = bytes(body).decode()
+    script = f'src="{SCALAR_JS_URL}"'
+    if page.count(script) != 1:
+        raise RuntimeError("The Scalar page changed shape: its script tag was not found.")
+    return page.replace(
+        script, f'{script} integrity="{SCALAR_JS_INTEGRITY}" crossorigin="anonymous"'
+    )
 
 
 def _openapi_with_problems(app: FastAPI) -> dict[str, Any]:

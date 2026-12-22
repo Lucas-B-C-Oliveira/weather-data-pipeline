@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
+import { env } from "@/env";
 import { resilientFetch } from "@/lib/api/resilient-fetch";
-import { env } from "@/lib/env";
 import { METRICS } from "@/lib/ranking";
 
 const FORMATS = { png: "image/png", svg: "image/svg+xml" } as const;

@@ -1,6 +1,6 @@
 import "server-only";
 import createClient from "openapi-fetch";
-import { env } from "@/lib/env";
+import { env } from "@/env";
 import { resilientFetch } from "./resilient-fetch";
 import type { components, paths } from "./schema";
 

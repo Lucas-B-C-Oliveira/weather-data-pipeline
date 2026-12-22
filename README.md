@@ -28,11 +28,12 @@ pnpm start
 
 `pnpm start` does everything, and is safe to run every time:
 
-1. Builds the images, rebuilding only what changed.
-2. Starts PostgreSQL.
-3. Applies the migrations still pending; none, when the database is up to date.
-4. Seeds the exercise's 10 cities, only while the database has no data.
-5. Starts the API and the web app, each on a free port, with hot reload.
+1. Creates `.env` from `.env.example` on the first run, with a random database password.
+2. Builds the images, rebuilding only what changed.
+3. Starts PostgreSQL.
+4. Applies the migrations still pending; none, when the database is up to date.
+5. Seeds the exercise's 10 cities, only while the database has no data.
+6. Starts the API and the web app, each on a free port of this machine only, with hot reload.
 
 It prints where everything is; usually:
 
@@ -183,7 +184,7 @@ All paths are under `apps/api/src/weather/`.
 | Temperature in °F, wind in mph | ✅ `celsius_to_fahrenheit()`, `mps_to_mph()` | `process/report.py` |
 | Filter or rank cities (highest temperature, lowest humidity…) | ✅ By temperature, humidity or wind, either order, top N | `process/report.py` |
 | Export `weather_data.csv` | ✅ The example's exact columns | `export/csv.py` |
-| `dotenv` | ✅ Settings read from `.env`; no key needed | `config.py` |
+| `dotenv` | ✅ `python-dotenv` reads `WEATHER_*` settings from `.env`; the one secret, the database URL, has no default and is never logged | `config.py`, [`apps/api/.env.example`](apps/api/.env.example) |
 | Program: user input → retrieve → process and display → save CSV | ✅ `weather --cities Lisbon "New York"` | `cli.py` |
 | Submit the CSV | ✅ From a real run | [`apps/api/output/weather_data.csv`](apps/api/output/weather_data.csv) |
 | Comments and a README | ✅ | Code, this file, [apps/api](apps/api/README.md) |
@@ -219,6 +220,8 @@ All paths are under `apps/api/src/weather/`.
 | **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/runs` |
 | **Easy to integrate** | OpenAPI 3.1 with examples, Scalar reference, RFC 9457 errors listing every invalid field, versioned paths (`/v1`), CORS | `api/` |
 | **Tested** | `pnpm test`: pytest for Python (no network; database tests on a real, throwaway PostgreSQL) and Vitest for the web app | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
+| **Security** | No secret in the repository: `.env` (git-ignored) holds the only one, generated on the first run; test databases have none. Every port listens on 127.0.0.1. Security headers and a Content Security Policy on the API and the web app; request bodies capped; parameterised SQL; non-root containers; the API reference's CDN script pinned and checked by hash (SRI). CI fails on any known vulnerability in a dependency | `api/security.py`, `apps/web/next.config.ts`, `.github/workflows/ci.yml` |
+| **Configuration** | Every setting from the environment, validated at start-up: `WEATHER_*` for the API (pydantic-settings), and T3 Env in the web app, which keeps server variables out of the browser | `config.py`, `apps/web/src/env.ts`, `.env.example` |
 | **Shipped the same way everywhere** | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
 
 ### What is checked in every response

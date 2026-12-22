@@ -62,6 +62,9 @@ export async function setUnits(formData: FormData): Promise<void> {
     path: "/",
     maxAge: YEAR_IN_SECONDS,
     sameSite: "lax",
+    // Only the server reads it: scripts in the page never need it.
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
   });
   refresh();
 }

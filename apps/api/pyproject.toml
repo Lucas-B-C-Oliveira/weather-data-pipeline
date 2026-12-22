@@ -15,6 +15,7 @@ dependencies = [
     "psycopg[binary,pool]==3.3.10",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
+    "python-dotenv==1.2.4",
     "scalar-fastapi==1.15.0",
     "sqlalchemy==2.1.10",
     "uvicorn[standard]==0.58.0",

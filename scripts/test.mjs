@@ -11,12 +11,11 @@
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { assertDockerIsRunning, firstFreePort } from "./docker.mjs";
-
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
+import { assertDockerIsRunning, ensureEnvFile, firstFreePort, ROOT } from "./docker.mjs";
 
 assertDockerIsRunning();
+// Compose reads the whole file, the development database's settings included.
+ensureEnvFile();
 
 const port = await firstFreePort(5440);
 const env = { ...process.env, TEST_POSTGRES_PORT: String(port) };
@@ -43,7 +42,8 @@ const tests = spawn("pnpm", ["exec", "turbo", "run", "test", ...process.argv.sli
   stdio: "inherit",
   env: {
     ...env,
-    TEST_DATABASE_URL: `postgresql://weather:weather@localhost:${port}/weather_test`,
+    // No password: the database is throwaway and only reachable from this machine.
+    TEST_DATABASE_URL: `postgresql://weather@localhost:${port}/weather_test`,
   },
 });
 

@@ -5,6 +5,9 @@
 #   pnpm db:<command>            migrate, rollback, status, seed, reset, shell
 #   pnpm test                    every test, on a throwaway database (the `test` profile)
 # `--watch` syncs code changes into the containers, where they hot-reload.
+#
+# Credentials come from `.env` (created from `.env.example`, with a random password, on the first
+# `pnpm start`); none is written here. Every port listens on this machine only (127.0.0.1).
 
 name: weather
 
@@ -12,15 +15,15 @@ services:
   db:
     image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
-      POSTGRES_USER: weather
-      POSTGRES_PASSWORD: weather
-      POSTGRES_DB: weather
+      POSTGRES_USER: ${POSTGRES_USER:-weather}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run pnpm start once, or copy .env.example to .env and set it}
+      POSTGRES_DB: ${POSTGRES_DB:-weather}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - db-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U weather -d weather"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -34,7 +37,7 @@ services:
       target: dev
     command: ["weather-db", "setup"]
     environment:
-      WEATHER_DATABASE_URL: postgresql://weather:weather@db:5432/weather
+      WEATHER_DATABASE_URL: postgresql://${POSTGRES_USER:-weather}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:-weather}
     depends_on:
       db:
         condition: service_healthy
@@ -45,9 +48,10 @@ services:
       dockerfile: apps/api/Dockerfile
       target: dev
     environment:
-      WEATHER_DATABASE_URL: postgresql://weather:weather@db:5432/weather
+      WEATHER_DATABASE_URL: postgresql://${POSTGRES_USER:-weather}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:-weather}
+      WEATHER_RUNS_PER_MINUTE: ${WEATHER_RUNS_PER_MINUTE:-10}
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
       setup:
         condition: service_completed_successfully
@@ -84,7 +88,7 @@ services:
       API_URL: http://api:8000
       API_PUBLIC_URL: http://localhost:${API_PORT:-8000}
     ports:
-      - "${WEB_PORT:-3000}:3000"
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
     depends_on:
       api:
         condition: service_healthy
@@ -99,15 +103,16 @@ services:
           path: pnpm-lock.yaml
 
   # A throwaway database for `pnpm test`: in memory, removed when the tests end.
+  # No password: it lives for one test run and listens on this machine only.
   test-db:
     profiles: [test]
     image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_USER: weather
-      POSTGRES_PASSWORD: weather
       POSTGRES_DB: weather_test
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
-      - "${TEST_POSTGRES_PORT:-5440}:5432"
+      - "127.0.0.1:${TEST_POSTGRES_PORT:-5440}:5432"
     tmpfs:
       - /var/lib/postgresql
     healthcheck:

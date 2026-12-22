@@ -8,6 +8,10 @@ class WeatherError(Exception):
     """Base class for every expected failure of this project."""
 
 
+class ConfigurationError(WeatherError):
+    """A required setting is missing or invalid."""
+
+
 class RunNotFoundError(WeatherError):
     """No collection run has the requested id."""
 
