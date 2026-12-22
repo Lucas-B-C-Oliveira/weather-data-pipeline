@@ -401,7 +401,7 @@ export interface components {
         CollectionRunRequest: {
             /**
              * Cities
-             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and the best match is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.
+             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and the best match is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, `"Springfield, IL"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.
              * @example [
              *       "Tokyo",
              *       "Lisbon",

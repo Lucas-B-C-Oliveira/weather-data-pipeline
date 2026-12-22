@@ -25,7 +25,9 @@ def test_reads_a_name_and_what_narrows_it_down():
         "Springfield",
         ("Illinois", "us"),
     )
-    assert query.country_code == "US"
+    assert query.country_codes == ("US",)
+    assert CityQuery.parse("Springfield, IL").country_codes == ("IL", "US")
+    assert CityQuery.parse("Springfield").country_codes == ()
 
 
 @pytest.mark.parametrize(
@@ -36,6 +38,9 @@ def test_reads_a_name_and_what_narrows_it_down():
         ("springfield, united states", True),
         ("Springfield, illinois", True),
         ("Springfield, Illinois, US", True),
+        ("Springfield, IL", True),
+        ("springfield, il, us", True),
+        ("Springfield, MO", False),
         ("Springfield, Missouri", False),
         ("Springfield, GB", False),
     ],

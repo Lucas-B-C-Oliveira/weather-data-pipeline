@@ -196,10 +196,11 @@ uv run weather --cities Lisbon "New York" Nairobi
 ```
 
 A name may belong to several cities: the best match is collected, and the script says which one and
-how to name the others. Add the state, region or country to pick one:
+how to name the others. Add the state, region or country to pick one (US states also by their
+abbreviation):
 
 ```bash
-uv run weather --cities "Springfield, Illinois" "Cambridge, US"
+uv run weather --cities "Springfield, Illinois" "Springfield, MO" "Cambridge, US"
 ```
 
 Least humid first:

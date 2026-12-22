@@ -28,6 +28,21 @@ DEFAULT_CITIES = (
     ),
 )
 
+# How people in the United States qualify a city: "Springfield, IL". GeoNames names the state.
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "Washington, D.C.",
+    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
+    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
+    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon",
+    "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota",
+    "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont", "VA": "Virginia",
+    "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+}  # fmt: skip
+
 # A city stored before ids existed (`legacy:<name>`) is the geocoded place with its name within
 # this distance: a geocoder's centre and stored coordinates differ by a few kilometres.
 SAME_CITY_KM = 25
@@ -59,9 +74,13 @@ class CityQuery:
         return cls(text.strip(), name, tuple(q for q in qualifiers if q))
 
     @property
-    def country_code(self) -> str | None:
-        """A two-letter qualifier, such as `US`: the geocoder can search that country only."""
-        return next((q.upper() for q in self.qualifiers if len(q) == 2 and q.isalpha()), None)  # noqa: PLR2004
+    def country_codes(self) -> tuple[str, ...]:
+        """The countries a two-letter qualifier may mean, for a search in that country only: `US`,
+        or `IL` (Israel) and `US` (Illinois), since a code can name a country or a US state."""
+        code = next((q.upper() for q in self.qualifiers if len(q) == 2 and q.isalpha()), None)  # noqa: PLR2004
+        if code is None:
+            return ()
+        return (code, "US") if code in US_STATES else (code,)
 
     def matches(self, city: City) -> bool:
         """Every qualifier names the city's country (code or name) or region ("Illinois" fits
@@ -72,7 +91,12 @@ class CityQuery:
 def _qualifies(qualifier: str, city: City) -> bool:
     exact = {normalize(value) for value in (city.country_code, city.country) if value}
     region = f" {normalize(city.region)} " if city.region else ""
-    return qualifier in exact or f" {qualifier} " in region
+    state = US_STATES.get(qualifier.upper()) if city.country_code == "US" else None
+    return (
+        qualifier in exact
+        or f" {qualifier} " in region
+        or (state is not None and region.strip() == normalize(state))
+    )
 
 
 class CityDirectory:

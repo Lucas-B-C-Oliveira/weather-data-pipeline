@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
 import { UnitControls } from "@/components/weather/unit-controls";
 import type { RankedReading } from "@/lib/api/client";
-import { distinctName, placeOf, repeatedNames } from "@/lib/cities";
+import { placeName, placeOf } from "@/lib/cities";
 import { formatNumber } from "@/lib/format";
 import { observedSpan, splitByAge } from "@/lib/freshness";
 import { thermalColor } from "@/lib/thermal";
@@ -28,7 +28,7 @@ export async function Conditions() {
   const { recent, older } = splitByAge(all);
   if (recent.length === 0) return <NoRecentConditions readings={all} />;
 
-  const name = cityNamer(recent);
+  const name = cityName;
   const warmest = recent[0];
   const coldest = recent[recent.length - 1];
   const mostHumid = maxBy(recent, (r) => r.humidity_percent);
@@ -104,7 +104,7 @@ function NoRecentConditions({ readings }: { readings: RankedReading[] }) {
 
 /** Every city as one band of the thermal scale, coldest to warmest. */
 function Spectrum({ readings, units }: { readings: RankedReading[]; units: Units }) {
-  const name = cityNamer(readings);
+  const name = cityName;
   const coldestFirst = [...readings].reverse();
   const coldest = coldestFirst[0];
   const warmest = coldestFirst[coldestFirst.length - 1];
@@ -170,10 +170,10 @@ export function ConditionsSkeleton() {
   );
 }
 
-/** Names for prose: a name shown twice gets its region and country, "Springfield (Missouri, …)". */
-function cityNamer(readings: RankedReading[]): (reading: RankedReading) => string {
-  const repeated = repeatedNames(readings.map(placeOf));
-  return (reading) => distinctName(placeOf(reading), repeated);
+/** A city in prose, always with region and country: "Springfield (Missouri, United States)". A
+ * name alone may be any of several cities, even when only one is shown. */
+function cityName(reading: RankedReading): string {
+  return placeName(placeOf(reading));
 }
 
 function maxBy<T>(items: T[], value: (item: T) => number): T {

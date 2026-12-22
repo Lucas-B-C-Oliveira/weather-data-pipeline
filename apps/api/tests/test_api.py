@@ -334,17 +334,20 @@ class TestNamesakes:
         assert [a["region"] for a in resolution["alternatives"]] == ["Illinois"]
 
     def test_a_qualifier_collects_the_other_namesake(self, client):
-        run = client.post("/v1/collection-runs", json={"cities": ["Springfield, IL"]}).json()
+        for qualified in ("Springfield, Illinois", "Springfield, IL"):
+            run = client.post("/v1/collection-runs", json={"cities": [qualified]}).json()
+            assert run["resolutions"][0]["city"]["id"] == SPRINGFIELD_IL.id
+
+    def test_a_qualifier_that_fits_no_namesake_says_what_exists(self, client):
+        run = client.post("/v1/collection-runs", json={"cities": ["Springfield, TX"]}).json()
 
         assert run["failures"] == [
             {
-                "city": "Springfield, IL",
-                "reason": "No Springfield in IL. Found: Springfield, Missouri, United States; "
+                "city": "Springfield, TX",
+                "reason": "No Springfield in TX. Found: Springfield, Missouri, United States; "
                 "Springfield, Illinois, United States",
             }
         ]
-        run = client.post("/v1/collection-runs", json={"cities": ["Springfield, Illinois"]}).json()
-        assert run["resolutions"][0]["city"]["id"] == SPRINGFIELD_IL.id
 
     def test_namesakes_coexist_and_a_name_filter_matches_both(self, client):
         client.post(

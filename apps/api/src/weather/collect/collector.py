@@ -86,8 +86,10 @@ class WeatherCollector:
             candidates = _fitting(query, places, directory)
             # A namesake beyond the first matches: search its country only. Not at first, as "IL" or
             # "CA" may be a state ("Springfield, IL") rather than Israel or Canada.
-            if not candidates and query.country_code:
-                in_country = geocoding.search(query.name, query.country_code)
+            for country_code in query.country_codes:
+                if candidates:
+                    break
+                in_country = geocoding.search(query.name, country_code)
                 candidates = _fitting(query, in_country, directory)
         except ConnectorError as error:
             # Without the geocoder, a city collected before can still be collected, if one fits.

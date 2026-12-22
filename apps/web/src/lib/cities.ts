@@ -30,21 +30,9 @@ export function fullName(place: Place): string {
   return [place.name, qualifier(place)].filter(Boolean).join(", ");
 }
 
-/** Lower-cased names that appear more than once: those need their qualifier to be told apart. */
-export function repeatedNames(places: { name: string }[]): Set<string> {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const { name } of places) {
-    const key = name.toLowerCase();
-    if (seen.has(key)) repeated.add(key);
-    seen.add(key);
-  }
-  return repeated;
-}
-
-/** The name, plus "(Missouri, United States)" when another place shown has the same name. */
-export function distinctName(place: Place, repeated: Set<string>): string {
-  const extra = repeated.has(place.name.toLowerCase()) ? qualifier(place) : "";
+/** The name with its region and country: "Springfield (Missouri, United States)". */
+export function placeName(place: Place): string {
+  const extra = qualifier(place);
   return extra ? `${place.name} (${extra})` : place.name;
 }
 
