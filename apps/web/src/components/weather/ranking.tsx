@@ -1,6 +1,7 @@
 import { DownloadIcon } from "lucide-react";
 import Link from "next/link";
 import { ScrollIntoView } from "@/components/scroll-into-view";
+import { ChartFigure } from "@/components/weather/chart-figure";
 import type { Metric } from "@/lib/api/client";
 import { flag, formatNumber, formatUtcTime } from "@/lib/format";
 import { barLengths, METRICS, type Ranking, rankingHref } from "@/lib/ranking";
@@ -124,6 +125,7 @@ export async function RankingTable({
           </table>
         </div>
       )}
+      {readings.length > 0 && <ChartFigure ranking={ranking} readings={readings} />}
     </section>
   );
 }
