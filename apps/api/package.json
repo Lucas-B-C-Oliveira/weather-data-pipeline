@@ -1,0 +1,14 @@
+{
+  "name": "api",
+  "private": true,
+  "description": "Weather API (Python). These scripts let Turborepo run it like any other workspace.",
+  "scripts": {
+    "dev": "node ../../scripts/dev.mjs api",
+    "collect": "uv run weather",
+    "lint": "uv run ruff check . && uv run ruff format --check .",
+    "format": "uv run ruff format . && uv run ruff check --fix .",
+    "typecheck": "uv run mypy",
+    "test": "uv run pytest",
+    "openapi": "uv run python -m weather.api.openapi > openapi.json"
+  }
+}

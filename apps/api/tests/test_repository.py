@@ -1,0 +1,88 @@
+"""PostgreSQL integration tests. They run only when TEST_DATABASE_URL points to a database.
+
+TEST_DATABASE_URL=postgresql://weather:weather@localhost:5432/weather_test uv run pytest
+"""
+
+import os
+from collections.abc import Iterator
+from datetime import timedelta
+from uuid import uuid7
+
+import pytest
+
+from tests.conftest import LONDON, OBSERVED_AT, TOKYO, reading
+from weather.models import CityFailure, CollectionRun
+from weather.repository import PostgresWeatherRepository, create_pool
+
+DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+
+pytestmark = [
+    pytest.mark.database,
+    pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set"),
+]
+
+
+@pytest.fixture
+def repository() -> Iterator[PostgresWeatherRepository]:
+    assert DATABASE_URL
+    with create_pool(DATABASE_URL) as pool:
+        with pool.connection() as connection:
+            connection.execute("DROP TABLE IF EXISTS weather_readings, collection_runs")
+        repository = PostgresWeatherRepository(pool)
+        repository.create_schema()
+        yield repository
+
+
+def make_run(failures: list[CityFailure] | None = None, offset_minutes: int = 0) -> CollectionRun:
+    started_at = OBSERVED_AT + timedelta(minutes=offset_minutes)
+    return CollectionRun(uuid7(), ["Tokyo"], 1, failures or [], started_at, started_at)
+
+
+def test_round_trips_a_run(repository):
+    run = make_run([CityFailure("Xanadu Prime", "City not found")])
+
+    repository.save_run(run, [reading(TOKYO, 15, 60, 3)])
+
+    assert repository.get_run(run.id) == run
+    assert repository.get_run(uuid7()) is None
+
+
+def test_upserts_the_same_observation_instead_of_duplicating_it(repository):
+    repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3)])
+    repository.save_run(make_run(offset_minutes=1), [reading(TOKYO, 16, 61, 4)])
+
+    page = repository.list_readings(city="Tokyo", limit=10, offset=0)
+
+    assert page.total == 1
+    assert page.items[0].temperature_c == 16
+
+
+def test_returns_the_latest_reading_of_each_city(repository):
+    later = OBSERVED_AT + timedelta(minutes=15)
+    repository.save_run(
+        make_run(),
+        [reading(TOKYO, 15, 60, 3), reading(TOKYO, 17, 55, 2, later), reading(LONDON, 12, 70, 4)],
+    )
+
+    latest = repository.latest_readings()
+
+    assert [(r.city.name, r.temperature_c) for r in latest] == [("London", 12), ("Tokyo", 17)]
+    assert [r.city.name for r in repository.latest_readings(["Tokyo"])] == ["Tokyo"]
+
+
+def test_paginates_runs_newest_first_with_the_full_total(repository):
+    runs = [make_run(offset_minutes=minute) for minute in range(3)]
+    for run in runs:
+        repository.save_run(run, [])
+
+    page = repository.list_runs(limit=2, offset=0)
+    beyond = repository.list_runs(limit=2, offset=10)
+
+    assert [run.id for run in page.items] == [runs[2].id, runs[1].id]
+    assert page.total == 3
+    assert beyond.items == []
+    assert beyond.total == 3
+
+
+def test_pings_the_database(repository):
+    repository.ping()

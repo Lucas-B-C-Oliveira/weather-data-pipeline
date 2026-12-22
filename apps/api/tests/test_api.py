@@ -1,0 +1,207 @@
+from datetime import timedelta
+from uuid import uuid7
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.conftest import LISBON, LONDON, NEW_YORK, OBSERVED_AT, TOKYO, reading
+from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
+from weather.api.app import create_app
+from weather.api.dependencies import get_collector, get_geocoder, get_repository
+from weather.collector import WeatherCollector
+from weather.models import CityFailure, CollectionRun
+
+
+@pytest.fixture
+def repository() -> InMemoryRepository:
+    return InMemoryRepository()
+
+
+@pytest.fixture
+def geocoder() -> FakeGeocoder:
+    return FakeGeocoder(LISBON)
+
+
+@pytest.fixture
+def client(repository, geocoder) -> TestClient:
+    provider = FakeProvider(
+        [reading(NEW_YORK, 10, 80, 5), reading(TOKYO, 15, 60, 3), reading(LONDON, 12, 70, 4)]
+    )
+    app = create_app()
+    app.dependency_overrides[get_repository] = lambda: repository
+    app.dependency_overrides[get_geocoder] = lambda: geocoder
+    app.dependency_overrides[get_collector] = lambda: WeatherCollector(provider, geocoder)
+    # Not entered as a context manager, so the lifespan (and its database) never starts.
+    return TestClient(app)
+
+
+@pytest.fixture
+def collected(client) -> None:
+    client.post("/v1/runs", json={"cities": ["New York", "Tokyo", "London"]})
+
+
+def assert_problem(response, status: int) -> dict:
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["status"] == status
+    return body
+
+
+class TestRuns:
+    def test_creates_a_run(self, client, repository):
+        response = client.post("/v1/runs", json={"cities": ["Tokyo", "Xanadu Prime"]})
+
+        assert response.status_code == 201
+        run = response.json()
+        assert response.headers["location"] == f"/v1/runs/{run['id']}"
+        assert run["status"] == "partial"
+        assert run["readings_collected"] == 1
+        assert run["failures"] == [{"city": "Xanadu Prime", "reason": "City not found"}]
+        assert len(repository.runs) == 1
+
+    def test_collects_the_predefined_cities_without_a_body(self, client):
+        run = client.post("/v1/runs").json()
+
+        assert len(run["requested_cities"]) == 10
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({"cities": [""]}, id="blank name"),
+            pytest.param({"cities": ["x"] * 26}, id="too many cities"),
+            pytest.param({"cities": "Tokyo"}, id="not a list"),
+        ],
+    )
+    def test_rejects_an_invalid_body(self, client, body):
+        problem = assert_problem(client.post("/v1/runs", json=body), 422)
+
+        assert problem["invalid_params"][0]["location"].startswith("body.cities")
+
+    def test_lists_runs_newest_first(self, client, repository):
+        older = CollectionRun(uuid7(), ["Tokyo"], 1, [], OBSERVED_AT, OBSERVED_AT)
+        newer_start = OBSERVED_AT + timedelta(hours=1)
+        newer = CollectionRun(
+            uuid7(), ["X"], 0, [CityFailure("X", "City not found")], newer_start, newer_start
+        )
+        repository.runs = {older.id: older, newer.id: newer}
+
+        page = client.get("/v1/runs", params={"limit": 1}).json()
+
+        assert page["total"] == 2
+        assert [run["id"] for run in page["items"]] == [str(newer.id)]
+        assert page["items"][0]["status"] == "failed"
+
+    def test_gets_a_run(self, client):
+        run = client.post("/v1/runs", json={"cities": ["Tokyo"]}).json()
+
+        assert client.get(f"/v1/runs/{run['id']}").json() == run
+
+    def test_answers_404_for_an_unknown_run(self, client):
+        problem = assert_problem(client.get(f"/v1/runs/{uuid7()}"), 404)
+
+        assert problem["title"] == "Not Found"
+
+
+@pytest.mark.usefixtures("collected")
+class TestWeather:
+    def test_ranks_the_hottest_first_by_default(self, client):
+        weather = client.get("/v1/weather").json()
+
+        assert [(c["rank"], c["city"]) for c in weather] == [
+            (1, "Tokyo"),
+            (2, "London"),
+            (3, "New York"),
+        ]
+        assert weather[0]["temperature_fahrenheit"] == 59.0
+        assert weather[0]["wind_speed_mph"] == 6.7
+
+    def test_ranks_by_any_metric_and_order(self, client):
+        weather = client.get(
+            "/v1/weather", params={"sort_by": "humidity", "order": "asc", "limit": 2}
+        ).json()
+
+        assert [c["city"] for c in weather] == ["Tokyo", "London"]
+
+    def test_filters_cities(self, client):
+        weather = client.get("/v1/weather", params=[("city", "Tokyo"), ("city", "London")]).json()
+
+        assert {c["city"] for c in weather} == {"Tokyo", "London"}
+
+    def test_rejects_an_unknown_metric(self, client):
+        problem = assert_problem(client.get("/v1/weather", params={"sort_by": "pressure"}), 422)
+
+        assert problem["invalid_params"][0]["location"] == "query.sort_by"
+
+    def test_downloads_the_csv(self, client):
+        response = client.get("/v1/weather.csv", params={"sort_by": "wind_speed"})
+
+        assert response.headers["content-type"].startswith("text/csv")
+        assert 'filename="weather_data.csv"' in response.headers["content-disposition"]
+        assert response.text.splitlines()[:2] == [
+            "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)",
+            "New York,10.0,50.0,80.0,5.0,11.2",
+        ]
+
+    @pytest.mark.parametrize("metric", ["temperature", "humidity", "wind_speed"])
+    def test_renders_a_chart(self, client, metric):
+        response = client.get(f"/v1/weather/charts/{metric}.png")
+
+        assert response.headers["content-type"] == "image/png"
+        assert response.content.startswith(b"\x89PNG")
+
+
+class TestWeatherBeforeAnyRun:
+    def test_lists_nothing(self, client):
+        assert client.get("/v1/weather").json() == []
+
+    def test_answers_404_for_a_chart(self, client):
+        assert_problem(client.get("/v1/weather/charts/temperature.png"), 404)
+
+
+@pytest.mark.usefixtures("collected")
+def test_lists_the_reading_history(client):
+    page = client.get("/v1/readings", params={"city": "Tokyo"}).json()
+
+    assert page["total"] == 1
+    assert page["items"][0]["city"] == "Tokyo"
+    assert page["items"][0]["temperature_fahrenheit"] == 59.0
+
+
+def test_lists_the_predefined_cities(client):
+    cities = client.get("/v1/cities").json()
+
+    assert len(cities) == 10
+    assert cities[0] == {
+        "name": "New York",
+        "country_code": "US",
+        "latitude": 40.7128,
+        "longitude": -74.006,
+    }
+
+
+def test_finds_locations(client):
+    assert client.get("/v1/locations", params={"name": "lisbon"}).json() == [
+        {"name": "Lisbon", "country_code": "PT", "latitude": 38.71667, "longitude": -9.13333}
+    ]
+
+
+def test_answers_502_when_the_geocoder_is_down(client, geocoder):
+    geocoder._down = True
+
+    problem = assert_problem(client.get("/v1/locations", params={"name": "Lisbon"}), 502)
+
+    assert "Could not reach the geocoder" in problem["detail"]
+
+
+def test_reports_health(client, repository):
+    assert client.get("/health").json() == {"status": "ok", "database": "ok"}
+
+    repository.healthy = False
+    assert_problem(client.get("/health"), 503)
+
+
+def test_redirects_the_root_to_the_docs(client):
+    response = client.get("/", follow_redirects=False)
+
+    assert response.headers["location"] == "/docs"

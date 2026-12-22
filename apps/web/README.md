@@ -1,0 +1,22 @@
+# Web app
+
+Next.js (App Router, Cache Components, React Compiler), Tailwind CSS and shadcn/ui.
+
+- Server Components read the Weather API through a typed client generated from its OpenAPI
+  document (`src/lib/api/schema.d.ts`, from `pnpm openapi`), so an API change breaks the type check,
+  not the page.
+- Collecting runs as a Server Action (`src/app/actions.ts`): it validates the city names with zod,
+  calls `POST /v1/runs` and re-renders the page with the result.
+- The ranking lives in the URL (`?sort=humidity&order=asc`), so every view can be shared.
+- `/weather.csv` downloads the CSV of the ranking on screen; `/api-docs` opens the API's Swagger UI.
+
+| Variable | Default | Used for |
+|---|---|---|
+| `API_URL` | `http://localhost:8000` | Server-side calls to the API |
+| `API_PUBLIC_URL` | `http://localhost:8000` | The link to the API docs |
+
+```bash
+pnpm dev          # this app and the API, in Docker
+pnpm dev:next     # this app only, on the host
+pnpm lint && pnpm typecheck && pnpm test
+```

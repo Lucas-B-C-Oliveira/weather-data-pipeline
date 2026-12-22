@@ -1,0 +1,114 @@
+"""The FastAPI application. Run it with `uvicorn --factory weather.api.app:create_app`."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import RedirectResponse
+
+from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
+from weather.api.routes import cities, health, readings, runs, weather
+from weather.collector import WeatherCollector
+from weather.config import Settings
+from weather.connectors.http import JsonHttpClient
+from weather.connectors.open_meteo import OpenMeteoGeocoder, OpenMeteoWeatherProvider
+from weather.repository import PostgresWeatherRepository, create_pool
+
+DESCRIPTION = """
+Collects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it
+with **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it
+as JSON, as the exercise's `weather_data.csv` and as charts.
+
+## How to use it
+
+1. `POST /v1/runs` collects the 10 predefined cities, or the ones you name.
+2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.
+3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.
+
+## Conventions
+
+- **Units.** Every reading has metric values and their imperial conversion, side by side.
+- **Time.** Timestamps are ISO 8601 in UTC.
+- **Pagination.** Lists that grow without bound take `limit` and `offset` and return `total`.
+- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
+  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.
+- **No authentication**, by design for this exercise.
+"""
+
+TAGS = [
+    {"name": "Runs", "description": "Collect the current weather. Each run records its outcome."},
+    {"name": "Weather", "description": "The latest reading of each city: JSON, CSV and charts."},
+    {"name": "Readings", "description": "The full history of readings, paginated."},
+    {"name": "Cities", "description": "The predefined cities, and the lookup of any other."},
+    {"name": "Health", "description": "Readiness of the API and its database."},
+]
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        http_client = JsonHttpClient(settings.request_timeout_seconds, settings.max_retries)
+        geocoder = OpenMeteoGeocoder(http_client)
+        with create_pool(settings.database_url) as pool:
+            repository = PostgresWeatherRepository(pool)
+            repository.create_schema()
+            app.state.repository = repository
+            app.state.geocoder = geocoder
+            app.state.collector = WeatherCollector(OpenMeteoWeatherProvider(http_client), geocoder)
+            yield
+
+    app = FastAPI(
+        title="Weather API",
+        version="1.0.0",
+        summary="Current weather for any city, from Open-Meteo, processed with pandas.",
+        description=DESCRIPTION,
+        openapi_tags=TAGS,
+        lifespan=lifespan,
+        generate_unique_id_function=lambda route: route.name,
+    )
+    install_problem_handlers(app)
+    for module in (runs, weather, readings, cities, health):
+        app.include_router(module.router)
+
+    @app.get("/", include_in_schema=False)
+    def redirect_to_docs() -> RedirectResponse:
+        return RedirectResponse("/docs")
+
+    app.openapi = lambda: _openapi_with_problems(app)  # type: ignore[method-assign]
+    return app
+
+
+def _openapi_with_problems(app: FastAPI) -> dict[str, Any]:
+    """FastAPI documents `422` as its own JSON body; this API answers with a problem instead."""
+    if app.openapi_schema:
+        return app.openapi_schema
+
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        summary=app.summary,
+        description=app.description,
+        routes=app.routes,
+        tags=app.openapi_tags,
+    )
+    problem_schema = Problem.model_json_schema(ref_template="#/components/schemas/{model}")
+    components = schema.setdefault("components", {}).setdefault("schemas", {})
+    components.update(problem_schema.pop("$defs"))
+    components["Problem"] = problem_schema
+    for unused in ("HTTPValidationError", "ValidationError"):
+        components.pop(unused, None)
+
+    validation_problem = {
+        "description": "The request is invalid; `invalid_params` says where.",
+        "content": {PROBLEM_MEDIA_TYPE: {"schema": {"$ref": "#/components/schemas/Problem"}}},
+    }
+    for operation in (op for path in schema["paths"].values() for op in path.values()):
+        if "422" in operation.get("responses", {}):
+            operation["responses"]["422"] = validation_problem
+
+    app.openapi_schema = schema
+    return schema

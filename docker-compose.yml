@@ -1,0 +1,81 @@
+# Local development. Start it through `pnpm dev` (scripts/dev.mjs), which picks free host ports.
+#   pnpm dev                     every service
+#   pnpm --filter api dev        the API and its database
+#   pnpm --filter web dev        the web app and what it depends on
+# `--watch` syncs code changes into the containers, where they hot-reload.
+
+name: weather
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: weather
+      POSTGRES_PASSWORD: weather
+      POSTGRES_DB: weather
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weather -d weather"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: apps/api
+      target: dev
+    environment:
+      WEATHER_DATABASE_URL: postgresql://weather:weather@db:5432/weather
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://localhost:8000/health')
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    develop:
+      watch:
+        - action: sync
+          path: apps/api/src
+          target: /app/src
+        - action: rebuild
+          path: apps/api/uv.lock
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: dev
+    environment:
+      API_URL: http://api:8000
+      API_PUBLIC_URL: http://localhost:${API_PORT:-8000}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync
+          path: apps/web/src
+          target: /repo/apps/web/src
+        - action: sync
+          path: apps/web/public
+          target: /repo/apps/web/public
+        - action: rebuild
+          path: apps/web/package.json
+        - action: rebuild
+          path: pnpm-lock.yaml
+
+volumes:
+  db-data:

@@ -1,0 +1,1282 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Weather API",
+    "summary": "Current weather for any city, from Open-Meteo, processed with pandas.",
+    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC.\n- **Pagination.** Lists that grow without bound take `limit` and `offset` and return `total`.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.\n- **No authentication**, by design for this exercise.\n",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/runs": {
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Collect the current weather",
+        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAlways answers `201`: a city that cannot be found, or an Open-Meteo outage, is part of the\nrun's outcome (`status` and `failures`), not an error of this request.\n\nCollecting twice within the same 15-minute window updates the readings instead of\nduplicating them.",
+        "operationId": "create_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RunRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The run, whatever its outcome. Its `Location` header points to it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "List runs, newest first",
+        "operationId": "list_runs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Get one run",
+        "operationId": "get_run",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Not Found",
+                  "status": 404,
+                  "detail": "No run 0193d5c2-… exists.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/weather": {
+      "get": {
+        "tags": [
+          "Weather"
+        ],
+        "summary": "Rank the latest weather of each city",
+        "description": "The most recent reading of every city ever collected, ranked by one metric.\n\nEvery reading carries `observed_at`, so how fresh it is stays visible. The list is empty until\nthe first run: `POST /v1/runs`.",
+        "operationId": "list_weather",
+        "parameters": [
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Metric",
+              "description": "The metric cities are ranked by.",
+              "default": "temperature"
+            },
+            "description": "The metric cities are ranked by."
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Order",
+              "description": "`desc` puts the highest value first, `asc` the lowest.",
+              "default": "desc"
+            },
+            "description": "`desc` puts the highest value first, `asc` the lowest."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep only the first N cities after ranking.",
+              "title": "Limit"
+            },
+            "description": "Keep only the first N cities after ranking."
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "default": [],
+              "title": "City"
+            },
+            "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RankedReading"
+                  },
+                  "title": "Response List Weather"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/weather.csv": {
+      "get": {
+        "tags": [
+          "Weather"
+        ],
+        "summary": "Download the weather as CSV",
+        "description": "The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.",
+        "operationId": "download_weather_csv",
+        "parameters": [
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Metric",
+              "description": "The metric rows are ranked by.",
+              "default": "temperature"
+            },
+            "description": "The metric rows are ranked by."
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Order",
+              "description": "`desc` puts the highest value first, `asc` the lowest.",
+              "default": "desc"
+            },
+            "description": "`desc` puts the highest value first, `asc` the lowest."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep only the first N cities after ranking.",
+              "title": "Limit"
+            },
+            "description": "Keep only the first N cities after ranking."
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "default": [],
+              "title": "City"
+            },
+            "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`weather_data.csv`, with the columns of the exercise.",
+            "content": {
+              "text/csv": {
+                "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph)\nTokyo,15.0,59.0,60.0,3.0,6.7\n"
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/weather/charts/{metric}.png": {
+      "get": {
+        "tags": [
+          "Weather"
+        ],
+        "summary": "Chart one metric across cities",
+        "description": "A PNG bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.",
+        "operationId": "render_weather_chart",
+        "parameters": [
+          {
+            "name": "metric",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Metric"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Order",
+              "description": "`desc` puts the highest value first, `asc` the lowest.",
+              "default": "desc"
+            },
+            "description": "`desc` puts the highest value first, `asc` the lowest."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep only the first N cities after ranking.",
+              "title": "Limit"
+            },
+            "description": "Keep only the first N cities after ranking."
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`.",
+              "default": [],
+              "title": "City"
+            },
+            "description": "Only these cities. Repeat it for more: `?city=Tokyo&city=Paris`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A bar chart, one bar per city.",
+            "content": {
+              "image/png": {}
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Not Found",
+                  "status": 404,
+                  "detail": "No weather has been collected yet.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/readings": {
+      "get": {
+        "tags": [
+          "Readings"
+        ],
+        "summary": "List the reading history, newest first",
+        "description": "Every reading ever stored, one per city and 15-minute window. Paginate with `offset`.",
+        "operationId": "list_readings",
+        "parameters": [
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this city.",
+              "examples": [
+                "Tokyo"
+              ],
+              "title": "City"
+            },
+            "description": "Only this city."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cities": {
+      "get": {
+        "tags": [
+          "Cities"
+        ],
+        "summary": "List the predefined cities",
+        "description": "The 10 cities attached to the exercise. A run that names no city collects these.",
+        "operationId": "list_cities",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Location"
+                  },
+                  "type": "array",
+                  "title": "Response List Cities"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/locations": {
+      "get": {
+        "tags": [
+          "Cities"
+        ],
+        "summary": "Find a city's coordinates by name",
+        "description": "Places matching the name, best match first, from Open-Meteo's geocoding API.\n\nA run uses the first match, so this shows what a name will resolve to before collecting it.",
+        "operationId": "search_locations",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 100,
+              "examples": [
+                "Lisbon"
+              ],
+              "title": "Name"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10,
+              "minimum": 1,
+              "default": 5,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Location"
+                  },
+                  "title": "Response Search Locations"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Bad Gateway",
+                  "status": 502,
+                  "detail": "An upstream API failed: Could not reach …",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid; `invalid_params` says where.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Check the API and its database",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unreachable.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CityFailure": {
+        "properties": {
+          "city": {
+            "type": "string",
+            "title": "City",
+            "examples": [
+              "Xanadu Prime"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "examples": [
+              "City not found"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "city",
+          "reason"
+        ],
+        "title": "CityFailure"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "examples": [
+              "ok"
+            ]
+          },
+          "database": {
+            "type": "string",
+            "title": "Database",
+            "examples": [
+              "ok"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "database"
+        ],
+        "title": "Health"
+      },
+      "Location": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Lisbon"
+            ]
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code",
+            "description": "ISO 3166-1 alpha-2 code, when known.",
+            "examples": [
+              "PT"
+            ]
+          },
+          "latitude": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitude",
+            "examples": [
+              38.71667
+            ]
+          },
+          "longitude": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitude",
+            "examples": [
+              -9.13333
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "country_code",
+          "latitude",
+          "longitude"
+        ],
+        "title": "Location"
+      },
+      "Metric": {
+        "type": "string",
+        "enum": [
+          "temperature",
+          "humidity",
+          "wind_speed"
+        ],
+        "title": "Metric",
+        "description": "What cities can be ranked and charted by."
+      },
+      "Order": {
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "title": "Order"
+      },
+      "RankedReading": {
+        "properties": {
+          "city": {
+            "type": "string",
+            "title": "City",
+            "examples": [
+              "Tokyo"
+            ]
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code",
+            "description": "ISO 3166-1 alpha-2 code.",
+            "examples": [
+              "JP"
+            ]
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude",
+            "examples": [
+              35.6895
+            ]
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude",
+            "examples": [
+              139.6917
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At",
+            "description": "When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.",
+            "examples": [
+              "2026-12-22T12:00:00Z"
+            ]
+          },
+          "temperature_celsius": {
+            "type": "number",
+            "title": "Temperature Celsius",
+            "description": "Air temperature 2 m above ground."
+          },
+          "temperature_fahrenheit": {
+            "type": "number",
+            "title": "Temperature Fahrenheit",
+            "description": "`°C * 9/5 + 32`, rounded to 0.1."
+          },
+          "humidity_percent": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Humidity Percent",
+            "description": "Relative humidity 2 m above ground."
+          },
+          "wind_speed_mps": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wind Speed Mps",
+            "description": "Wind speed 10 m above ground, in m/s."
+          },
+          "wind_speed_mph": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wind Speed Mph",
+            "description": "`m/s * 2.236936`, rounded to 0.1."
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Rank",
+            "description": "Position in the requested ordering, from 1."
+          }
+        },
+        "type": "object",
+        "required": [
+          "city",
+          "country_code",
+          "latitude",
+          "longitude",
+          "observed_at",
+          "temperature_celsius",
+          "temperature_fahrenheit",
+          "humidity_percent",
+          "wind_speed_mps",
+          "wind_speed_mph",
+          "rank"
+        ],
+        "title": "RankedReading"
+      },
+      "Reading": {
+        "properties": {
+          "city": {
+            "type": "string",
+            "title": "City",
+            "examples": [
+              "Tokyo"
+            ]
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code",
+            "description": "ISO 3166-1 alpha-2 code.",
+            "examples": [
+              "JP"
+            ]
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude",
+            "examples": [
+              35.6895
+            ]
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude",
+            "examples": [
+              139.6917
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At",
+            "description": "When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.",
+            "examples": [
+              "2026-12-22T12:00:00Z"
+            ]
+          },
+          "temperature_celsius": {
+            "type": "number",
+            "title": "Temperature Celsius",
+            "description": "Air temperature 2 m above ground."
+          },
+          "temperature_fahrenheit": {
+            "type": "number",
+            "title": "Temperature Fahrenheit",
+            "description": "`°C * 9/5 + 32`, rounded to 0.1."
+          },
+          "humidity_percent": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Humidity Percent",
+            "description": "Relative humidity 2 m above ground."
+          },
+          "wind_speed_mps": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wind Speed Mps",
+            "description": "Wind speed 10 m above ground, in m/s."
+          },
+          "wind_speed_mph": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wind Speed Mph",
+            "description": "`m/s * 2.236936`, rounded to 0.1."
+          }
+        },
+        "type": "object",
+        "required": [
+          "city",
+          "country_code",
+          "latitude",
+          "longitude",
+          "observed_at",
+          "temperature_celsius",
+          "temperature_fahrenheit",
+          "humidity_percent",
+          "wind_speed_mps",
+          "wind_speed_mph"
+        ],
+        "title": "Reading",
+        "description": "One observation of one city. Fahrenheit and mph are calculated from the metric values."
+      },
+      "ReadingPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Reading"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Items in the whole result, across every page."
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "ReadingPage",
+        "description": "One page of readings."
+      },
+      "Run": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus",
+            "description": "`succeeded`: every city collected. `partial`: some failed. `failed`: none collected."
+          },
+          "requested_cities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requested Cities",
+            "examples": [
+              [
+                "Tokyo",
+                "Lisbon",
+                "Xanadu Prime"
+              ]
+            ]
+          },
+          "readings_collected": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Readings Collected",
+            "examples": [
+              2
+            ]
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/CityFailure"
+            },
+            "type": "array",
+            "title": "Failures"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Finished At"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "examples": [
+              412
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "requested_cities",
+          "readings_collected",
+          "failures",
+          "started_at",
+          "finished_at",
+          "duration_ms"
+        ],
+        "title": "Run",
+        "description": "The record of one collection: what was asked, what came back and what failed."
+      },
+      "RunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Items in the whole result, across every page."
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "RunPage",
+        "description": "One page of runs."
+      },
+      "RunRequest": {
+        "properties": {
+          "cities": {
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 25,
+            "title": "Cities",
+            "description": "City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.",
+            "examples": [
+              [
+                "Tokyo",
+                "Lisbon",
+                "Buenos Aires"
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "title": "RunRequest"
+      },
+      "RunStatus": {
+        "type": "string",
+        "enum": [
+          "succeeded",
+          "partial",
+          "failed"
+        ],
+        "title": "RunStatus"
+      },
+      "InvalidParam": {
+        "properties": {
+          "location": {
+            "examples": [
+              "query.limit"
+            ],
+            "title": "Location",
+            "type": "string"
+          },
+          "message": {
+            "examples": [
+              "Input should be greater than or equal to 1"
+            ],
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "location",
+          "message"
+        ],
+        "title": "InvalidParam",
+        "type": "object"
+      },
+      "Problem": {
+        "description": "An error, described as RFC 9457 problem details.",
+        "properties": {
+          "type": {
+            "default": "about:blank",
+            "description": "Always `about:blank`: see `title`.",
+            "title": "Type",
+            "type": "string"
+          },
+          "title": {
+            "description": "The HTTP status phrase.",
+            "examples": [
+              "Not Found"
+            ],
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "examples": [
+              404
+            ],
+            "title": "Status",
+            "type": "integer"
+          },
+          "detail": {
+            "description": "What went wrong, for a human.",
+            "examples": [
+              "No run 0193…"
+            ],
+            "title": "Detail",
+            "type": "string"
+          },
+          "instance": {
+            "description": "The path that failed.",
+            "examples": [
+              "/v1/runs/0193…"
+            ],
+            "title": "Instance",
+            "type": "string"
+          },
+          "invalid_params": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/InvalidParam"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only for 422: every invalid field.",
+            "title": "Invalid Params"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "detail",
+          "instance"
+        ],
+        "title": "Problem",
+        "type": "object"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Runs",
+      "description": "Collect the current weather. Each run records its outcome."
+    },
+    {
+      "name": "Weather",
+      "description": "The latest reading of each city: JSON, CSV and charts."
+    },
+    {
+      "name": "Readings",
+      "description": "The full history of readings, paginated."
+    },
+    {
+      "name": "Cities",
+      "description": "The predefined cities, and the lookup of any other."
+    },
+    {
+      "name": "Health",
+      "description": "Readiness of the API and its database."
+    }
+  ]
+}

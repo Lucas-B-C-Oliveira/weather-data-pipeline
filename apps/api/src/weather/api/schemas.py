@@ -1,0 +1,118 @@
+"""Request and response bodies. Their descriptions and examples are what the OpenAPI docs show."""
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from weather.models import CollectionRun, RunStatus
+
+MAX_CITIES_PER_RUN = 25
+
+CityName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class Order(StrEnum):
+    ASC = "asc"
+    DESC = "desc"
+
+
+class Schema(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class Location(Schema):
+    name: str = Field(examples=["Lisbon"])
+    country_code: str | None = Field(
+        description="ISO 3166-1 alpha-2 code, when known.", examples=["PT"]
+    )
+    latitude: float = Field(ge=-90, le=90, examples=[38.71667])
+    longitude: float = Field(ge=-180, le=180, examples=[-9.13333])
+
+
+class Reading(Schema):
+    """One observation of one city. Fahrenheit and mph are calculated from the metric values."""
+
+    city: str = Field(examples=["Tokyo"])
+    country_code: str | None = Field(description="ISO 3166-1 alpha-2 code.", examples=["JP"])
+    latitude: float = Field(examples=[35.6895])
+    longitude: float = Field(examples=[139.6917])
+    observed_at: datetime = Field(
+        description="When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.",
+        examples=["2026-12-22T12:00:00Z"],
+    )
+    temperature_celsius: float = Field(description="Air temperature 2 m above ground.")
+    temperature_fahrenheit: float = Field(description="`°C * 9/5 + 32`, rounded to 0.1.")
+    humidity_percent: float = Field(ge=0, le=100, description="Relative humidity 2 m above ground.")
+    wind_speed_mps: float = Field(ge=0, description="Wind speed 10 m above ground, in m/s.")
+    wind_speed_mph: float = Field(ge=0, description="`m/s * 2.236936`, rounded to 0.1.")
+
+
+class RankedReading(Reading):
+    rank: int = Field(ge=1, description="Position in the requested ordering, from 1.")
+
+
+class CityFailure(Schema):
+    city: str = Field(examples=["Xanadu Prime"])
+    reason: str = Field(examples=["City not found"])
+
+
+class Run(Schema):
+    """The record of one collection: what was asked, what came back and what failed."""
+
+    id: UUID
+    status: RunStatus = Field(
+        description="`succeeded`: every city collected. `partial`: some failed. "
+        "`failed`: none collected."
+    )
+    requested_cities: list[str] = Field(examples=[["Tokyo", "Lisbon", "Xanadu Prime"]])
+    readings_collected: int = Field(ge=0, examples=[2])
+    failures: list[CityFailure]
+    started_at: datetime
+    finished_at: datetime
+    duration_ms: int = Field(ge=0, examples=[412])
+
+    @classmethod
+    def from_domain(cls, run: CollectionRun) -> Run:
+        return cls(
+            id=run.id,
+            status=run.status,
+            requested_cities=run.requested_cities,
+            readings_collected=run.readings_collected,
+            failures=[CityFailure(city=f.city, reason=f.reason) for f in run.failures],
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            duration_ms=round((run.finished_at - run.started_at).total_seconds() * 1000),
+        )
+
+
+class RunRequest(Schema):
+    cities: list[CityName] = Field(
+        default_factory=list,
+        max_length=MAX_CITIES_PER_RUN,
+        description="City names. Predefined cities use their known coordinates; any other name is "
+        "geocoded with Open-Meteo. Leave empty to collect the 10 predefined cities.",
+        examples=[["Tokyo", "Lisbon", "Buenos Aires"]],
+    )
+
+
+class Page[T: BaseModel](Schema):
+    items: list[T]
+    total: int = Field(ge=0, description="Items in the whole result, across every page.")
+    limit: int
+    offset: int
+
+
+class Health(Schema):
+    status: str = Field(examples=["ok"])
+    database: str = Field(examples=["ok"])
+
+
+class RunPage(Page[Run]):
+    """One page of runs."""
+
+
+class ReadingPage(Page[Reading]):
+    """One page of readings."""
