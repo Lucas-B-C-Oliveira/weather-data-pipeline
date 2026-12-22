@@ -54,7 +54,10 @@ TAGS = [
     },
     {"name": "Weather", "description": "The latest reading of each city: JSON, CSV and charts."},
     {"name": "Readings", "description": "The full history of readings, paginated."},
-    {"name": "Cities", "description": "The predefined cities, and the lookup of any other."},
+    {
+        "name": "Cities",
+        "description": "Every known city, the predefined ones, and the lookup of any other.",
+    },
     {"name": "Health", "description": "Readiness of the API and its database."},
 ]
 

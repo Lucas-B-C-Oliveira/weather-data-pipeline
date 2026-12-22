@@ -203,8 +203,24 @@ def test_lists_the_reading_history(client):
     assert several["total"] == 2
 
 
-def test_lists_the_predefined_cities(client):
+def test_lists_every_known_city_marking_the_predefined_ones(client, repository):
+    repository.save_run(
+        CollectionRun(uuid7(), ["Lisbon", "Tokyo"], 2, [], OBSERVED_AT, OBSERVED_AT),
+        [reading(LISBON, 14, 75, 3), reading(TOKYO, 15, 60, 3)],
+    )
+
     cities = client.get("/v1/cities").json()
+
+    assert len(cities) == 11
+    assert [c["name"] for c in cities] == sorted(c["name"] for c in cities)
+    by_name = {c["name"]: c for c in cities}
+    assert by_name["Lisbon"]["predefined"] is False
+    assert by_name["Tokyo"]["predefined"] is True
+    assert by_name["Moscow"]["predefined"] is True
+
+
+def test_lists_the_predefined_cities(client):
+    cities = client.get("/v1/predefined-cities").json()
 
     assert len(cities) == 10
     assert cities[0] == {

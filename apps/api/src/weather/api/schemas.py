@@ -35,6 +35,12 @@ class Location(Schema):
     longitude: float = Field(ge=-180, le=180, examples=[-9.13333])
 
 
+class City(Location):
+    predefined: bool = Field(
+        description="One of the 10 cities a run collects when it names none.", examples=[False]
+    )
+
+
 class QualityStatus(StrEnum):
     OK = "ok"
     SUSPECT = "suspect"

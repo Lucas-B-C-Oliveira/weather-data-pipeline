@@ -1,19 +1,21 @@
-"""Where the weather is collected: the predefined cities and the lookup of any other."""
+"""Where the weather is collected: the cities known to the API, and the lookup of any other."""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from weather.api.dependencies import GeocoderDep
+from weather import models
+from weather.api.dependencies import GeocoderDep, Repository
 from weather.api.problems import problem_response
-from weather.api.schemas import Location
+from weather.api.schemas import City, Location
 from weather.collect.cities import DEFAULT_CITIES
-from weather.models import City
 
 router = APIRouter(prefix="/v1", tags=["Cities"])
 
+PREDEFINED_NAMES = frozenset(city.name.casefold() for city in DEFAULT_CITIES)
 
-def _to_location(city: City) -> Location:
+
+def _to_location(city: models.City) -> Location:
     return Location(
         name=city.name,
         country_code=city.country_code,
@@ -22,8 +24,23 @@ def _to_location(city: City) -> Location:
     )
 
 
-@router.get("/cities", summary="List the predefined cities")
-def list_cities() -> list[Location]:
+@router.get("/cities", summary="List every known city")
+def list_cities(repository: Repository) -> list[City]:
+    """The predefined cities and every city collected before, by name.
+
+    `predefined` marks the 10 cities a run collects when it names none.
+    """
+    cities: dict[str, models.City] = {}
+    for city in (*DEFAULT_CITIES, *repository.known_cities()):
+        cities.setdefault(city.name.casefold(), city)
+    return [
+        City(**_to_location(city).model_dump(), predefined=key in PREDEFINED_NAMES)
+        for key, city in sorted(cities.items())
+    ]
+
+
+@router.get("/predefined-cities", summary="List the predefined cities")
+def list_predefined_cities() -> list[Location]:
     """The 10 cities attached to the exercise. A run that names no city collects these."""
     return [_to_location(city) for city in DEFAULT_CITIES]
 

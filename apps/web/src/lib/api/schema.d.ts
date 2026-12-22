@@ -149,10 +149,32 @@ export interface paths {
             cookie?: never;
         };
         /**
+         * List every known city
+         * @description The predefined cities and every city collected before, by name.
+         *
+         *     `predefined` marks the 10 cities a run collects when it names none.
+         */
+        get: operations["list_cities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/predefined-cities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
          * List the predefined cities
          * @description The 10 cities attached to the exercise. A run that names no city collects these.
          */
-        get: operations["list_cities"];
+        get: operations["list_predefined_cities"];
         put?: never;
         post?: never;
         delete?: never;
@@ -210,6 +232,36 @@ export interface components {
          * @enum {string}
          */
         ChartTheme: "dark" | "light";
+        /** City */
+        City: {
+            /**
+             * Name
+             * @example Lisbon
+             */
+            name: string;
+            /**
+             * Country Code
+             * @description ISO 3166-1 alpha-2 code, when known.
+             * @example PT
+             */
+            country_code: string | null;
+            /**
+             * Latitude
+             * @example 38.71667
+             */
+            latitude: number;
+            /**
+             * Longitude
+             * @example -9.13333
+             */
+            longitude: number;
+            /**
+             * Predefined
+             * @description One of the 10 cities a run collects when it names none.
+             * @example false
+             */
+            predefined: boolean;
+        };
         /** CityFailure */
         CityFailure: {
             /**
@@ -933,6 +985,26 @@ export interface operations {
         };
     };
     list_cities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["City"][];
+                };
+            };
+        };
+    };
+    list_predefined_cities: {
         parameters: {
             query?: never;
             header?: never;

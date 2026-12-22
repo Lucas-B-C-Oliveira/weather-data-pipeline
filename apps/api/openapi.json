@@ -630,9 +630,35 @@
         "tags": [
           "Cities"
         ],
+        "summary": "List every known city",
+        "description": "The predefined cities and every city collected before, by name.\n\n`predefined` marks the 10 cities a run collects when it names none.",
+        "operationId": "list_cities",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/City"
+                  },
+                  "type": "array",
+                  "title": "Response List Cities"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/predefined-cities": {
+      "get": {
+        "tags": [
+          "Cities"
+        ],
         "summary": "List the predefined cities",
         "description": "The 10 cities attached to the exercise. A run that names no city collects these.",
-        "operationId": "list_cities",
+        "operationId": "list_predefined_cities",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -643,7 +669,7 @@
                     "$ref": "#/components/schemas/Location"
                   },
                   "type": "array",
-                  "title": "Response List Cities"
+                  "title": "Response List Predefined Cities"
                 }
               }
             }
@@ -783,6 +809,67 @@
         ],
         "title": "ChartTheme",
         "description": "The page the chart sits on: dark (the default) or light."
+      },
+      "City": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Lisbon"
+            ]
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code",
+            "description": "ISO 3166-1 alpha-2 code, when known.",
+            "examples": [
+              "PT"
+            ]
+          },
+          "latitude": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitude",
+            "examples": [
+              38.71667
+            ]
+          },
+          "longitude": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitude",
+            "examples": [
+              -9.13333
+            ]
+          },
+          "predefined": {
+            "type": "boolean",
+            "title": "Predefined",
+            "description": "One of the 10 cities a run collects when it names none.",
+            "examples": [
+              false
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "country_code",
+          "latitude",
+          "longitude",
+          "predefined"
+        ],
+        "title": "City"
       },
       "CityFailure": {
         "properties": {
@@ -1445,7 +1532,7 @@
     },
     {
       "name": "Cities",
-      "description": "The predefined cities, and the lookup of any other."
+      "description": "Every known city, the predefined ones, and the lookup of any other."
     },
     {
       "name": "Health",

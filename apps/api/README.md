@@ -54,7 +54,8 @@ The committed [`output/weather_data.csv`](output/weather_data.csv) and
 | `GET /v1/weather.csv` | The same ranking, as the exercise's CSV | As above, plus `temperature_unit`, `wind_speed_unit` |
 | `GET /v1/weather/charts/{metric}.{png,svg}` | A bar chart of `temperature`, `humidity` or `wind_speed` | `order`, `limit`, `city`, `theme`, `temperature_unit`, `wind_speed_unit` |
 | `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `limit`, `offset` |
-| `GET /v1/cities` | The exercise's 10 cities, with coordinates | None |
+| `GET /v1/cities` | Every known city, with coordinates; `predefined` marks the exercise's 10 | None |
+| `GET /v1/predefined-cities` | The exercise's 10 cities, with coordinates | None |
 | `GET /v1/locations` | Places matching a name, with coordinates (Open-Meteo geocoding) | `name`, `limit` |
 | `GET /health` | Whether the API and its database are up | None |
 
