@@ -93,3 +93,16 @@ def test_logs_every_call(caplog):
         client().get_json(URL)
 
     assert "GET https://api.example.com/data → 200" in caplog.text
+
+
+@responses.activate
+def test_hands_back_headers_and_final_url_when_asked():
+    responses.get(
+        URL, json=[1], headers={"Link": '<https://api.example.com/data?page=2>; rel="next"'}
+    )
+
+    response = client().get_json_response(URL, {"page": 1})
+
+    assert response.body == [1]
+    assert response.headers["link"].endswith('rel="next"')
+    assert response.url == f"{URL}?page=1"

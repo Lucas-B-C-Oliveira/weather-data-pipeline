@@ -58,7 +58,7 @@ project, and nothing about the layer above it. A new source is one connector plu
 
 ```mermaid
 flowchart LR
-    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors</i>"]:::sdk
+    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors<br/>pagination · sync state · OAuth 2.0</i>"]:::sdk
     OMC["<b>packages/connector-open-meteo</b><br/>knows Open-Meteo<br/><i>URLs · parameters<br/>response contract · units</i>"]:::conn
     AD["<b>collect/adapters/open_meteo.py</b><br/>knows this project<br/><i>City · WeatherReading<br/>data quality · run failures</i>"]:::adapter
     NEXT["<b>connector-‹next source›</b><br/><i>another weather API</i>"]:::next
@@ -72,6 +72,17 @@ flowchart LR
     classDef adapter fill:#059669,stroke:#047857,color:#fff
     classDef next fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
+
+What the SDK offers, and what Open-Meteo uses of it:
+
+| Capability | Open-Meteo | For the next connectors |
+|---|---|---|
+| HTTP client: timeout, retries with backoff and `Retry-After`, client-side rate limit, one log line per call, typed errors | ✅ Uses it | ✅ |
+| Pagination: cursor, offset, page number, `Link` header (RFC 8288). A page is requested only when iteration reaches it | One request answers every city: no pages | ✅ |
+| Incremental sync: one checkpoint per stream (highest `updated_at` or next cursor), saved atomically, advanced only after a page is handed off. A failed run resumes from the last committed page, repeating at most one page and never skipping one | "Current" weather has no history to sync | ✅ |
+| OAuth 2.0: client credentials and refresh token. Token cached, renewed before it expires and once after a 401, rotated refresh tokens kept, secrets never logged | No authentication | ✅ |
+
+The last three are proven by tests against fake APIs (`packages/connector-sdk/tests`).
 
 ## Swappable libraries
 

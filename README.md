@@ -403,7 +403,7 @@ flowchart LR
 |---|---|
 | [`apps/api`](apps/api) | The exercise's script, the pipeline and the REST API. Details in [its README](apps/api/README.md) |
 | [`apps/web`](apps/web) | Ranks the cities, collects new ones, shows each city's history and every collection. It only talks to the API |
-| [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, not weather |
+| [`packages/connector-sdk`](packages/connector-sdk) | The reusable base of every connector. It knows HTTP, pagination, incremental sync and OAuth 2.0, not weather |
 | [`packages/connector-open-meteo`](packages/connector-open-meteo) | The Open-Meteo connector. It knows Open-Meteo, not this project |
 | [`packages/file-naming`](packages/file-naming) | One naming rule for every generated file ([File names](docs/ARCHITECTURE.md#file-names)) |
 | [`packages/charts`](packages/charts) | Bar charts behind a port; matplotlib is one adapter ([Swappable libraries](docs/ARCHITECTURE.md#swappable-libraries)) |
@@ -427,7 +427,7 @@ flowchart LR
 | **Partial failures** | One bad city never sinks the rest: unknown names, invalid data and outages become the run's `failures`, with the reason | `collect/collector.py` |
 | **Idempotent loads** | Re-collecting, or retrying a collection, updates the reading instead of duplicating it (`ON CONFLICT` upsert) | `storage/repository.py` |
 | **Cities by id, not by name** | Every city has its GeoNames id: two Springfields are two cities, in the database, the API, the CSV and the web app. A name is geocoded and the best match collected; the run records which place it became and the other places of that name. "Springfield, Illinois" or "Cambridge, US" picks one. A predefined name skips geocoding, and a geocoded place with a predefined id ("Moskva") is that city | `collect/cities.py`, `collect/collector.py` |
-| **Authentication** | The SDK takes any `requests` authentication: API key, bearer token, OAuth. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
+| **Authentication** | The SDK takes any `requests` authentication (API key, bearer token) and has OAuth 2.0 built in: client credentials and refresh token, renewed before expiry and after a 401. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
 | **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
 | **Observability, auditing** | One log line per outgoing call (method, URL, status, duration). Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/collection-runs` |
 | **HTTP by the book** | Plural resources, `201` with `Location`, versioned paths (`/v1`), pagination. RFC 9457 errors: `400` malformed JSON, `413` body too large, `415` not JSON, `422` invalid fields (each one listed), `404`, `405` with `Allow`, `429` with `Retry-After`. `HEAD` wherever `GET`. OpenAPI 3.1 with examples, CORS | `api/` |

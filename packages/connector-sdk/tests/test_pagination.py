@@ -1,0 +1,194 @@
+import pytest
+import responses
+
+from connector_sdk import (
+    CursorPaginator,
+    HttpClient,
+    InvalidResponseError,
+    LinkHeaderPaginator,
+    OffsetPaginator,
+    Page,
+    PageNumberPaginator,
+    RetryPolicy,
+)
+
+URL = "https://api.example.com/items"
+
+
+def client() -> HttpClient:
+    return HttpClient(timeout_seconds=1, retry=RetryPolicy(0, backoff_seconds=0))
+
+
+def sent_params() -> list[dict[str, str]]:
+    return [call.request.params for call in responses.calls]
+
+
+@responses.activate
+def test_cursor_follows_the_cursor_until_there_is_none():
+    responses.get(URL, json={"data": [1, 2], "next": "c2"})
+    responses.get(URL, json={"data": [3], "next": None})
+
+    paginator = CursorPaginator(
+        client(), URL, items="data", next_cursor="next", params={"type": "open"}
+    )
+
+    assert list(paginator) == [1, 2, 3]
+    assert sent_params() == [{"type": "open"}, {"type": "open", "cursor": "c2"}]
+
+
+@responses.activate
+def test_pages_are_fetched_only_when_iteration_reaches_them():
+    responses.get(URL, json={"data": [1, 2], "next": "c2"})
+    responses.get(URL, json={"data": [3], "next": None})
+
+    items = iter(CursorPaginator(client(), URL, items="data", next_cursor="next"))
+
+    assert next(items) == 1
+    assert next(items) == 2
+    assert len(responses.calls) == 1
+    assert next(items) == 3
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_cursor_locators_can_be_functions_and_pages_say_how_to_resume():
+    responses.get(URL, json={"result": {"rows": ["a"], "paging": {"after": "x"}}})
+    responses.get(URL, json={"result": {"rows": ["b"], "paging": {}}})
+
+    paginator = CursorPaginator(
+        client(),
+        URL,
+        items=lambda body: body["result"]["rows"],
+        next_cursor=lambda body: body["result"]["paging"].get("after"),
+        cursor_param="after",
+        start="w",
+    )
+
+    assert list(paginator.pages()) == [Page(["a"], "x"), Page(["b"], None)]
+    assert sent_params() == [{"after": "w"}, {"after": "x"}]
+
+
+@responses.activate
+def test_cursor_that_repeats_stops_instead_of_looping_forever():
+    responses.get(URL, json={"data": [1], "next": "same"})
+
+    paginator = CursorPaginator(client(), URL, items="data", next_cursor="next", start="same")
+
+    with pytest.raises(InvalidResponseError, match="same cursor twice"):
+        list(paginator)
+
+
+@responses.activate
+def test_offset_stops_on_a_short_page():
+    responses.get(URL, json={"items": [1, 2]})
+    responses.get(URL, json={"items": [3]})
+
+    paginator = OffsetPaginator(client(), URL, items="items", limit=2)
+
+    assert list(paginator.pages()) == [Page([1, 2], 2), Page([3], None)]
+    assert sent_params() == [{"limit": "2", "offset": "0"}, {"limit": "2", "offset": "2"}]
+
+
+@responses.activate
+def test_offset_stops_on_the_total_without_asking_for_an_empty_page():
+    responses.get(URL, json={"items": [1, 2], "total": 4})
+    responses.get(URL, json={"items": [3, 4], "total": 4})
+
+    assert list(OffsetPaginator(client(), URL, items="items", limit=2, total="total")) == [
+        1,
+        2,
+        3,
+        4,
+    ]
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_offset_stops_on_an_empty_page():
+    responses.get(URL, json={"items": [1, 2]})
+    responses.get(URL, json={"items": []})
+
+    assert list(OffsetPaginator(client(), URL, items="items", limit=2, start=0)) == [1, 2]
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_page_number_counts_pages_and_stops_on_total_pages():
+    responses.get(URL, json={"results": ["a", "b"], "pages": 2})
+    responses.get(URL, json={"results": ["c", "d"], "pages": 2})
+
+    paginator = PageNumberPaginator(
+        client(), URL, items="results", page_size=2, total_pages="pages"
+    )
+
+    assert list(paginator.pages()) == [Page(["a", "b"], 2), Page(["c", "d"], None)]
+    assert sent_params() == [{"per_page": "2", "page": "1"}, {"per_page": "2", "page": "2"}]
+
+
+@responses.activate
+def test_page_number_stops_on_a_short_page():
+    responses.get(URL, json={"results": ["a", "b"]})
+    responses.get(URL, json={"results": ["c"]})
+
+    assert list(PageNumberPaginator(client(), URL, items="results", page_size=2)) == [
+        "a",
+        "b",
+        "c",
+    ]
+
+
+@responses.activate
+def test_link_header_follows_rel_next_including_relative_urls():
+    responses.get(
+        URL,
+        json=[1, 2],
+        headers={"Link": f'<{URL}?page=2>; rel="next", <{URL}?page=3>; rel="last"'},
+    )
+    responses.get(f"{URL}?page=2", json=[3], headers={"Link": '</items?page=3>; rel="next"'})
+    responses.get(f"{URL}?page=3", json=[4], headers={"Link": f'<{URL}?page=1>; rel="first"'})
+
+    paginator = LinkHeaderPaginator(client(), URL, items=lambda body: body, params={"q": "x"})
+
+    assert list(paginator.pages()) == [
+        Page([1, 2], f"{URL}?page=2"),
+        Page([3], f"{URL}?page=3"),
+        Page([4], None),
+    ]
+    assert sent_params() == [{"q": "x"}, {"page": "2"}, {"page": "3"}]
+
+
+@responses.activate
+def test_link_header_resumes_from_a_saved_url():
+    responses.get(f"{URL}?page=5", json=[9])
+
+    assert list(LinkHeaderPaginator(client(), URL, items=lambda b: b, start=f"{URL}?page=5")) == [9]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"data": "oops", "next": None}, "no list of items at 'data'"),
+        ({"data": [], "next": {"x": 1}}, "no usable cursor at 'next'"),
+    ],
+)
+@responses.activate
+def test_a_body_that_breaks_the_contract_is_invalid(body, message):
+    responses.get(URL, json=body)
+
+    with pytest.raises(InvalidResponseError, match=message):
+        list(CursorPaginator(client(), URL, items="data", next_cursor="next"))
+
+
+@responses.activate
+def test_a_total_that_is_not_a_number_is_invalid():
+    responses.get(URL, json={"items": [1], "total": "many"})
+
+    with pytest.raises(InvalidResponseError, match="no whole number at 'total'"):
+        list(OffsetPaginator(client(), URL, items="items", limit=1, total="total"))
+
+
+def test_rejects_a_page_size_that_is_not_positive():
+    with pytest.raises(ValueError, match="limit must be positive"):
+        OffsetPaginator(client(), URL, items="items", limit=0)
+    with pytest.raises(ValueError, match="page_size must be positive"):
+        PageNumberPaginator(client(), URL, items="items", page_size=0)

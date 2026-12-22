@@ -1,7 +1,7 @@
 [project]
 name = "connector-sdk"
 version = "1.0.0"
-description = "The reusable base of every connector: HTTP with timeouts, retries, rate limiting and logs."
+description = "The reusable base of every connector: HTTP with timeouts, retries, rate limiting and logs; pagination, incremental sync state and OAuth 2.0."
 readme = "README.md"
 requires-python = "==3.14.11"
 dependencies = [

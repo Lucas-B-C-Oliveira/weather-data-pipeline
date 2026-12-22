@@ -32,6 +32,15 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
+class JsonResponse:
+    """A JSON body with what some APIs put beside it: headers (e.g. `Link`) and the final URL."""
+
+    body: Any
+    headers: Mapping[str, str]
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
 class RetryPolicy:
     max_retries: int = 3
     # Waits grow as backoff * 2^(attempt - 1): 0.5 s, 1 s, 2 s... unless Retry-After says otherwise.
@@ -72,6 +81,12 @@ class HttpClient:
 
     def get_json(self, url: str, params: Mapping[str, str | int | float] | None = None) -> Any:
         """GET `url` and return its JSON body, or raise a `ConnectorError` subclass."""
+        return self.get_json_response(url, params).body
+
+    def get_json_response(
+        self, url: str, params: Mapping[str, str | int | float] | None = None
+    ) -> JsonResponse:
+        """Like `get_json`, but also keeps the headers and final URL (e.g. for `Link` paging)."""
         if self._rate_limiter:
             self._rate_limiter.wait()
 
@@ -90,9 +105,10 @@ class HttpClient:
         if not response.ok:
             raise UpstreamRejectedError(_describe(url, response))
         try:
-            return response.json()
+            body = response.json()
         except requests.JSONDecodeError as error:
             raise InvalidResponseError(f"{url} did not answer with JSON") from error
+        return JsonResponse(body=body, headers=response.headers, url=response.url)
 
 
 def _describe(url: str, response: requests.Response) -> str:

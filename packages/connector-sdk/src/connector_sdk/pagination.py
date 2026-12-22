@@ -1,0 +1,200 @@
+"""Pagination: walk a listing page by page, requesting a page only when iteration reaches it.
+
+`for item in paginator` yields items. `paginator.pages()` yields whole pages, each with `next`: the
+cursor, offset, page number or URL of the page after it. A connector checkpoints `next` once the
+page's items are handed off, and passes it back as `start` to resume there (see `state.py`).
+Iterating again starts over from `start`.
+"""
+
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import KW_ONLY, dataclass, field
+from typing import Any
+from urllib.parse import urljoin
+
+from requests.utils import parse_header_links
+
+from connector_sdk.errors import InvalidResponseError
+from connector_sdk.http import HttpClient, JsonResponse
+
+# Where a value lives in a JSON body: a top-level key, or a function of the whole body.
+type Locator = str | Callable[[Any], Any]
+
+type Params = Mapping[str, str | int | float]
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    items: list[Any]
+    # What fetches the page after this one; None on the last page.
+    next: str | int | None
+
+
+class Paginator(ABC):
+    __slots__ = ()
+
+    def __iter__(self) -> Iterator[Any]:
+        for page in self.pages():
+            yield from page.items
+
+    @abstractmethod
+    def pages(self) -> Iterator[Page]:
+        """Yield each page, requesting it only once the previous one has been consumed."""
+
+
+@dataclass(frozen=True, slots=True)
+class CursorPaginator(Paginator):
+    """The body names the next page's cursor, sent back as a query parameter; none means done."""
+
+    client: HttpClient
+    url: str
+    _: KW_ONLY
+    items: Locator
+    next_cursor: Locator
+    cursor_param: str = "cursor"
+    params: Params = field(default_factory=dict)
+    start: str | int | None = None
+
+    def pages(self) -> Iterator[Page]:
+        cursor = self.start
+        while True:
+            params = self.params if cursor is None else {**self.params, self.cursor_param: cursor}
+            body = self.client.get_json(self.url, params)
+            next_cursor = _cursor(body, self.next_cursor, self.url)
+            # A cursor that points back at its own page would loop forever.
+            if next_cursor is not None and next_cursor == cursor:
+                raise InvalidResponseError(f"{self.url} returned the same cursor twice")
+            yield Page(_items(body, self.items, self.url), next_cursor)
+            if next_cursor is None:
+                return
+            cursor = next_cursor
+
+
+@dataclass(frozen=True, slots=True)
+class OffsetPaginator(Paginator):
+    """`offset` and `limit` query parameters. Ends on a short page, or after `total` items."""
+
+    client: HttpClient
+    url: str
+    _: KW_ONLY
+    items: Locator
+    limit: int
+    limit_param: str = "limit"
+    offset_param: str = "offset"
+    total: Locator | None = None
+    params: Params = field(default_factory=dict)
+    start: int = 0
+
+    def __post_init__(self) -> None:
+        if self.limit <= 0:
+            raise ValueError("limit must be positive")
+
+    def pages(self) -> Iterator[Page]:
+        offset = self.start
+        while True:
+            params = {**self.params, self.limit_param: self.limit, self.offset_param: offset}
+            body = self.client.get_json(self.url, params)
+            page_items = _items(body, self.items, self.url)
+            offset += len(page_items)
+            last = len(page_items) < self.limit or (
+                self.total is not None and offset >= _count(body, self.total, self.url)
+            )
+            yield Page(page_items, None if last else offset)
+            if last:
+                return
+
+
+@dataclass(frozen=True, slots=True)
+class PageNumberPaginator(Paginator):
+    """`page` and `per_page` query parameters. Ends on a short page, or after `total_pages`."""
+
+    client: HttpClient
+    url: str
+    _: KW_ONLY
+    items: Locator
+    page_size: int
+    page_param: str = "page"
+    size_param: str = "per_page"
+    total_pages: Locator | None = None
+    params: Params = field(default_factory=dict)
+    start: int = 1
+
+    def __post_init__(self) -> None:
+        if self.page_size <= 0:
+            raise ValueError("page_size must be positive")
+
+    def pages(self) -> Iterator[Page]:
+        page = self.start
+        while True:
+            params = {**self.params, self.size_param: self.page_size, self.page_param: page}
+            body = self.client.get_json(self.url, params)
+            page_items = _items(body, self.items, self.url)
+            last = len(page_items) < self.page_size or (
+                self.total_pages is not None and page >= _count(body, self.total_pages, self.url)
+            )
+            yield Page(page_items, None if last else page + 1)
+            if last:
+                return
+            page += 1
+
+
+@dataclass(frozen=True, slots=True)
+class LinkHeaderPaginator(Paginator):
+    """RFC 8288 `Link: <url>; rel="next"` headers. The next URL already carries the query."""
+
+    client: HttpClient
+    url: str
+    _: KW_ONLY
+    items: Locator
+    params: Params = field(default_factory=dict)
+    start: str | None = None
+
+    def pages(self) -> Iterator[Page]:
+        url, params = (self.start, None) if self.start else (self.url, self.params)
+        while True:
+            response = self.client.get_json_response(url, params)
+            next_url = _next_link(response)
+            yield Page(_items(response.body, self.items, url), next_url)
+            if next_url is None:
+                return
+            url, params = next_url, None
+
+
+def _locate(body: Any, locator: Locator) -> Any:
+    if callable(locator):
+        return locator(body)
+    return body.get(locator) if isinstance(body, dict) else None
+
+
+def _describe(locator: Locator) -> str:
+    return repr(locator) if isinstance(locator, str) else "the given locator"
+
+
+def _items(body: Any, locator: Locator, url: str) -> list[Any]:
+    found = _locate(body, locator)
+    if not isinstance(found, list):
+        raise InvalidResponseError(f"{url} has no list of items at {_describe(locator)}")
+    return found
+
+
+def _count(body: Any, locator: Locator, url: str) -> int:
+    found = _locate(body, locator)
+    if not isinstance(found, int) or isinstance(found, bool):
+        raise InvalidResponseError(f"{url} has no whole number at {_describe(locator)}")
+    return found
+
+
+def _cursor(body: Any, locator: Locator, url: str) -> str | int | None:
+    found = _locate(body, locator)
+    if found is None or found == "":
+        return None
+    if not isinstance(found, str | int) or isinstance(found, bool):
+        raise InvalidResponseError(f"{url} has no usable cursor at {_describe(locator)}")
+    return found
+
+
+def _next_link(response: JsonResponse) -> str | None:
+    for link in parse_header_links(response.headers.get("Link", "")):
+        if "next" in link.get("rel", "").split():
+            return urljoin(response.url, link["url"])
+    return None
