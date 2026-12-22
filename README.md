@@ -4,12 +4,24 @@ Collects the current weather of any city from [Open-Meteo](https://open-meteo.co
 with pandas and exports it as `weather_data.csv` and charts. A REST API serves it, a web app uses
 the API.
 
+## What you need
+
+| Tool | Version | Used for |
+|---|---|---|
+| [Git](#git) | any | Cloning the repository |
+| [Docker](#docker) | 24+, with Compose | Running PostgreSQL, the API and the web app |
+| [Node.js](#nodejs) (with npm) | 24+ | Running the monorepo scripts |
+| [pnpm](#pnpm) | 10 | Installing and running the workspaces |
+| [uv](#uv-and-python) (brings Python) | 0.11+ | Only to run the script or the API checks outside Docker |
+
+Each link goes to the install commands for macOS, Linux and Windows, in
+[Installing the tools](#installing-the-tools) at the end of this file.
+
 ## Run it
 
-Needs [Docker](https://www.docker.com) (or [OrbStack](https://orbstack.dev)), Node 24+ and
-[pnpm](https://pnpm.io) 10.
-
 ```bash
+git clone <this repository> weather-data-pipeline
+cd weather-data-pipeline
 pnpm install
 pnpm dev
 ```
@@ -156,3 +168,75 @@ curl -o temperature.png localhost:8000/v1/weather/charts/temperature.png
 | `GET /v1/readings` | Every stored reading, newest first, paginated |
 | `GET /v1/cities`, `GET /v1/locations?name=` | The predefined cities; any city's coordinates |
 | `GET /health` | API and database readiness |
+
+## Installing the tools
+
+Run the commands in a terminal: Terminal on macOS, your shell on Linux, PowerShell on Windows.
+Open a new terminal after installing, then check everything with:
+
+```bash
+git --version
+docker compose version
+node --version
+pnpm --version
+```
+
+### Git
+
+| System | Command |
+|---|---|
+| macOS | `xcode-select --install` |
+| Linux (Debian, Ubuntu) | `sudo apt update && sudo apt install -y git` |
+| Linux (Fedora) | `sudo dnf install -y git` |
+| Windows | `winget install --id Git.Git -e` |
+
+### Docker
+
+Every option below includes Docker Compose. Docker must be running before `pnpm dev`.
+
+| System | Command |
+|---|---|
+| macOS | `brew install --cask orbstack` (lighter), or `brew install --cask docker` (Docker Desktop) |
+| Linux | `curl -fsSL https://get.docker.com \| sh`, then `sudo usermod -aG docker $USER` and log in again |
+| Windows | `wsl --install`, restart, then `winget install -e --id Docker.DockerDesktop` |
+
+No Homebrew on macOS? Get it at <https://brew.sh>, or download
+[OrbStack](https://orbstack.dev/download) or
+[Docker Desktop](https://www.docker.com/products/docker-desktop/) directly.
+
+### Node.js
+
+Through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per project. npm comes
+with Node.
+
+| System | Command |
+|---|---|
+| macOS | `brew install fnm` |
+| Linux | `curl -fsSL https://fnm.vercel.app/install \| bash` |
+| Windows | `winget install Schniz.fnm` |
+
+Then, on every system, in a new terminal:
+
+```bash
+fnm install 24
+fnm default 24
+```
+
+### pnpm
+
+On every system, once Node is installed:
+
+```bash
+npm install --global pnpm@10
+```
+
+### uv and Python
+
+Only to run the exercise's script or the Python checks on your machine: Docker brings its own Python.
+uv downloads the right Python (3.14) by itself the first time it runs.
+
+| System | Command |
+|---|---|
+| macOS | `brew install uv` |
+| Linux | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Windows | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
