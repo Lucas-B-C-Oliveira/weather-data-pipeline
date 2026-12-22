@@ -6,7 +6,12 @@ class ConnectorError(Exception):
 
 
 class UpstreamUnavailableError(ConnectorError):
-    """Unreachable, timed out, rate limited or failing (5xx), even after retrying."""
+    """Unreachable, timed out, rate limited (429) or failing (5xx). The transient ones (429, 500,
+    502, 503, 504, connection errors, timeouts) were retried first; any other 5xx was not."""
+
+
+class QuotaExhaustedError(UpstreamUnavailableError):
+    """The client's own budget for the API's quota is spent: the call was not even sent."""
 
 
 class UpstreamRejectedError(ConnectorError):

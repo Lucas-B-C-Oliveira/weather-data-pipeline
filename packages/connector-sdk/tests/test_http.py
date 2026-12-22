@@ -6,8 +6,11 @@ import responses
 from requests.auth import HTTPBasicAuth
 
 from connector_sdk import (
+    CallBudget,
     HttpClient,
     InvalidResponseError,
+    Quota,
+    QuotaExhaustedError,
     RetryPolicy,
     UpstreamRejectedError,
     UpstreamUnavailableError,
@@ -16,10 +19,8 @@ from connector_sdk import (
 URL = "https://api.example.com/data"
 
 
-def client(max_retries: int = 0, **options) -> HttpClient:
-    return HttpClient(
-        timeout_seconds=1, retry=RetryPolicy(max_retries, backoff_seconds=0), **options
-    )
+def client(max_retries: int = 0, backoff_seconds: float = 0, **options) -> HttpClient:
+    return HttpClient(timeout_seconds=1, retry=RetryPolicy(max_retries, backoff_seconds), **options)
 
 
 @responses.activate
@@ -31,13 +32,45 @@ def test_returns_the_json_body():
 
 
 @responses.activate
-def test_retries_transient_failures_and_honours_retry_after():
+def test_retries_transient_failures_with_backoff_or_the_wait_asked_for():
     responses.get(URL, status=503)
-    responses.get(URL, status=429, headers={"Retry-After": "0"})
+    responses.get(URL, status=429, headers={"Retry-After": "7"})
+    responses.get(URL, body=requests.ConnectTimeout("slow"))
     responses.get(URL, json={"ok": True})
+    waits: list[float] = []
 
-    assert client(max_retries=2).get_json(URL) == {"ok": True}
-    assert len(responses.calls) == 3
+    assert client(3, backoff_seconds=0.5, sleep=waits.append).get_json(URL) == {"ok": True}
+    # Backoff 0.5 s, then Retry-After's 7 s (longer than the 1 s backoff), then 2 s.
+    assert waits == [0.5, 7, 2]
+    assert len(responses.calls) == 4
+
+
+@responses.activate
+def test_logs_every_attempt_with_its_outcome_and_the_wait_before_the_next(caplog):
+    responses.get(URL, status=503)
+    responses.get(URL, body=requests.ConnectionError("refused"))
+    responses.get(URL, json={})
+
+    with caplog.at_level(logging.INFO, logger="connector_sdk.http"):
+        client(2, backoff_seconds=1, sleep=lambda _: None).get_json(URL, {"api_key": "s3cr3t"})
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) == 3
+    assert lines[0].startswith("GET https://api.example.com/data?api_key=*** → 503 in ")
+    assert lines[0].endswith("(attempt 1/3, retrying in 1 s)")
+    assert " → connection failed in " in lines[1]
+    assert lines[1].endswith("(attempt 2/3, retrying in 2 s)")
+    assert lines[2].endswith("(attempt 3/3)")
+    assert "s3cr3t" not in caplog.text
+
+
+@responses.activate
+def test_does_not_wait_longer_than_the_policy_allows():
+    responses.get(URL, status=503, headers={"Retry-After": "3600"})
+
+    with pytest.raises(UpstreamUnavailableError, match="answered 503"):
+        client(3, sleep=pytest.fail).get_json(URL)
+    assert len(responses.calls) == 1
 
 
 @responses.activate
@@ -46,6 +79,16 @@ def test_gives_up_after_the_last_retry_as_unavailable():
 
     with pytest.raises(UpstreamUnavailableError, match="answered 503"):
         client(max_retries=1).get_json(URL)
+
+
+@pytest.mark.parametrize("status", [501, 505, 511])
+@responses.activate
+def test_a_lasting_server_failure_is_unavailable_without_retrying(status):
+    responses.get(URL, status=status, body="not implemented")
+
+    with pytest.raises(UpstreamUnavailableError, match=f"answered {status}"):
+        client(max_retries=3, sleep=pytest.fail).get_json(URL)
+    assert len(responses.calls) == 1
 
 
 @pytest.mark.parametrize("status", [400, 401, 404, 422])
@@ -70,11 +113,13 @@ def test_never_retries_a_rejection(status):
 @responses.activate
 def test_reports_an_unreachable_host_in_a_few_words(failure, reason, caplog):
     # requests' own text repeats the whole URL, query included: none of it reaches the reason.
-    failure.args = (f"HTTPSConnectionPool(host='api.example.com'): Max retries: {URL}?q=secret",)
+    failure.args = (
+        f"HTTPSConnectionPool(host='api.example.com'): Max retries: {URL}?token=secret",
+    )
     responses.get(URL, body=failure)
 
     with caplog.at_level(logging.INFO), pytest.raises(UpstreamUnavailableError) as raised:
-        client().get_json(URL, {"q": "secret"})
+        client().get_json(URL, {"token": "secret"})
 
     assert str(raised.value) == f"Could not reach api.example.com: {reason}"
     assert "secret" not in caplog.text
@@ -84,10 +129,19 @@ def test_reports_an_unreachable_host_in_a_few_words(failure, reason, caplog):
 def test_says_how_many_retries_failed():
     responses.get(URL, body=requests.ConnectionError("refused"))
 
+    with pytest.raises(UpstreamUnavailableError, match=r"connection failed \(after 1 retry\)$"):
+        client(max_retries=1, sleep=lambda _: None).get_json(URL)
+
+
+@responses.activate
+def test_says_how_many_retries_failed_when_several():
+    responses.get(URL, body=requests.ConnectionError("refused"))
+
     with pytest.raises(UpstreamUnavailableError) as raised:
-        client(max_retries=2).get_json(URL)
+        client(max_retries=2, sleep=lambda _: None).get_json(URL)
 
     assert str(raised.value).endswith("connection failed (after 2 retries)")
+    assert len(responses.calls) == 3
 
 
 @responses.activate
@@ -110,13 +164,16 @@ def test_identifies_itself_and_authenticates_when_asked():
 
 
 @responses.activate
-def test_logs_every_call(caplog):
+def test_stops_before_sending_once_the_call_budget_is_spent():
     responses.get(URL, json={})
+    budget = CallBudget([Quota(2, 3600, "per hour")], clock=lambda: 0.0)
+    http = client(call_budget=budget)
 
-    with caplog.at_level(logging.INFO, logger="connector_sdk.http"):
-        client().get_json(URL)
-
-    assert "GET https://api.example.com/data → 200" in caplog.text
+    http.get_json(URL)
+    http.get_json(URL)
+    with pytest.raises(QuotaExhaustedError, match="Quota of 2 calls per hour spent"):
+        http.get_json(URL)
+    assert len(responses.calls) == 2
 
 
 @responses.activate

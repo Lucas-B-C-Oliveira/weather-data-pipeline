@@ -12,10 +12,10 @@ APIs.
 | What | How |
 |---|---|
 | Timeout | On every request |
-| Retries | Only what can recover: connection errors, timeouts, 429 and 5xx. Exponential backoff, honouring `Retry-After`. Only GET, which is safe to repeat |
-| Rate limit | Optional client-side limit (`max_requests_per_second`), plus the API's own 429 |
-| Logs | One line per call: method, URL, status, duration |
-| Errors | Typed: `UpstreamUnavailableError` (retrying failed), `UpstreamRejectedError` (4xx), `InvalidResponseError` (broken contract) |
+| Retries | Only what can recover: connection errors, timeouts, 429, 500, 502, 503 and 504. Exponential backoff, or the wait `Retry-After` asks for (up to `max_wait_seconds`). Only GET, which is safe to repeat |
+| Rate limit | Optional: `max_requests_per_second` spaces calls out; `call_budget` (`CallBudget` of `Quota`s, per minute, hour, day...) refuses a call before it is sent once a quota is spent. Both count every attempt. In the process's memory |
+| Logs | One line per attempt: method, URL (secret parameters masked), status or error, duration, attempt number, wait before the next |
+| Errors | Typed: `UpstreamUnavailableError` (unreachable, 429 or 5xx; the transient ones retried first), `QuotaExhaustedError` (the budget is spent, nothing sent), `UpstreamRejectedError` (4xx other than 429), `InvalidResponseError` (broken contract) |
 | Authentication | Any `requests` auth (API key, bearer...), when a connector needs it |
 | OAuth 2.0 | `ClientCredentialsAuth`, `RefreshTokenAuth`: token cached, renewed before it expires and after a 401 (the request is repeated once), rotated refresh tokens kept. Secrets never logged |
 | Pagination | `CursorPaginator`, `OffsetPaginator`, `PageNumberPaginator`, `LinkHeaderPaginator` (RFC 8288): a page is requested only when iteration reaches it. Yields items, or pages with `next` to resume from |

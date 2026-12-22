@@ -78,7 +78,7 @@ What the SDK offers, and what Open-Meteo uses of it:
 
 | Capability | Open-Meteo | For the next connectors |
 |---|---|---|
-| HTTP client: timeout, retries with backoff and `Retry-After`, client-side rate limit, one log line per call, typed errors | ✅ Uses it | ✅ |
+| HTTP client: timeout, retries with backoff and `Retry-After`, client-side rate limit and quota budget, one log line per attempt, typed errors | ✅ Uses it, with the free tier's quotas | ✅ |
 | Pagination: cursor, offset, page number, `Link` header (RFC 8288). A page is requested only when iteration reaches it | One request answers every city: no pages | ✅ |
 | Incremental sync: one checkpoint per stream (highest `updated_at` or next cursor), saved atomically, advanced only after a page is handed off. A failed run resumes from the last committed page, repeating at most one page and never skipping one | "Current" weather has no history to sync | ✅ |
 | OAuth 2.0: client credentials and refresh token. Token cached, renewed before it expires and once after a 401, rotated refresh tokens kept, secrets never logged | No authentication | ✅ |

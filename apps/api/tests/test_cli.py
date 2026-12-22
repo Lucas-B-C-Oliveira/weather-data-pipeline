@@ -89,7 +89,8 @@ def test_an_outage_is_one_short_line_saying_how_many_cities_it_hit():
 
 
 @responses.activate
-def test_an_outage_prints_one_warning_for_the_whole_batch(tmp_path, caplog):
+def test_an_outage_prints_one_warning_for_the_whole_batch(tmp_path, caplog, monkeypatch):
+    monkeypatch.setenv("WEATHER_MAX_RETRIES", "1")  # one retry: a 0.5 s wait, not the default 3.5 s
     responses.get(FORECAST_URL, body=requests.ConnectionError("HTTPSConnectionPool: url: /v1/x?y"))
 
     with caplog.at_level(logging.INFO):
@@ -98,5 +99,5 @@ def test_an_outage_prints_one_warning_for_the_whole_batch(tmp_path, caplog):
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warnings == [
         "Skipped 10 cities (New York, Tokyo, London and 7 more): "
-        "Could not reach api.open-meteo.com: connection failed (after 3 retries)"
+        "Could not reach api.open-meteo.com: connection failed (after 1 retry)"
     ]

@@ -12,6 +12,7 @@ from open_meteo import (
     CurrentConditions,
     OpenMeteoClient,
     Place,
+    create_http_client,
 )
 
 TOKYO = Coordinates(35.6895, 139.6917)
@@ -188,3 +189,14 @@ def test_rejects_an_unexpected_geocoding_response(client):
 
     with pytest.raises(InvalidResponseError, match="Unexpected response"):
         client.search_places("Lisbon", limit=1)
+
+
+def test_counts_calls_against_the_free_tier_quotas():
+    http = create_http_client(timeout_seconds=1, max_retries=0)
+
+    assert http._call_budget is not None
+    assert [(q.calls, q.per_seconds) for q in http._call_budget._quotas] == [
+        (600, 60),
+        (5_000, 3_600),
+        (10_000, 86_400),
+    ]

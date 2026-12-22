@@ -3,6 +3,7 @@
 from connector_sdk.errors import (
     ConnectorError,
     InvalidResponseError,
+    QuotaExhaustedError,
     UpstreamRejectedError,
     UpstreamUnavailableError,
 )
@@ -16,10 +17,11 @@ from connector_sdk.pagination import (
     PageNumberPaginator,
     Paginator,
 )
-from connector_sdk.rate_limit import RateLimiter
+from connector_sdk.rate_limit import CallBudget, Quota, RateLimiter
 from connector_sdk.state import JsonFileStateStore, JsonValue, MemoryStateStore, StateStore
 
 __all__ = [
+    "CallBudget",
     "ClientCredentialsAuth",
     "ConnectorError",
     "CursorPaginator",
@@ -35,6 +37,8 @@ __all__ = [
     "Page",
     "PageNumberPaginator",
     "Paginator",
+    "Quota",
+    "QuotaExhaustedError",
     "RateLimiter",
     "RefreshTokenAuth",
     "RetryPolicy",

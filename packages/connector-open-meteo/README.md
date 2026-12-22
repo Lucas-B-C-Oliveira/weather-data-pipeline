@@ -11,6 +11,7 @@ models in an adapter.
 | Owns | Does not own |
 |---|---|
 | URLs and query parameters | HTTP: the SDK |
+| The free tier's limits: 5 calls a second, and 600 a minute, 5,000 an hour, 10,000 a day counted per client (`FREE_TIER_QUOTAS`) | |
 | The response contract: fields and types | Whether values are plausible: the project decides |
 | Units: asks for °C and m/s, converts °F, km/h, mph and knots | The project's models (`City`, `WeatherReading`) |
 | One request for many points; one unusable answer never discards the others | |

@@ -6,7 +6,7 @@ HTTP itself (timeouts, retries, rate limits, logs) comes from the connector SDK.
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from connector_sdk import HttpClient, InvalidResponseError, RetryPolicy
+from connector_sdk import CallBudget, HttpClient, InvalidResponseError, Quota, RetryPolicy
 from pydantic import ValidationError
 
 from open_meteo.models import Coordinates, CurrentConditions, Place
@@ -15,8 +15,17 @@ from open_meteo.payloads import CurrentUnits, ForecastPayload, GeocodingPayload
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 
-# The free tier allows 600 calls a minute; 5 a second leaves room for other clients.
+# The free tier's limits (open-meteo.com/en/terms): 600 calls a minute, 5,000 an hour, 10,000 a
+# day. One HTTP request is one call (pricing FAQ), whatever the number of coordinates in it as far
+# as the docs say; geocoding is counted too, since nothing exempts it. Calls are spaced at 5 a
+# second, within the minute's limit, and refused on this side once an hour's or a day's is spent:
+# Open-Meteo blocks clients that go over.
 MAX_REQUESTS_PER_SECOND = 5
+FREE_TIER_QUOTAS = (
+    Quota(600, 60, "per minute"),
+    Quota(5_000, 60 * 60, "per hour"),
+    Quota(10_000, 24 * 60 * 60, "per day"),
+)
 
 # Units are requested as °C and m/s. Another unit Open-Meteo knows is converted; an unknown unit
 # makes the answer unusable.
@@ -36,11 +45,13 @@ WIND_SPEED_TO_MPS: dict[str, Callable[[float], float]] = {
 def create_http_client(
     timeout_seconds: float, max_retries: int, user_agent: str = "connector-open-meteo/1.0"
 ) -> HttpClient:
-    """An SDK client tuned to Open-Meteo's limits."""
+    """An SDK client tuned to Open-Meteo's free tier: calls spaced out, and counted against its
+    quotas. The count is this client's own: share the client to share the count."""
     return HttpClient(
         timeout_seconds=timeout_seconds,
         retry=RetryPolicy(max_retries=max_retries),
         max_requests_per_second=MAX_REQUESTS_PER_SECOND,
+        call_budget=CallBudget(FREE_TIER_QUOTAS),
         user_agent=user_agent,
     )
 
