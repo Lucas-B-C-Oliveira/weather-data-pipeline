@@ -345,7 +345,8 @@ From the repository's root.
 | A port must be fixed | `WEB_PORT=4000 pnpm start` (also `API_PORT`, `POSTGRES_PORT`) |
 | Windows | Use PowerShell; run one command per line, as above; Docker Desktop needs WSL 2 |
 | Windows (cmd, not PowerShell): `cat` not found | `type output\weather_data.csv` |
-| Windows: `node`, `npm` or `pnpm` not found | Run `fnm env --use-on-cd --shell powershell \| Out-String \| Invoke-Expression` in that window ([Node.js](#install-node)) |
+| Windows: `npm` says "running scripts is disabled" | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then run the command again |
+| Windows: `node` or `npm` not found | Close every terminal and open a new one after installing Node |
 | Apple Silicon | Nothing to do: every image runs natively on arm64 |
 | The script says `Invalid setting` | Fix or remove that `WEATHER_*` variable, in the shell or `apps/api/.env` |
 
@@ -466,10 +467,12 @@ winget install -e --id Docker.DockerDesktop
 
 ### Node.js
 
-Through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per project. npm comes
-with Node.
+Windows: download and open the official installer, then click Next to the end (npm comes with
+it): <https://nodejs.org/dist/v26.15.1/node-v26.15.1-x64.msi>. Then close every terminal and
+open a new PowerShell.
 
-fnm must be set up in your shell, or `node` and `npm` are not found.
+macOS and Linux: through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per
+project. npm comes with Node. fnm must be set up in your shell, or `node` and `npm` are not found.
 
 macOS (zsh, the default shell):
 
@@ -487,19 +490,7 @@ Linux (the installer sets up your shell):
 curl -fsSL https://fnm.vercel.app/install | bash
 ```
 
-Windows (PowerShell, no administrator needed):
-
-```powershell
-winget install Schniz.fnm
-```
-
-Then, in every new PowerShell window, before `node`, `npm` or `pnpm`:
-
-```powershell
-fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression
-```
-
-Then, on every system, in a new terminal (on Windows, after the line above):
+Then, in a new terminal:
 
 ```bash
 fnm install 26.15.1
