@@ -28,7 +28,7 @@ More detail on every design choice: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 | [uv](#install-uv) | 0.14.0 | The script, and the Python side of `pnpm test`, `pnpm check` and `pnpm openapi` (uv brings Python 3.14 by itself) |
 | [Docker](#install-docker) | Compose v2 or newer | The API, the database and the web app |
 | [Node.js](#install-node) | 26.15.1 | The project's commands |
-| [pnpm](#install-pnpm) | 10.34.10 | The project's commands |
+| [pnpm](#install-node) | 10.34.10 | The project's commands |
 
 The script needs only Git and uv. Docker must be running before step 4.
 
@@ -346,7 +346,7 @@ From the repository's root.
 | Windows | Use PowerShell; run one command per line, as above; Docker Desktop needs WSL 2 |
 | Windows (cmd, not PowerShell): `cat` not found | `type output\weather_data.csv` |
 | Windows: `npm` says "running scripts is disabled" | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then run the command again |
-| Windows: `node` or `npm` not found | Close every terminal and open a new one after installing Node |
+| Windows: `node` or `npm` not found | Close the terminal and open a new one after installing Node |
 | Apple Silicon | Nothing to do: every image runs natively on arm64 |
 | The script says `Invalid setting` | Fix or remove that `WEATHER_*` variable, in the shell or `apps/api/.env` |
 
@@ -464,53 +464,46 @@ winget install -e --id Docker.DockerDesktop
 ```
 
 <a name="install-node"></a>
-
-### Node.js
-
-Windows: download and open the official installer, then click Next to the end (npm comes with
-it): <https://nodejs.org/dist/v26.15.1/node-v26.15.1-x64.msi>. Then close every terminal and
-open a new PowerShell.
-
-macOS and Linux: through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per
-project. npm comes with Node. fnm must be set up in your shell, or `node` and `npm` are not found.
-
-macOS (zsh, the default shell):
-
-```bash
-brew install fnm
-```
-
-```bash
-echo 'eval "$(fnm env --use-on-cd --shell zsh)"' >> ~/.zshrc
-```
-
-Linux (the installer sets up your shell):
-
-```bash
-curl -fsSL https://fnm.vercel.app/install | bash
-```
-
-Then, in a new terminal:
-
-```bash
-fnm install 26.15.1
-```
-
-```bash
-fnm default 26.15.1
-```
-
-Using [asdf](https://asdf-vm.com) instead? Run `asdf install` in the repository; it reads
-`.tool-versions`.
-
 <a name="install-pnpm"></a>
 
-### pnpm
+### Node.js and pnpm
 
-Once Node is installed:
+npm comes with Node.js; pnpm is installed with npm.
+
+Windows (PowerShell; accept the permission prompt):
+
+```powershell
+winget install -e --id OpenJS.NodeJS.LTS --version 26.15.1
+```
+
+Close the terminal, open a new one, then:
+
+```powershell
+npm install --global pnpm@10.34.10
+```
+
+macOS:
 
 ```bash
-npm install --global pnpm@10.34.10
+curl -fsSLO https://nodejs.org/dist/v26.15.1/node-v26.15.1.pkg
+```
+
+```bash
+sudo installer -pkg node-v26.15.1.pkg -target /
+```
+
+```bash
+sudo npm install --global pnpm@10.34.10
+```
+
+Linux (x64):
+
+```bash
+curl -fsSL https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz | sudo tar -xJ -C /usr/local --strip-components=1
+```
+
+```bash
+sudo npm install --global pnpm@10.34.10
 ```
 
 ### Versions
