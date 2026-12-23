@@ -68,10 +68,15 @@ Where each part of the script is in the code, and every option: [The script](#th
 
 **4. Start the API, the database and the web app.** This needs more tools:
 [Docker](#install-docker) (Compose v2 or newer, running), [Node.js 26.15.1 with npm, and pnpm
-10.34.10](#install-node). Back at the repository's root:
+10.34.10](#install-node). Open Docker Desktop and wait until it says the engine is running.
+Back at the repository's root:
 
 ```bash
 cd ../..
+```
+
+```bash
+pnpm install
 ```
 
 ```bash
@@ -330,8 +335,8 @@ Every parameter, answer and error is described in the reference.
 ### Every command
 
 From the repository's root. They need [Node.js and pnpm](#install-node); the tests and checks
-also need [uv](#install-uv) and, for `pnpm test`, [Docker](#install-docker). Run `pnpm install`
-once before `pnpm test`, `pnpm check`, `pnpm build` and `pnpm openapi`.
+also need [uv](#install-uv) and, for `pnpm test`, [Docker](#install-docker). `pnpm install`
+(step 4) comes first.
 
 | Command | Does |
 |---|---|
