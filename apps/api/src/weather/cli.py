@@ -2,9 +2,8 @@
 
 No database needed: it calls Open-Meteo and writes files. `main` runs four steps, in order:
 
-1. Input: which cities, from the command line (`--cities`; by default the exercise's 10), and
-   how to rank them. Settings (timeouts, retries) come from the environment or `apps/api/.env`,
-   read by python-dotenv (`config.py`).
+1. Input: which cities (`--cities`; by default the exercise's 10) and how to rank them. Settings
+   (timeouts, retries) come from the environment or `apps/api/.env`, via python-dotenv.
 2. Retrieve: a name that is not predefined is located with Open-Meteo's geocoding API (the
    bonus); then the current weather of every city comes from Open-Meteo's forecast API, in one
    HTTP request made with `requests` (through the connector SDK, `packages/connector-sdk`).
