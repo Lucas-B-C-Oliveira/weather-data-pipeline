@@ -1,9 +1,16 @@
+from datetime import timedelta
+
 from charts import Bar, BarChart, ImageFormat
 
-from tests.conftest import LONDON, TOKYO, reading
+from tests.conftest import LONDON, OBSERVED_AT, TOKYO, reading
 from weather.attribution import CHART_CREDIT
 from weather.collect.cities import city_names
-from weather.export.charts import COLOR_SCALES, render_weather_chart, weather_chart
+from weather.export.charts import (
+    COLOR_SCALES,
+    OLD_READINGS_NOTE,
+    render_weather_chart,
+    weather_chart,
+)
 from weather.process.report import Metric, rank_cities
 
 
@@ -46,6 +53,28 @@ def test_every_chart_credits_the_data():
     rows = rank_cities([reading(TOKYO, 15, 60, 3)], Metric.TEMPERATURE, name_of=city_names())
 
     assert weather_chart(rows, Metric.TEMPERATURE).footnote == CHART_CREDIT
+
+
+def test_a_reading_older_than_3_hours_is_marked_with_its_age_and_the_mark_explained():
+    now = OBSERVED_AT + timedelta(hours=17, minutes=20)
+    rows = rank_cities(
+        [reading(LONDON, 12, 70, 4), reading(TOKYO, 15, 60, 3, observed_at=now)],
+        Metric.TEMPERATURE,
+        name_of=city_names(),
+    )
+
+    chart = weather_chart(rows, Metric.TEMPERATURE, now=now)
+
+    assert [bar.label for bar in chart.bars] == ["Tokyo", "London · 17 h old"]
+    assert chart.footnote == f"{OLD_READINGS_NOTE}\n{CHART_CREDIT}"
+
+
+def test_current_readings_carry_no_mark():
+    rows = rank_cities([reading(TOKYO, 15, 60, 3)], Metric.TEMPERATURE, name_of=city_names())
+
+    chart = weather_chart(rows, Metric.TEMPERATURE, now=OBSERVED_AT + timedelta(hours=3))
+
+    assert (chart.bars[0].label, chart.footnote) == ("Tokyo", CHART_CREDIT)
 
 
 def test_a_temperature_has_the_web_app_s_colour():

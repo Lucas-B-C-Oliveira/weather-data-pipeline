@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectedPlaces, failureOf, fullName } from "./cities";
+import { collectedPlaces, failureOf, fullName, splitDisplayName } from "./cities";
 
 const MISSOURI = {
   id: "geonames:4409896",
@@ -47,5 +47,28 @@ describe("a run's outcome per city", () => {
 
   it("lists only the places collected", () => {
     expect(collectedPlaces(run).map((place) => place.id)).toEqual([TOKYO.id]);
+  });
+});
+
+describe("splitDisplayName", () => {
+  it("keeps the name for the first line and the place for the second", () => {
+    expect(
+      splitDisplayName({
+        city: "Springfield",
+        display_name: "Springfield (Missouri, United States)",
+      }),
+    ).toEqual({ name: "Springfield", place: "Missouri, United States" });
+  });
+  it("has no place when the name alone identifies the city", () => {
+    expect(splitDisplayName({ city: "Tokyo", display_name: "Tokyo" })).toEqual({
+      name: "Tokyo",
+      place: null,
+    });
+  });
+  it("keeps a name with its own parentheses whole", () => {
+    expect(splitDisplayName({ city: "Ciudad (Vieja)", display_name: "Ciudad (Vieja)" })).toEqual({
+      name: "Ciudad (Vieja)",
+      place: null,
+    });
   });
 });

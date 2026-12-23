@@ -6,6 +6,7 @@ import { ChartFigure } from "@/components/weather/chart-figure";
 import { FreshnessBadge } from "@/components/weather/freshness-badge";
 import { QualityFlag } from "@/components/weather/quality-flag";
 import type { Metric, Order, RankedReading } from "@/lib/api/client";
+import { splitDisplayName } from "@/lib/cities";
 import { flag, formatNumber } from "@/lib/format";
 import {
   barLengths,
@@ -55,9 +56,21 @@ export async function RankingTable({
 
       {readings.length === 0 ? (
         <p className="rounded-xl border border-dashed px-5 py-10 text-center text-muted-foreground">
-          {ranking.recent
-            ? "No city has a reading from the last 3 hours. Collect again, or show every reading."
-            : "Cities appear here after the first collection."}
+          {ranking.recent ? (
+            <>
+              No city has a reading from the last 3 hours. Collect again, or{" "}
+              <Link
+                href={rankingHref({ ...ranking, recent: false })}
+                scroll={false}
+                className="text-foreground underline underline-offset-4"
+              >
+                show every reading
+              </Link>
+              .
+            </>
+          ) : (
+            "Cities appear here after the first collection."
+          )}
         </p>
       ) : (
         <table className="w-full border-separate border-spacing-0 text-sm tabular-nums">
@@ -109,24 +122,7 @@ export async function RankingTable({
                 >
                   <Td className="text-muted-foreground">{reading.rank}</Td>
                   <Td>
-                    <div className="flex flex-wrap items-center gap-x-2 font-medium">
-                      <Link
-                        href={cityHref(reading.city_id)}
-                        className="underline-offset-4 hover:underline focus-visible:underline"
-                      >
-                        <span aria-hidden className="mr-2">
-                          {flag(reading.country_code)}
-                        </span>
-                        {/* As the API names it: with its place when the name alone is ambiguous. */}
-                        {reading.display_name}
-                      </Link>
-                      <QualityFlag quality={reading.quality} />
-                      {justCollected && (
-                        <span className="text-xs font-normal text-status-succeeded">
-                          Just collected
-                        </span>
-                      )}
-                    </div>
+                    <CityName reading={reading} justCollected={justCollected} />
                     <p className="mt-0.5 text-xs text-muted-foreground sm:hidden">
                       {others.map((m) => valueParts(reading, m, units).primary).join(" · ")}
                     </p>
@@ -190,6 +186,51 @@ export async function RankingTable({
   );
 }
 
+/**
+ * The city on one line, cut short with an ellipsis if it must (the full name in its tooltip), and
+ * the place that tells namesakes apart on a quiet second line: "Springfield", then "Missouri,
+ * United States". The API's `display_name` decides whether a place is needed at all.
+ */
+/** How wide a city's name may grow: past it, an ellipsis. A table cell grows with its content, so
+ * the cap is on the text; it leaves the bar its room beside the name on wider screens. */
+const NAME_WIDTH = "max-w-52 sm:max-w-48";
+
+function CityName({ reading, justCollected }: { reading: RankedReading; justCollected: boolean }) {
+  const { name, place } = splitDisplayName(reading);
+  return (
+    <>
+      <div className={cn("flex items-center gap-x-2 font-medium", NAME_WIDTH)}>
+        <Link
+          href={cityHref(reading.city_id)}
+          title={reading.display_name}
+          className="truncate underline-offset-4 hover:underline focus-visible:underline"
+        >
+          <span aria-hidden className="mr-2">
+            {flag(reading.country_code)}
+          </span>
+          {name}
+          {place && <span className="sr-only"> ({place})</span>}
+        </Link>
+        <QualityFlag quality={reading.quality} />
+        {justCollected && (
+          <span className="shrink-0 text-xs font-normal whitespace-nowrap text-status-succeeded">
+            Just collected
+          </span>
+        )}
+      </div>
+      {place && (
+        <p
+          aria-hidden
+          className={cn("mt-0.5 truncate text-xs text-muted-foreground", NAME_WIDTH)}
+          title={place}
+        >
+          {place}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** The metric in the units picked: "31.7 °C" and, when both are picked, "89.1 °F". */
 function valueParts(reading: RankedReading, metric: Metric, units: Units): Parts {
   switch (metric) {
@@ -239,7 +280,7 @@ function RankingControls({ ranking, units }: { ranking: Ranking; units: Units })
         })}
       </Segmented>
       <Segmented label="Readings">
-        {[false, true].map((recent) => (
+        {[true, false].map((recent) => (
           <SegmentLink
             key={String(recent)}
             href={rankingHref({ ...ranking, recent })}

@@ -34,22 +34,24 @@ export const METRICS: Record<Metric, MetricView> = {
 const rankingSchema = z.object({
   sort: z.enum(["temperature", "humidity", "wind_speed"]).catch("temperature"),
   order: z.enum(["desc", "asc"]).catch("desc"),
+  // Recent unless `?all=1` asks for every reading.
   recent: z
     .literal("1")
-    .transform(() => true)
-    .catch(false),
+    .transform(() => false)
+    .catch(true),
 });
 
-/** `recent`: only readings from the last 3 hours, so cities collected hours apart are not ranked
- * as if they were valid at the same time. */
+/** `recent`: only readings from the last 3 hours (the default, the summary's rule), so cities
+ * collected hours apart are not ranked as if they were valid at the same time. `false` shows
+ * every city's latest reading, each with its age. */
 export type Ranking = { sort: Metric; order: Order; recent: boolean };
 
-/** The ranking in the URL, falling back to "hottest first, every reading" for anything unexpected. */
+/** The ranking in the URL, falling back to "hottest first, last 3 hours" for anything unexpected. */
 export function parseRanking(searchParams: Record<string, string | string[] | undefined>): Ranking {
   return rankingSchema.parse({
     sort: searchParams.sort,
     order: searchParams.order,
-    recent: searchParams.recent,
+    recent: searchParams.all,
   });
 }
 
@@ -68,7 +70,7 @@ export function parseCollected(
 }
 
 export function rankingHref({ sort, order, recent }: Ranking): string {
-  return `/?${new URLSearchParams({ sort, order, ...(recent ? { recent: "1" } : {}) })}`;
+  return `/?${new URLSearchParams({ sort, order, ...(recent ? {} : { all: "1" }) })}`;
 }
 
 /** A city's page, by id: a name may belong to several cities. */

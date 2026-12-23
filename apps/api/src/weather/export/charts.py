@@ -2,6 +2,7 @@
 package's job, behind its `ChartRenderer` port (matplotlib today)."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from enum import StrEnum
 
 from charts import (
@@ -16,7 +17,14 @@ from charts import (
 )
 
 from weather.attribution import CHART_CREDIT
+from weather.process.freshness import AGEING_FOR, Freshness, age_minutes, freshness
 from weather.process.report import Metric, ReportRow, Units, metric_label
+
+# Said under a chart that marks old readings: a bar's age is in its label, the rule here.
+OLD_READINGS_NOTE = (
+    f"A label ending in \u201cold\u201d is a reading more than {AGEING_FOR.seconds // 3600} hours "
+    "old: the weather then, not now."
+)
 
 # Each bar takes the colour of its own value on a fixed scale per metric, so a colour means the
 # same value in every chart. Temperature uses the web app's thermal scale, ice blue to ember, its
@@ -51,29 +59,49 @@ def weather_chart(
     rows: Sequence[ReportRow],
     metric: Metric,
     units: Units = Units(),  # noqa: B008 - Units is frozen
+    now: datetime | None = None,
 ) -> BarChart:
     """One bar per city, in the rows' order, as long as its value in the unit asked for, with the
     data's credit under it (`weather.attribution`).
 
     The colour always comes from the metric unit (°C, m/s), so a colour means the same weather
     whatever unit the bars are drawn in.
+
+    With `now`, a stale reading (older than 3 hours, `process/freshness.py`) has its age in its
+    label, "Paris · 17 h old", and a note under the chart says what that means: cities collected
+    hours apart never pass, unmarked, as the same moment.
     """
     scale = COLOR_SCALES[metric]
+    labels = [_label(row, now) for row in rows]
+    marked = any(label != row.display_name for label, row in zip(labels, rows, strict=True))
     return BarChart(
         title=f"{metric_label(metric, units)} by city",
         bars=tuple(
-            Bar(row.display_name, row.value_in(metric, units), scale.color_for(row.value(metric)))
-            for row in rows
+            Bar(label, row.value_in(metric, units), scale.color_for(row.value(metric)))
+            for label, row in zip(labels, rows, strict=True)
         ),
-        footnote=CHART_CREDIT,
+        footnote=f"{OLD_READINGS_NOTE}\n{CHART_CREDIT}" if marked else CHART_CREDIT,
     )
 
 
-def render_weather_chart(
+def render_weather_chart(  # noqa: PLR0913 - what to draw, how, and when it is drawn
     rows: Sequence[ReportRow],
     metric: Metric,
     image_format: ImageFormat = ImageFormat.PNG,
+    *,
     renderer: ChartRenderer = DEFAULT_RENDERER,
     units: Units = Units(),  # noqa: B008 - Units is frozen
+    now: datetime | None = None,
 ) -> bytes:
-    return renderer.render(weather_chart(rows, metric, units), image_format)
+    return renderer.render(weather_chart(rows, metric, units, now), image_format)
+
+
+def _label(row: ReportRow, now: datetime | None) -> str:
+    """The city's name, and its reading's age when that reading is stale at `now`."""
+    if now is None or freshness(row.observed_at, now) is not Freshness.STALE:
+        return row.display_name
+    if row.observed_at > now:
+        return f"{row.display_name} · time ahead of the clock"
+    hours = age_minutes(row.observed_at, now) // 60
+    age = f"{hours} h" if hours < 48 else f"{hours // 24} d"  # noqa: PLR2004 - two days
+    return f"{row.display_name} · {age} old"

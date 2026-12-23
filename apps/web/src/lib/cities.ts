@@ -16,6 +16,22 @@ function plain(text: string): string {
   return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
+/** A reading's `display_name` as the city's name and the place in its parentheses, if any:
+ * "Springfield (Missouri, United States)" is "Springfield" and "Missouri, United States". The API
+ * builds it as `name (place)`, `name (place, id)` or `name (id)` (apps/api/src/weather/models.py,
+ * `CityNames`). */
+export function splitDisplayName(reading: { city: string; display_name: string }): {
+  name: string;
+  place: string | null;
+} {
+  const prefix = `${reading.city} (`;
+  const { display_name: shown } = reading;
+  if (shown.startsWith(prefix) && shown.endsWith(")")) {
+    return { name: reading.city, place: shown.slice(prefix.length, -1) };
+  }
+  return { name: shown, place: null };
+}
+
 /** "Springfield, Missouri, United States": how the API names a city whose weather could not be
  * fetched, in `failures` (the region is left out when it only repeats the name). */
 export function fullName(place: Place): string {

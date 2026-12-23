@@ -3,27 +3,27 @@ import { barLengths, parseRanking, rankingHref, rankingQuery } from "./ranking";
 
 describe("parseRanking", () => {
   it("reads the ranking from the URL", () => {
-    expect(parseRanking({ sort: "humidity", order: "asc", recent: "1" })).toEqual({
+    expect(parseRanking({ sort: "humidity", order: "asc", all: "1" })).toEqual({
       sort: "humidity",
       order: "asc",
-      recent: true,
+      recent: false,
     });
   });
-  it("falls back to hottest first, every reading", () => {
-    expect(parseRanking({ sort: "pressure", order: ["asc", "desc"], recent: "yes" })).toEqual({
+  it("falls back to hottest first, last 3 hours", () => {
+    expect(parseRanking({ sort: "pressure", order: ["asc", "desc"], all: "yes" })).toEqual({
       sort: "temperature",
       order: "desc",
-      recent: false,
+      recent: true,
     });
   });
 });
 
 it("builds the URL of a ranking", () => {
-  expect(rankingHref({ sort: "wind_speed", order: "desc", recent: false })).toBe(
+  expect(rankingHref({ sort: "wind_speed", order: "desc", recent: true })).toBe(
     "/?sort=wind_speed&order=desc",
   );
-  expect(rankingHref({ sort: "humidity", order: "asc", recent: true })).toBe(
-    "/?sort=humidity&order=asc&recent=1",
+  expect(rankingHref({ sort: "humidity", order: "asc", recent: false })).toBe(
+    "/?sort=humidity&order=asc&all=1",
   );
 });
 

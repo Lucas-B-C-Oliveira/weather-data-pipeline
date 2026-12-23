@@ -231,8 +231,11 @@ async def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of 
     city ever collected would be unreadable and slow to draw.
 
     Drawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):
-    `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`. Drawn in threads of
-    their own (`api/bulkhead.py`): a burst of charts never delays `/health` or the other reads.
+    `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`. A city whose
+    reading is more than 3 hours old has its age in its label ("Paris · 17 h old"), explained
+    under the chart; `max_age_minutes=180` leaves such cities out. Drawn in threads of
+    their own (`api/bulkhead.py`): a burst of charts does not hold the shared threads while
+    drawing, though each one first reads the city names on a shared thread.
     A chart that cannot start drawing within 5 s is refused (`503`, with `Retry-After`).
     """
     bars = replace(ranking, limit=ranking.limit or CHART_BARS)
@@ -243,7 +246,7 @@ async def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of 
             return None
         renderer = weather_charts.RENDERERS[theme]
         return weather_charts.render_weather_chart(
-            rows, metric, chart_format, renderer=renderer, units=units
+            rows, metric, chart_format, renderer=renderer, units=units, now=bars.now
         )
 
     image = await run_in(chart_threads, draw, queue_seconds=QUEUE_SECONDS)
