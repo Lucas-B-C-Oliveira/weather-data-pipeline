@@ -6,7 +6,7 @@ Python service that collects the current weather from [Open-Meteo](https://open-
 processes it with pandas, stores it in PostgreSQL and serves it over a documented REST API. It also
 ships the exercise's script as a command-line tool.
 
-How to run the script and use the API: the [root README](../../README.md#use-it).
+How to run the script: [The script](../../README.md#the-script); the API: [root README](../../README.md#use-it).
 
 - API reference (Scalar): <http://localhost:8000/docs>
 - OpenAPI document: <http://localhost:8000/openapi.json>, also committed as [`openapi.json`](openapi.json)

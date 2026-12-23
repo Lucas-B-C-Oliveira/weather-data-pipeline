@@ -6,11 +6,12 @@ any city from [Open-Meteo](https://open-meteo.com), processes it with pandas and
 app shows it, to show the problems an integration team meets every day.
 
 1. [Try it in 5 minutes](#try-it)
-2. [The exercise, item by item](#the-exercise)
-3. [Beyond the exercise](#beyond-the-exercise)
-4. [Use it](#use-it): the script, the API, the web app, every command
-5. [Common problems](#common-problems)
-6. [Appendix: installing the tools](#installing-the-tools)
+2. [The script](#the-script): where it is in the code, its options, its CSV
+3. [The exercise, item by item](#the-exercise)
+4. [Beyond the exercise](#beyond-the-exercise)
+5. [The API, the web app and every command](#use-it)
+6. [Common problems](#common-problems)
+7. [Appendix: installing the tools](#installing-the-tools)
 
 More detail on every design choice: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -20,17 +21,8 @@ More detail on every design choice: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 <a name="what-you-need"></a>
 
-**0. Install the tools.** Each one links to its install commands for macOS, Linux and Windows.
-
-| Tool | Version | For |
-|---|---|---|
-| [Git](#install-git) | any | Cloning |
-| [uv](#install-uv) | 0.14.0 | The script, and the Python side of `pnpm test`, `pnpm check` and `pnpm openapi` (uv brings Python 3.14 by itself) |
-| [Docker](#install-docker) | Compose v2 or newer | The API, the database and the web app |
-| [Node.js](#install-node) | 26.15.1 | The project's commands |
-| [pnpm](#install-node) | 10.34.10 | The project's commands |
-
-The script needs only Git and uv. Docker must be running before step 4.
+**0. Install the tools for the script:** [Git](#install-git) and [uv](#install-uv) (uv 0.14.0
+brings Python 3.14 by itself). Each link opens the install commands for Windows, macOS and Linux.
 
 **1. Clone the repository.**
 
@@ -72,7 +64,11 @@ Seven columns: the exercise's six, then `Valid At (UTC)`. The chart is the PNG n
 sample of both is in [`docs/sample-output`](docs/sample-output). The `output` folder is ignored by
 Git.
 
-**4. Start the API, the database and the web app.** Back at the repository's root:
+Where each part of the script is in the code, and every option: [The script](#the-script).
+
+**4. Start the API, the database and the web app.** This needs more tools:
+[Docker](#install-docker) (Compose v2 or newer, running), [Node.js 26.15.1 with npm, and pnpm
+10.34.10](#install-node). Back at the repository's root:
 
 ```bash
 cd ../..
@@ -109,9 +105,58 @@ pnpm down
 
 The data stays in a Docker volume for the next `pnpm start`.
 
+<a name="the-script"></a>
+
+## 2. The script
+
+One command, `uv run weather`, from `apps/api`. No Docker or database needed. It lives in
+[`apps/api/src/weather/cli.py`](apps/api/src/weather/cli.py), whose
+[`main()`](apps/api/src/weather/cli.py#L48) runs the exercise's four steps in order:
+
+| Step | In `cli.py` | What it does, and with what |
+|---|---|---|
+| 1. Input | [`read_input()`](apps/api/src/weather/cli.py#L66) | Reads the cities and the ranking from the command line |
+| | [`read_settings()`](apps/api/src/weather/cli.py#L79), [`prepare_output_dir()`](apps/api/src/weather/cli.py#L93) | Checks the settings (`apps/api/.env`, read with python-dotenv) and the output folder, before any call |
+| 2. Retrieve | [`retrieve()`](apps/api/src/weather/cli.py#L107) | Locates each name ([`collector.py`](apps/api/src/weather/collect/collector.py#L81)), then gets every city's weather in one request with `requests` ([`client.py`](packages/connector-open-meteo/src/open_meteo/client.py#L227)) |
+| 3. Process and display | [`process()`](apps/api/src/weather/cli.py#L123) | pandas: °F, mph, ranking ([`report.py`](apps/api/src/weather/process/report.py#L137)); the table is printed |
+| 4. Save | [`save()`](apps/api/src/weather/cli.py#L138) | `weather_data.csv` ([`csv.py`](apps/api/src/weather/export/csv.py#L45)) and the matplotlib chart ([`charts.py`](apps/api/src/weather/export/charts.py#L58)) |
+
+The module's docstring walks the same four steps.
+
+Options:
+
+| Command | Does |
+|---|---|
+| `uv run weather` | The exercise's 10 cities, hottest first |
+| `uv run weather --cities Lisbon "New York"` | Any city, located by name |
+| `uv run weather --cities "Springfield, IL"` | One of several namesakes |
+| `uv run weather --sort-by humidity --order asc` | Least humid first |
+| `uv run weather --limit 3` | The first 3 only |
+| `uv run weather --output-dir results` | Saves somewhere else |
+| `uv run weather --help` | Every option |
+
+A name shared by several cities prints which one was taken and how to name the others. An invalid
+setting or output folder stops the script in one line, an invalid option with argparse's usage
+and error, all before any call to Open-Meteo.
+
+The CSV's columns:
+
+| Column | Meaning |
+|---|---|
+| `City` | The name, with region and country when the name alone is ambiguous |
+| `Temperature (C)` | Air temperature 2 m above ground, from Open-Meteo |
+| `Temperature (F)` | `°C × 9/5 + 32`, calculated with pandas, rounded to 1 decimal |
+| `Humidity (%)` | Relative humidity 2 m above ground, a whole number |
+| `Wind Speed (m/s)` | Wind speed 10 m above ground, from Open-Meteo |
+| `Wind Speed (mph)` | `m/s × 2.236936`, calculated with pandas, rounded to 1 decimal |
+| `Valid At (UTC)` | The time the values are valid for |
+
+Every measurement has 1 decimal, humidity none. `Valid At (UTC)` comes after the exercise's six
+columns: rows collected at different times must not read as one moment.
+
 <a name="the-exercise"></a>
 
-## 2. The exercise, item by item
+## 3. The exercise, item by item
 
 Each link opens the line that does it.
 
@@ -135,7 +180,7 @@ Each link opens the line that does it.
 
 <a name="beyond-the-exercise"></a>
 
-## 3. Beyond the exercise
+## 4. Beyond the exercise
 
 The script stands alone: `uv run weather` needs neither Docker nor the database. Everything else
 was added to show, on a small case, what a team that maintains many connectors deals with.
@@ -221,40 +266,7 @@ All of them, explained: [Known limitations, in depth](docs/ARCHITECTURE.md#known
 
 <a name="use-it"></a>
 
-## 4. Use it
-
-### The script
-
-From `apps/api`. No Docker or database needed.
-
-| Command | Does |
-|---|---|
-| `uv run weather` | The exercise's 10 cities, hottest first |
-| `uv run weather --cities Lisbon "New York"` | Any city, located by name |
-| `uv run weather --cities "Springfield, IL"` | One of several namesakes |
-| `uv run weather --sort-by humidity --order asc` | Least humid first |
-| `uv run weather --limit 3` | The first 3 only |
-| `uv run weather --output-dir results` | Saves somewhere else |
-| `uv run weather --help` | Every option |
-
-A name shared by several cities prints which one was taken and how to name the others. An invalid
-setting or output folder stops the script in one line, an invalid option with argparse's usage
-and error, all before any call to Open-Meteo.
-
-The CSV's columns:
-
-| Column | Meaning |
-|---|---|
-| `City` | The name, with region and country when the name alone is ambiguous |
-| `Temperature (C)` | Air temperature 2 m above ground, from Open-Meteo |
-| `Temperature (F)` | `°C × 9/5 + 32`, calculated with pandas, rounded to 1 decimal |
-| `Humidity (%)` | Relative humidity 2 m above ground, a whole number |
-| `Wind Speed (m/s)` | Wind speed 10 m above ground, from Open-Meteo |
-| `Wind Speed (mph)` | `m/s × 2.236936`, calculated with pandas, rounded to 1 decimal |
-| `Valid At (UTC)` | The time the values are valid for |
-
-Every measurement has 1 decimal, humidity none. `Valid At (UTC)` comes after the exercise's six
-columns: rows collected at different times must not read as one moment.
+## 5. The API, the web app and every command
 
 ### The API
 
@@ -315,7 +327,9 @@ Every parameter, answer and error is described in the reference.
 
 ### Every command
 
-From the repository's root.
+From the repository's root. They need [Node.js and pnpm](#install-node); the tests and checks
+also need [uv](#install-uv) and, for `pnpm test`, [Docker](#install-docker). Run `pnpm install`
+once before `pnpm test`, `pnpm check`, `pnpm build` and `pnpm openapi`.
 
 | Command | Does |
 |---|---|
@@ -336,7 +350,7 @@ From the repository's root.
 
 <a name="common-problems"></a>
 
-## 5. Common problems
+## 6. Common problems
 
 | Problem | Fix |
 |---|---|
