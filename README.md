@@ -344,7 +344,8 @@ From the repository's root.
 | Port 3000, 8000 or 5432 taken | Nothing to do: `pnpm start` moves to the next free port and prints it |
 | A port must be fixed | `WEB_PORT=4000 pnpm start` (also `API_PORT`, `POSTGRES_PORT`) |
 | Windows | Use PowerShell; run one command per line, as above; Docker Desktop needs WSL 2 |
-| Windows: `cat` not found | `type output\weather_data.csv` |
+| Windows (cmd, not PowerShell): `cat` not found | `type output\weather_data.csv` |
+| Windows: `node`, `npm` or `pnpm` not found | Run `fnm env --use-on-cd --shell powershell \| Out-String \| Invoke-Expression` in that window ([Node.js](#install-node)) |
 | Apple Silicon | Nothing to do: every image runs natively on arm64 |
 | The script says `Invalid setting` | Fix or remove that `WEATHER_*` variable, in the shell or `apps/api/.env` |
 
@@ -468,25 +469,37 @@ winget install -e --id Docker.DockerDesktop
 Through [fnm](https://github.com/Schniz/fnm), which keeps Node versions apart per project. npm comes
 with Node.
 
-macOS:
+fnm must be set up in your shell, or `node` and `npm` are not found.
+
+macOS (zsh, the default shell):
 
 ```bash
 brew install fnm
 ```
 
-Linux:
+```bash
+echo 'eval "$(fnm env --use-on-cd --shell zsh)"' >> ~/.zshrc
+```
+
+Linux (the installer sets up your shell):
 
 ```bash
 curl -fsSL https://fnm.vercel.app/install | bash
 ```
 
-Windows:
+Windows (PowerShell, no administrator needed):
 
 ```powershell
 winget install Schniz.fnm
 ```
 
-Then, on every system, in a new terminal:
+Then, in every new PowerShell window, before `node`, `npm` or `pnpm`:
+
+```powershell
+fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression
+```
+
+Then, on every system, in a new terminal (on Windows, after the line above):
 
 ```bash
 fnm install 26.15.1
