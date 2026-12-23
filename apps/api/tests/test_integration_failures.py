@@ -206,6 +206,10 @@ class Relay:
         self.frozen = True
 
     def cut(self) -> None:
+        # On Linux, closing a listening socket does not wake a thread blocked in `accept()`, which
+        # then goes on accepting: shut it down first (macOS refuses either way).
+        with suppress(OSError):
+            self.listener.shutdown(socket.SHUT_RDWR)
         self.listener.close()
         for each in self.sockets:
             with suppress(OSError):
