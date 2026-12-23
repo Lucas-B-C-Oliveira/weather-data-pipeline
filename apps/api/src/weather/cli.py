@@ -21,9 +21,11 @@ No database needed: it calls Open-Meteo and writes files. `main` runs four steps
 
 import argparse
 import logging
+import os
 from pathlib import Path
 
 from file_naming import generate_file_name
+from pydantic import ValidationError
 
 from weather.attribution import DATA_CREDIT
 from weather.collect.adapters.open_meteo import (
@@ -44,9 +46,14 @@ logger = logging.getLogger("weather")
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the script and return the process exit code: 1 when no city could be collected."""
+    """Run the script and return the process exit code: 1 when a setting or the output folder is
+    unusable (said in one line, before Open-Meteo is called), or when no city could be collected.
+    """
     arguments = read_input(argv)  # 1. Input
-    collection = retrieve(arguments.cities or [], Settings())  # 2. Retrieve
+    settings = read_settings()
+    if settings is None or not prepare_output_dir(arguments.output_dir):
+        return 1
+    collection = retrieve(arguments.cities or [], settings)  # 2. Retrieve
     if not collection.readings:
         logger.error("No city could be collected.")
         return 1
@@ -67,6 +74,34 @@ def read_input(argv: list[str] | None) -> argparse.Namespace:
     logging.getLogger("weather.collect").setLevel(logging.ERROR)
     logging.getLogger("urllib3").setLevel(logging.ERROR)
     return arguments
+
+
+def read_settings() -> Settings | None:
+    """Step 1 too: the settings from the environment or `apps/api/.env`, or None after one line
+    naming each invalid variable. The value is not repeated: it may be a secret."""
+    try:
+        return Settings()
+    except ValidationError as error:
+        problems = "; ".join(
+            f"WEATHER_{'_'.join(str(part) for part in e['loc']).upper()}: {e['msg']}"
+            for e in error.errors()
+        )
+        logger.error("Invalid setting: %s", problems)
+        return None
+
+
+def prepare_output_dir(output_dir: Path) -> bool:
+    """Step 1 too: the folder the files go to, created if missing and writable, or False after
+    one line saying why. Checked before any call, so a typo never costs a collection."""
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        logger.error("Cannot use --output-dir %s: %s", output_dir, error.strerror or error)
+        return False
+    if not os.access(output_dir, os.W_OK | os.X_OK):
+        logger.error("Cannot use --output-dir %s: it is not writable", output_dir)
+        return False
+    return True
 
 
 def retrieve(city_names_asked: list[str], settings: Settings) -> Collection:
@@ -103,8 +138,7 @@ def process(collection: Collection, arguments: argparse.Namespace) -> list[Repor
 def save(rows: list[ReportRow], arguments: argparse.Namespace) -> None:
     """Step 4: `weather_data.csv` (the name the exercise sets) and the bonus bar chart."""
     metric: Metric = arguments.sort_by
-    output_dir: Path = arguments.output_dir
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir: Path = arguments.output_dir  # created and checked by `prepare_output_dir`
     csv_path = output_dir / CSV_FILENAME
     # Bytes, not text: text mode would turn each "\n" into "\r\n" on Windows. Every name was
     # checked for characters UTF-8 cannot hold; "replace" keeps a missed one from losing the file.

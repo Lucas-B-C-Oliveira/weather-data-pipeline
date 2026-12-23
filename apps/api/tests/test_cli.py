@@ -55,6 +55,32 @@ def test_fails_when_no_city_is_collected(tmp_path):
     assert not (tmp_path / "weather_data.csv").exists()
 
 
+@responses.activate
+def test_an_output_folder_it_cannot_create_is_one_line_before_any_call(tmp_path, caplog):
+    blocker = tmp_path / "a-file"
+    blocker.write_text("")
+
+    assert main(["--output-dir", str(blocker / "x")]) == 1
+
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert errors == [f"Cannot use --output-dir {blocker / 'x'}: Not a directory"]
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_an_invalid_setting_is_one_line_naming_it_before_any_call(tmp_path, caplog, monkeypatch):
+    monkeypatch.setenv("WEATHER_MAX_RETRIES", "-1")
+
+    assert main(["--output-dir", str(tmp_path / "out")]) == 1
+
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert errors == [
+        "Invalid setting: WEATHER_MAX_RETRIES: Input should be greater than or equal to 0"
+    ]
+    assert len(responses.calls) == 0
+    assert not (tmp_path / "out").exists()
+
+
 def geocoding_match(city: City) -> dict:
     return {
         "id": int(city.id.removeprefix("geonames:")),
