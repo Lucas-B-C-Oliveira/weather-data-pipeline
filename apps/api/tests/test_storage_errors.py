@@ -5,12 +5,17 @@ from datetime import UTC, datetime
 from uuid import uuid7
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg import OperationalError, ProgrammingError
 from psycopg_pool import PoolTimeout
 
+from weather.api.app import create_app
+from weather.config import Settings
 from weather.errors import DatabaseUnavailableError
 from weather.models import CollectionRun
-from weather.storage.repository import PostgresWeatherRepository
+from weather.storage import cli as storage_cli
+from weather.storage import repository as repository_module
+from weather.storage.repository import PostgresWeatherRepository, open_pool
 
 
 class FailingPool:
@@ -82,3 +87,30 @@ def test_any_other_database_error_is_a_bug_not_an_outage():
 
     with pytest.raises(ProgrammingError):
         PostgresWeatherRepository(pool).latest_readings()  # type: ignore[arg-type]
+
+
+def test_an_unreachable_database_stops_the_start_saying_so(monkeypatch):
+    monkeypatch.setattr(repository_module, "STARTUP_WAIT_SECONDS", 1)
+
+    with (
+        pytest.raises(DatabaseUnavailableError, match="Could not connect to the database in 1 s"),
+        open_pool("postgresql://weather@127.0.0.1:1/none"),
+    ):
+        pass
+
+
+def test_the_api_does_not_start_without_its_database(monkeypatch):
+    monkeypatch.setattr(repository_module, "STARTUP_WAIT_SECONDS", 1)
+    app = create_app(Settings(_env_file=None, database_url="postgresql://weather@127.0.0.1:1/none"))
+
+    with pytest.raises(DatabaseUnavailableError), TestClient(app):
+        pass
+
+
+def test_the_database_commands_fail_in_one_line(monkeypatch, caplog):
+    monkeypatch.setattr(repository_module, "STARTUP_WAIT_SECONDS", 1)
+    monkeypatch.setattr(storage_cli, "upgrade_database", lambda url: None)
+    monkeypatch.setenv("WEATHER_DATABASE_URL", "postgresql://weather@127.0.0.1:1/none")
+
+    assert storage_cli.main(["setup"]) == 1
+    assert "Could not connect to the database" in caplog.text

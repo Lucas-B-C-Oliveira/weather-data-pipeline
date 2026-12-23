@@ -64,13 +64,18 @@ class CursorPaginator(Paginator):
 
     def pages(self) -> Iterator[Page]:
         cursor = self.start
+        seen: set[str | int] = set() if cursor is None else {cursor}
         while True:
             params = self.params if cursor is None else {**self.params, self.cursor_param: cursor}
             body = self.client.get_json(self.url, params)
             next_cursor = _cursor(body, self.next_cursor, self.url)
-            # A cursor that points back at its own page would loop forever.
-            if next_cursor is not None and next_cursor == cursor:
-                raise InvalidResponseError(f"{location(self.url)} returned the same cursor twice")
+            # A cursor that points back at a page already read would loop forever.
+            if next_cursor is not None and next_cursor in seen:
+                raise InvalidResponseError(
+                    f"{location(self.url)} returned a cursor it had already returned"
+                )
+            if next_cursor is not None:
+                seen.add(next_cursor)
             # The last page has no cursor after it: the one that fetched it is where new items
             # would appear next.
             checkpoint = cursor if next_cursor is None else next_cursor
@@ -82,7 +87,8 @@ class CursorPaginator(Paginator):
 
 @dataclass(frozen=True, slots=True)
 class OffsetPaginator(Paginator):
-    """`offset` and `limit` query parameters. Ends on a short page, or after `total` items."""
+    """`offset` and `limit` query parameters. With `total`, ends after that many items (or on an
+    empty page); without it, on a short page."""
 
     client: HttpClient
     url: str
@@ -106,9 +112,12 @@ class OffsetPaginator(Paginator):
             body = self.client.get_json(self.url, params)
             page_items = _items(body, self.items, self.url)
             offset += len(page_items)
-            last = len(page_items) < self.limit or (
-                self.total is not None and offset >= _count(body, self.total, self.url)
-            )
+            # With a total, only the total (or an empty page) ends the listing: an API may return a
+            # short page midway. Without one, a short page is the only sign of the end.
+            if self.total is None:
+                last = len(page_items) < self.limit
+            else:
+                last = not page_items or offset >= _count(body, self.total, self.url)
             yield Page(page_items, None if last else offset, offset)
             if last:
                 return
@@ -116,7 +125,8 @@ class OffsetPaginator(Paginator):
 
 @dataclass(frozen=True, slots=True)
 class PageNumberPaginator(Paginator):
-    """`page` and `per_page` query parameters. Ends on a short page, or after `total_pages`."""
+    """`page` and `per_page` query parameters. With `total_pages`, ends after that page (or on an
+    empty one); without it, on a short page."""
 
     client: HttpClient
     url: str
@@ -139,9 +149,11 @@ class PageNumberPaginator(Paginator):
             params = {**self.params, self.size_param: self.page_size, self.page_param: page}
             body = self.client.get_json(self.url, params)
             page_items = _items(body, self.items, self.url)
-            last = len(page_items) < self.page_size or (
-                self.total_pages is not None and page >= _count(body, self.total_pages, self.url)
-            )
+            # As with offsets: with a page count, a short page midway is not the end.
+            if self.total_pages is None:
+                last = len(page_items) < self.page_size
+            else:
+                last = not page_items or page >= _count(body, self.total_pages, self.url)
             # The last page may still fill up: it is where the next run starts.
             yield Page(page_items, None if last else page + 1, page if last else page + 1)
             if last:
@@ -162,9 +174,16 @@ class LinkHeaderPaginator(Paginator):
 
     def pages(self) -> Iterator[Page]:
         url, params = (self.start, None) if self.start else (self.url, self.params)
+        seen: set[str] = set()
         while True:
             response = self.client.get_json_response(url, params)
+            seen.add(response.url)
             next_url = _next_link(response)
+            # A `next` link back to a page already read (itself, or one before) would loop forever.
+            if next_url is not None and next_url in seen:
+                raise InvalidResponseError(
+                    f"{location(url)} links as next to a page it had already returned"
+                )
             # `response.url` is this page's own URL, query included.
             yield Page(_items(response.body, self.items, url), next_url, next_url or response.url)
             if next_url is None:

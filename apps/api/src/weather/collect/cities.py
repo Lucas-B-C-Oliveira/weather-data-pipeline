@@ -67,6 +67,21 @@ SAME_CITY_KM = 25
 EARTH_RADIUS_KM = 6371
 
 
+# Open-Meteo's geocoding: "Empty and single-character searches return no results"
+# (open-meteo.com/en/docs/geocoding-api). A shorter name is refused before any call.
+MIN_NAME_LENGTH = 2
+
+
+def checked_city_name(text: str) -> str:
+    """The text, if its name (before any comma) has at least `MIN_NAME_LENGTH` characters."""
+    if len(CityQuery.parse(text).name) < MIN_NAME_LENGTH:
+        raise ValueError(
+            f"A city name needs at least {MIN_NAME_LENGTH} characters before any comma: "
+            '"Springfield", "Springfield, IL".'
+        )
+    return text
+
+
 def geonames_id(geonames: int) -> str:
     return f"geonames:{geonames}"
 
@@ -75,6 +90,15 @@ def normalize(text: str) -> str:
     """Case, accents and surrounding spaces ignored: "  SÃO paulo " reads as "sao paulo"."""
     decomposed = unicodedata.normalize("NFKD", text.strip().casefold())
     return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+@dataclass(frozen=True, slots=True)
+class GeocoderSearch:
+    """One search: a name, narrowed by a region or country, in one country or all."""
+
+    name: str
+    qualifier: str | None = None
+    country_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,14 +114,29 @@ class CityQuery:
         name, *qualifiers = (part.strip() for part in text.split(","))
         return cls(text.strip(), name, tuple(q for q in qualifiers if q))
 
-    @property
-    def country_codes(self) -> tuple[str, ...]:
-        """The countries a two-letter qualifier may mean, for a search in that country only: `US`,
-        or `IL` (Israel) and `US` (Illinois), since a code can name a country or a US state."""
-        code = next((q.upper() for q in self.qualifiers if len(q) == 2 and q.isalpha()), None)  # noqa: PLR2004
+    def searches(self) -> list[GeocoderSearch]:
+        """The geocoder searches for this query, in order, until one finds a place that fits.
+
+        Open-Meteo's geocoding narrows a name by one country or first-level area after a comma
+        ("Springfield, Vermont", "Cambridge, US"; it "must match exactly":
+        open-meteo.com/en/docs/geocoding-api), and reads US state codes too ("Springfield, VT",
+        checked live). So the first search sends the first qualifier with the name. A two-letter
+        code it reads as a US state is not a country there ("Haifa, IL" finds nothing in
+        Illinois), and some country codes it ignores ("São Paulo, BR" finds nothing): the second
+        search sends the code as `countryCode`, "for unambiguous country-code filtering". Any
+        further qualifier is checked on the results (`matches`).
+        """
+        if not self.qualifiers:
+            return [GeocoderSearch(self.name)]
+        code = next((q for q in self.qualifiers if len(q) == 2 and q.isalpha()), None)  # noqa: PLR2004
+        texts = [q for q in self.qualifiers if q != code]
+        first = GeocoderSearch(self.name, qualifier=texts[0] if texts else code)
         if code is None:
-            return ()
-        return (code, "US") if code in US_STATES else (code,)
+            return [first]
+        in_country = GeocoderSearch(
+            self.name, qualifier=texts[0] if texts else None, country_code=code.upper()
+        )
+        return [first, in_country]
 
     def matches(self, city: City) -> bool:
         """Every qualifier names the city's country (code or name) or region ("Illinois" fits

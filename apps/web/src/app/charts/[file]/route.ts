@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { env } from "@/env";
 import { resilientFetch } from "@/lib/api/resilient-fetch";
+import { upstreamFailure } from "@/lib/api/upstream-failure";
 import { METRICS } from "@/lib/ranking";
 
 const FORMATS = { png: "image/png", svg: "image/svg+xml" } as const;
@@ -33,9 +34,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
   }
 
   const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
-  if (!upstream?.ok) {
-    return new Response("The chart is not available.", { status: upstream?.status ?? 502 });
-  }
+  if (!upstream?.ok) return upstreamFailure(upstream);
   return new Response(upstream.body, {
     headers: {
       "Content-Type": FORMATS[format as keyof typeof FORMATS],

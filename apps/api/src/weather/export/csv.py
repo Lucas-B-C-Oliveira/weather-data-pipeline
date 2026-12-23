@@ -36,12 +36,17 @@ _DROPPED_FOR = {
 
 
 def to_csv(rows: Sequence[ReportRow], units: Units = Units()) -> str:  # noqa: B008 - frozen
-    """The rows, in their order, with the exercise's columns and headers.
+    """The rows, in their order, with the exercise's columns and headers, each line ending in
+    "\n" whatever the system.
 
     Asking for one unit drops the other's column; by default every column is kept.
     """
     dropped = _DROPPED_FOR[units.temperature] + _DROPPED_FOR[units.wind_speed]
-    return _exercise_table(rows).drop(columns=dropped).to_csv(index=False)
+    # "\n" on every system: pandas' default is `os.linesep`, so Windows would get "\r\n", and a
+    # file written in text mode there would turn it into "\r\r\n" (pandas.pydata.org/docs/
+    # reference/api/pandas.DataFrame.to_csv.html). Write the result as bytes, untranslated.
+    table = _exercise_table(rows).drop(columns=dropped)
+    return table.to_csv(index=False, lineterminator="\n")
 
 
 def to_text_table(rows: Sequence[ReportRow]) -> str:

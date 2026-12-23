@@ -97,8 +97,79 @@ def test_cursor_that_repeats_stops_instead_of_looping_forever():
 
     paginator = CursorPaginator(client(), URL, items="data", next_cursor="next", start="same")
 
-    with pytest.raises(InvalidResponseError, match="same cursor twice"):
+    with pytest.raises(InvalidResponseError, match="cursor it had already returned"):
         list(paginator)
+
+
+@responses.activate
+def test_cursors_that_cycle_stop_instead_of_looping_forever():
+    responses.get(URL, json={"data": [1], "next": "b"})
+    responses.get(URL, json={"data": [2], "next": "a"})
+    responses.get(URL, json={"data": [3], "next": "b"})
+
+    paginator = CursorPaginator(client(), URL, items="data", next_cursor="next", start="a")
+
+    with pytest.raises(InvalidResponseError, match="cursor it had already returned"):
+        list(paginator)
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_a_link_to_the_same_page_stops_instead_of_looping_forever():
+    responses.get(URL, json=[1], headers={"Link": f'<{URL}?page=1>; rel="next"'})
+
+    paginator = LinkHeaderPaginator(client(), URL, items=lambda b: b, params={"page": 1})
+
+    with pytest.raises(InvalidResponseError, match="already returned"):
+        list(paginator)
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_links_that_cycle_stop_instead_of_looping_forever():
+    responses.get(URL, json=[1], headers={"Link": f'<{URL}?page=2>; rel="next"'})
+    responses.get(f"{URL}?page=2", json=[2], headers={"Link": f'<{URL}>; rel="next"'})
+
+    with pytest.raises(InvalidResponseError, match="already returned"):
+        list(LinkHeaderPaginator(client(), URL, items=lambda b: b))
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_offset_with_a_total_reads_past_a_short_page():
+    responses.get(URL, json={"items": [1, 2], "total": 5})
+    responses.get(URL, json={"items": [3], "total": 5})  # short, but 2 more to come
+    responses.get(URL, json={"items": [4, 5], "total": 5})
+
+    assert list(OffsetPaginator(client(), URL, items="items", limit=2, total="total")) == [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ]
+    assert [p["offset"] for p in sent_params()] == ["0", "2", "3"]
+
+
+@responses.activate
+def test_offset_with_a_total_stops_on_an_empty_page_even_if_the_total_promised_more():
+    responses.get(URL, json={"items": [1], "total": 9})
+    responses.get(URL, json={"items": [], "total": 9})
+
+    assert list(OffsetPaginator(client(), URL, items="items", limit=2, total="total")) == [1]
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_page_number_with_a_page_count_reads_past_a_short_page():
+    responses.get(URL, json={"results": ["a"], "pages": 2})
+    responses.get(URL, json={"results": ["b", "c"], "pages": 2})
+
+    paginator = PageNumberPaginator(
+        client(), URL, items="results", page_size=2, total_pages="pages"
+    )
+
+    assert list(paginator) == ["a", "b", "c"]
 
 
 @responses.activate

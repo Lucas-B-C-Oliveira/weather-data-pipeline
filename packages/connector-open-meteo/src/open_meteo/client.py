@@ -4,8 +4,10 @@ HTTP itself (timeouts, retries, rate limits, logs) comes from the connector SDK.
 """
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
+import requests
 from connector_sdk import CallBudget, HttpClient, InvalidResponseError, Quota, RetryPolicy
 from pydantic import ValidationError
 
@@ -44,6 +46,40 @@ DEFAULT_FORECAST_DAYS = 7
 # weight. Nothing exempts it from the terms either, so each search counts as one call.
 GEOCODING_WEIGHT = 1.0
 
+# open-meteo.com/en/docs/geocoding-api: "Empty and single-character searches return no results";
+# "Up to 100 results can be retrieved".
+MIN_NAME_CHARS = 2
+MAX_RESULTS = 100
+
+# Populated places: GeoNames feature class P (geonames.org/export/codes.html), without the ones
+# nobody lives in any more (PPLH historical, PPLQ abandoned, PPLW destroyed). Parks (PRK), dams
+# (DAM), airports (AIRP) and the like are other classes.
+POPULATED_PLACE_CODES = frozenset(
+    {"PPL", "PPLA", "PPLA2", "PPLA3", "PPLA4", "PPLA5", "PPLC", "PPLCD", "PPLCH", "PPLF", "PPLG",
+     "PPLL", "PPLR", "PPLS", "PPLX", "STLMT"}
+)  # fmt: skip
+
+# Open-Meteo's free API processes one request per client at a time and queues the rest; "More than
+# 5 concurrent HTTP requests per client results in HTTP 429" (github.com/open-meteo/open-meteo,
+# docs/api-rate-limiting.md, aeab72e).
+MAX_CONCURRENT_REQUESTS = 5
+# That doc again: on a 429 without Retry-After (a concurrency rejection) or a 503, "retry with
+# increasing delays and a small random delay"; a spent quota comes with `Retry-After`.
+RETRY_JITTER_SECONDS = 0.25
+
+
+def error_reason(response: requests.Response) -> str | None:
+    """Open-Meteo's own explanation of a failure: `{"error": true, "reason": "..."}`
+    (open-meteo.com/en/docs, Errors). None when the body is not that."""
+    try:
+        body = response.json()
+    except requests.JSONDecodeError:
+        return None
+    if isinstance(body, dict) and body.get("error") is True:
+        reason = body.get("reason")
+        return reason if isinstance(reason, str) else None
+    return None
+
 
 def forecast_weight(locations: int, variables: int, days: float = DEFAULT_FORECAST_DAYS) -> float:
     """What Open-Meteo counts one forecast request as, in calls."""
@@ -70,20 +106,39 @@ WIND_SPEED_TO_MPS: dict[str, Callable[[float], float]] = {
 def create_http_client(
     timeout_seconds: float, max_retries: int, user_agent: str = "connector-open-meteo/1.0"
 ) -> HttpClient:
-    """An SDK client tuned to Open-Meteo's free tier: calls spaced out, and weighed against its
-    quotas. The count is this client's own: share the client to share the count."""
+    """An SDK client tuned to Open-Meteo's free tier: calls spaced out, weighed against its
+    quotas, at most 5 in flight, retried with jitter, its errors carrying Open-Meteo's `reason`.
+    The count is this client's own: share the client to share the count."""
     return HttpClient(
         timeout_seconds=timeout_seconds,
-        retry=RetryPolicy(max_retries=max_retries),
+        retry=RetryPolicy(max_retries=max_retries, jitter_seconds=RETRY_JITTER_SECONDS),
         max_requests_per_second=MAX_REQUESTS_PER_SECOND,
         call_budget=CallBudget(FREE_TIER_QUOTAS),
         user_agent=user_agent,
+        pool_maxsize=MAX_CONCURRENT_REQUESTS,
+        max_concurrent_requests=MAX_CONCURRENT_REQUESTS,
+        error_reason=error_reason,
     )
 
 
 class OpenMeteoClient:
     def __init__(self, http_client: HttpClient) -> None:
         self._http_client = http_client
+
+    def close(self) -> None:
+        """Close the HTTP client's connections."""
+        self._http_client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def current_conditions(
         self, points: Sequence[Coordinates]
@@ -118,9 +173,37 @@ class OpenMeteoClient:
             for point, payload in zip(points, payloads, strict=True)
         ]
 
-    def search_places(self, name: str, limit: int, country_code: str | None = None) -> list[Place]:
-        """Places matching the name, best match first, only in one country when it is given."""
-        params: dict[str, str | int] = {"name": name, "count": limit}
+    def search_places(
+        self,
+        name: str,
+        limit: int,
+        country_code: str | None = None,
+        *,
+        qualifier: str | None = None,
+        populated_only: bool = True,
+    ) -> list[Place]:
+        """Up to `limit` places matching `name`, in Open-Meteo's order (its docs do not define it).
+
+        - `qualifier`, a country or a first-level administrative area ("Vermont", "VT" for a US
+          state, "Texas"), goes after a comma in `name`, as Open-Meteo asks; it must match exactly.
+        - `country_code` (ISO 3166-1 alpha-2) keeps one country; it combines with `qualifier`.
+        - Both filters apply before Open-Meteo's result limit (/en/docs/geocoding-api).
+        - `populated_only` (the default) keeps cities, towns and villages: parks, dams and airports
+          share names with them. To find `limit` of those among the rest, it asks for 100.
+        - A name shorter than 2 characters matches nothing, per the docs: no request is made.
+        """
+        if not 1 <= limit <= MAX_RESULTS:
+            raise ValueError(f"limit must be between 1 and {MAX_RESULTS}")
+        name = name.strip()
+        qualifier = qualifier.strip() if qualifier else None
+        if qualifier and "," in qualifier:
+            raise ValueError("qualifier is one country or area: it cannot contain a comma")
+        if len(name) < MIN_NAME_CHARS:
+            return []
+        params: dict[str, str | int] = {
+            "name": f"{name}, {qualifier}" if qualifier else name,
+            "count": MAX_RESULTS if populated_only else limit,
+        }
         if country_code:
             params["countryCode"] = country_code
         response = self._http_client.get_json(GEOCODING_URL, params=params, weight=GEOCODING_WEIGHT)
@@ -130,7 +213,7 @@ class OpenMeteoClient:
             raise InvalidResponseError(
                 f"Unexpected response from Open-Meteo geocoding: {_describe(error)}"
             ) from error
-        return [
+        places = [
             Place(
                 geonames_id=match.id,
                 name=match.name,
@@ -138,9 +221,12 @@ class OpenMeteoClient:
                 country_code=match.country_code,
                 country=match.country,
                 region=match.admin1,
+                feature_code=match.feature_code,
             )
             for match in matches
+            if not populated_only or match.feature_code in POPULATED_PLACE_CODES
         ]
+        return places[:limit]
 
 
 def _parse_conditions(

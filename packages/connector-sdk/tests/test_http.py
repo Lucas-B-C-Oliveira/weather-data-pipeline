@@ -1,5 +1,8 @@
 import logging
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 
 import pytest
@@ -278,3 +281,159 @@ def test_hands_back_headers_and_final_url_when_asked():
     assert response.body == [1]
     assert response.headers["link"].endswith('rel="next"')
     assert response.url == f"{URL}?page=1"
+
+
+def test_sizes_its_connection_pool_for_the_threads_that_share_it():
+    http = client(pool_maxsize=40)
+
+    for scheme in ("https://", "http://"):
+        adapter = http._session.get_adapter(f"{scheme}api.example.com")
+        assert adapter._pool_maxsize == 40  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("option", [{"pool_maxsize": 0}, {"max_concurrent_requests": 0}])
+def test_refuses_a_pool_or_a_concurrency_below_one(option):
+    with pytest.raises(ValueError, match="at least 1"):
+        client(**option)
+
+
+def test_never_has_more_requests_in_flight_than_allowed(monkeypatch):
+    http = client(max_concurrent_requests=2)
+    in_flight = 0
+    most = 0
+    lock = threading.Lock()
+
+    def slow_get(*_: object, **__: object) -> requests.Response:
+        nonlocal in_flight, most
+        with lock:
+            in_flight += 1
+            most = max(most, in_flight)
+        time.sleep(0.02)
+        with lock:
+            in_flight -= 1
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b"{}"
+        return response
+
+    monkeypatch.setattr(http._session, "get", slow_get)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert list(pool.map(lambda _: http.get_json(URL), range(16))) == [{}] * 16
+
+    assert most == 2
+
+
+def test_closes_its_connections_when_asked_or_when_the_with_block_ends(monkeypatch):
+    closed: list[bool] = []
+    http = client()
+    monkeypatch.setattr(http._session, "close", lambda: closed.append(True))
+
+    with http as same:
+        assert same is http
+    http.close()
+
+    assert closed == [True, True]
+
+
+@responses.activate
+def test_adds_the_jitter_asked_for_to_every_wait():
+    responses.get(URL, status=503)
+    responses.get(URL, json={})
+    waits: list[float] = []
+    http = HttpClient(
+        timeout_seconds=1,
+        retry=RetryPolicy(1, backoff_seconds=0.5, jitter_seconds=0.25),
+        sleep=waits.append,
+        jitter=lambda low, high: high,
+    )
+
+    http.get_json(URL)
+
+    assert waits == [0.75]
+
+
+@responses.activate
+def test_a_429_that_says_when_to_come_back_is_a_spent_quota_once_retries_end():
+    responses.get(URL, status=429, headers={"Retry-After": "3600"}, body="hourly limit")
+
+    with pytest.raises(QuotaExhaustedError) as raised:
+        client(3, sleep=pytest.fail).get_json(URL)
+
+    assert raised.value.retry_after_seconds == 3600
+    assert raised.value.status == 429
+    assert str(raised.value) == "api.example.com/data answered 429 (Too Many Requests)"
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_a_429_without_retry_after_is_retried_by_default_and_then_unavailable():
+    responses.get(URL, status=429)
+
+    with pytest.raises(UpstreamUnavailableError) as raised:
+        client(2, sleep=lambda _: None).get_json(URL)
+
+    assert not isinstance(raised.value, QuotaExhaustedError)
+    assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_a_429_without_retry_after_can_be_a_spent_quota_at_once():
+    responses.get(URL, status=429)
+    http = HttpClient(
+        timeout_seconds=1,
+        retry=RetryPolicy(3, retry_429_without_retry_after=False),
+        sleep=pytest.fail,
+    )
+
+    with pytest.raises(QuotaExhaustedError) as raised:
+        http.get_json(URL)
+
+    assert raised.value.retry_after_seconds is None
+    assert len(responses.calls) == 1
+
+
+def reason_from_json(response: requests.Response) -> str | None:
+    return response.json().get("reason")
+
+
+@responses.activate
+def test_repeats_the_reason_a_connector_reads_when_it_is_safe():
+    responses.get(URL, status=400, json={"reason": "Parameter count must be between 1 and 100."})
+
+    with pytest.raises(UpstreamRejectedError) as raised:
+        client(error_reason=reason_from_json).get_json(URL, {"count": 0})
+
+    assert str(raised.value) == (
+        "api.example.com/data answered 400 (Bad Request): "
+        "Parameter count must be between 1 and 100."
+    )
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        pytest.param("Cannot initialize WeatherVariable from tempeture_2m", id="echoes the query"),
+        pytest.param("Invalid key S3CR3T-KEY", id="echoes a secret, even one logs mask"),
+        pytest.param("x" * 121, id="too long"),
+        pytest.param("two\nlines", id="not one line"),
+        pytest.param("", id="empty"),
+    ],
+)
+@responses.activate
+def test_leaves_out_a_reason_that_is_not_safe_to_repeat(reason):
+    responses.get(URL, status=400, json={"reason": reason})
+
+    with pytest.raises(UpstreamRejectedError) as raised:
+        client(error_reason=reason_from_json).get_json(
+            URL, {"hourly": "tempeture_2m", "api_key": "s3cr3t-key"}
+        )
+
+    assert str(raised.value) == "api.example.com/data answered 400 (Bad Request)"
+
+
+@responses.activate
+def test_a_reason_reader_that_breaks_does_not_hide_the_failure():
+    responses.get(URL, status=400, body="<html>")
+
+    with pytest.raises(UpstreamRejectedError, match=r"answered 400 \(Bad Request\)$"):
+        client(error_reason=reason_from_json).get_json(URL)

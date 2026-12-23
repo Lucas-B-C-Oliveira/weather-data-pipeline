@@ -9,7 +9,7 @@ from uuid import UUID
 from psycopg import Connection, OperationalError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from weather.errors import DatabaseUnavailableError
 from weather.models import (
@@ -207,15 +207,18 @@ class PostgresWeatherRepository:
                     "finished_at": run.finished_at,
                 },
             )
+            # Rows are written in key order. Two runs storing the same cities each lock the rows
+            # they write; in different orders, each could wait for a row the other holds, a
+            # deadlock PostgreSQL ends by failing one of them. In one order, the second waits.
+            # postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS
             cities = {reading.city.id: reading.city for reading in readings}
-            cursor.executemany(_UPSERT_CITY, [asdict(city) for city in cities.values()])
-            for new, old in (supersedes or {}).items():
+            cursor.executemany(_UPSERT_CITY, [asdict(cities[key]) for key in sorted(cities)])
+            for new, old in sorted((supersedes or {}).items(), key=lambda pair: pair[1]):
                 cursor.execute(_MOVE_READINGS, {"new": new, "old": old})
                 cursor.execute(_DELETE_READINGS, {"old": old})
                 cursor.execute(_DELETE_CITY, {"old": old})
-            cursor.executemany(
-                _UPSERT_READING, [_reading_params(reading, run.id) for reading in readings]
-            )
+            in_key_order = sorted(readings, key=lambda r: (r.city.id, r.observed_at))
+            cursor.executemany(_UPSERT_READING, [_reading_params(r, run.id) for r in in_key_order])
 
     def get_run(self, run_id: UUID) -> CollectionRun | None:
         row = self._read(lambda c: c.execute(_SELECT_RUN, {"id": run_id}).fetchone())
@@ -286,8 +289,9 @@ class PostgresWeatherRepository:
         A database that cannot be reached becomes `DatabaseUnavailableError`, wherever it shows:
         no connection from the pool in time (`PoolTimeout`), a refused or lost connection, a server
         shutting down. psycopg raises all of them as `OperationalError` (the pool's own errors
-        subclass it: psycopg.org/psycopg3/docs/api/pool.html). Any other database error is a bug
-        here, not an outage, and stays one.
+        subclass it: psycopg.org/psycopg3/docs/api/pool.html). So does a transaction PostgreSQL
+        aborted (a deadlock, say): worth retrying later too, so the same `503` fits. Any other
+        database error is a bug here, not an outage, and stays one.
         """
         connection: DictConnection | None = None
         try:
@@ -307,15 +311,35 @@ class _DeadConnectionError(DatabaseUnavailableError):
 # psycopg_pool's default, 30 s, would hold every request that long while the database is down.
 CONNECTION_WAIT_SECONDS = 5
 
-
 # A lost connection is re-made in the background, waiting twice as long after each failure; past
 # this, the pool gives up on it and the next request starts a fresh attempt at once. psycopg_pool's
-# default, 5 minutes, would leave the API waiting up to minutes after an outage ends.
+# default, 5 minutes, would leave the API waiting up to minutes after an outage ends (measured: a
+# 20 s outage kept answering 503 for 20 s more; with 10 s, the first request after it succeeds).
 RECONNECT_GIVE_UP_SECONDS = 10
+
+# Connections kept open, and the most the pool may open under load. Routes run in a thread pool
+# (40 threads by default), most of them one short query each; 10 is far below PostgreSQL's
+# default `max_connections` (100), so the API, the setup job and a `psql` session all fit.
+MIN_CONNECTIONS = 2
+MAX_CONNECTIONS = 10
+
+# At start-up, how long to wait for the first connections: a wrong URL or a database that is not
+# running stops the start, saying so, instead of failing every request later.
+# psycopg.org/psycopg3/docs/advanced/pool.html#pool-startup-check
+STARTUP_WAIT_SECONDS = 10
 
 
 def create_pool(database_url: str) -> ConnectionPool[DictConnection]:
-    """A connection pool whose rows come back as dicts. It opens when entered as a context."""
+    """A connection pool whose rows come back as dicts. It opens when entered as a context.
+
+    No `check` callback (`ConnectionPool.check_connection`), though psycopg suggests one against
+    connections the server dropped (psycopg.org/psycopg3/docs/advanced/pool.html#connection-
+    quality): when a check fails, the pool waits 1 s, then 2 s, 4 s... before trying its next
+    connection (`_getconn_with_check_loop` in psycopg_pool 3.3). Measured on PostgreSQL 18 with
+    the 4 pooled connections killed by a restart, the next request timed out after 5 s. Instead,
+    `PostgresWeatherRepository._read` meets a dead connection once, drops every dead one with
+    `ConnectionPool.check()` and runs again (measured: the request after a restart succeeds).
+    """
     return ConnectionPool(
         database_url,
         connection_class=Connection[dict[str, Any]],
@@ -325,10 +349,27 @@ def create_pool(database_url: str) -> ConnectionPool[DictConnection]:
             "options": "-c TimeZone=UTC",
             "connect_timeout": CONNECTION_WAIT_SECONDS,
         },
+        min_size=MIN_CONNECTIONS,
+        max_size=MAX_CONNECTIONS,
         timeout=CONNECTION_WAIT_SECONDS,
         reconnect_timeout=RECONNECT_GIVE_UP_SECONDS,
         open=False,
     )
+
+
+@contextmanager
+def open_pool(database_url: str) -> Iterator[ConnectionPool[DictConnection]]:
+    """`create_pool`, opened, with its first connections made: raises `DatabaseUnavailableError`
+    when the database cannot be reached within `STARTUP_WAIT_SECONDS`. Closed on exit."""
+    with create_pool(database_url) as pool:
+        try:
+            pool.wait(timeout=STARTUP_WAIT_SECONDS)
+        except PoolTimeout as error:
+            raise DatabaseUnavailableError(
+                f"Could not connect to the database in {STARTUP_WAIT_SECONDS} s. Check that "
+                "PostgreSQL is running and that WEATHER_DATABASE_URL points to it."
+            ) from error
+        yield pool
 
 
 def _city_filter(names: Sequence[str], ids: Sequence[str]) -> dict[str, list[str]]:

@@ -1,15 +1,17 @@
 import logging
+import os
 from datetime import UTC, datetime
 
+import pytest
 import requests
 import responses
 from open_meteo import FORECAST_URL, GEOCODING_URL
 
 from tests.conftest import SPRINGFIELD_IL, SPRINGFIELD_MO
 from tests.open_meteo_answers import forecast
-from weather.cli import main, summarize_failures
+from weather.cli import describe_resolution, main, summarize_failures
 from weather.collect.cities import DEFAULT_CITIES
-from weather.models import City, CityFailure
+from weather.models import City, CityFailure, CityResolution
 
 
 @responses.activate
@@ -56,6 +58,7 @@ def geocoding_match(city: City) -> dict:
         "country_code": city.country_code,
         "country": city.country,
         "admin1": city.region,
+        "feature_code": "PPLA2",
     }
 
 
@@ -119,3 +122,39 @@ def test_a_city_named_with_a_qualifier_is_never_bare_in_the_csv(tmp_path):
 
     rows = (tmp_path / "weather_data.csv").read_text().splitlines()
     assert rows[1].startswith('"Paris (Texas, United States)",')
+
+
+@responses.activate
+def test_the_csv_ends_lines_in_a_newline_on_every_system(tmp_path, monkeypatch):
+    # What Windows would give pandas: its default line ending is `os.linesep`.
+    monkeypatch.setattr(os, "linesep", "\r\n")
+    responses.get(
+        FORECAST_URL,
+        json=[forecast(city, observed_at=datetime.now(UTC)) for city in DEFAULT_CITIES],
+    )
+
+    assert main(["--output-dir", str(tmp_path)]) == 0
+
+    content = (tmp_path / "weather_data.csv").read_bytes()
+    assert b"\r" not in content
+    assert content.count(b"\n") == 11  # the header and the 10 cities
+
+
+def test_refuses_a_one_letter_city_name_before_any_call(capsys):
+    with pytest.raises(SystemExit):
+        main(["--cities", "X, US"])
+
+    assert "at least 2 characters" in capsys.readouterr().err
+
+
+def test_offers_no_hint_that_would_find_the_same_place_again():
+    township = City(
+        "geonames:7259028", "Springfield Township", 40.7, -74.33, "US", None, "New Jersey"
+    )
+    village = City("geonames:5104951", "Springfield", 40.70, -74.32, "US", None, "New Jersey")
+    resolution = CityResolution("Springfield, New Jersey", township, (village,))
+
+    assert describe_resolution(resolution) == (
+        "Springfield, New Jersey → Springfield Township, New Jersey, US. "
+        "Also: Springfield, New Jersey, US."
+    )

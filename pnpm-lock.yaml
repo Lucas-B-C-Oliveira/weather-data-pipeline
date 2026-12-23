@@ -12,7 +12,20 @@ importers:
         specifier: 2.11.17
         version: 2.11.17
 
-  apps/api: {}
+  apps/api:
+    dependencies:
+      charts:
+        specifier: workspace:*
+        version: link:../../packages/charts
+      connector-open-meteo:
+        specifier: workspace:*
+        version: link:../../packages/connector-open-meteo
+      connector-sdk:
+        specifier: workspace:*
+        version: link:../../packages/connector-sdk
+      file-naming:
+        specifier: workspace:*
+        version: link:../../packages/file-naming
 
   apps/web:
     dependencies:
@@ -95,7 +108,11 @@ importers:
 
   packages/charts: {}
 
-  packages/connector-open-meteo: {}
+  packages/connector-open-meteo:
+    dependencies:
+      connector-sdk:
+        specifier: workspace:*
+        version: link:../connector-sdk
 
   packages/connector-sdk: {}
 

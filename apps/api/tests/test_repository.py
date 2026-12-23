@@ -4,7 +4,9 @@ TEST_DATABASE_URL=postgresql://weather@localhost:5440/weather_test uv run pytest
 """
 
 import os
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid7
@@ -373,3 +375,40 @@ def test_migration_0007_marks_the_cities_their_name_alone_found(repository):
         LISBON.id: False,
         "legacy:nice": True,
     }
+
+
+def test_concurrent_runs_storing_the_same_cities_in_any_order_both_succeed(repository):
+    """Two runs write the same cities and readings, in opposite orders, at the same moment. Rows
+    are written in key order, so one waits for the other instead of deadlocking."""
+    cities = [
+        City(f"geonames:{i}", f"City {i}", 0, 0, resolves_by_name=True) for i in range(1, 201)
+    ]
+    for attempt in range(5):
+        observed_at = OBSERVED_AT + timedelta(minutes=15 * attempt)
+        batches = [
+            [reading(city, 10, 50, 3, observed_at) for city in cities],
+            [reading(city, 11, 50, 3, observed_at) for city in reversed(cities)],
+        ]
+        start = threading.Barrier(len(batches))
+
+        def save(batch: list, start: threading.Barrier) -> None:
+            start.wait()
+            repository.save_run(make_run(), batch)
+
+        with ThreadPoolExecutor(len(batches)) as pool:
+            for future in [pool.submit(save, batch, start) for batch in batches]:
+                future.result()  # re-raises a deadlock, if there was one
+
+    assert repository.list_readings(limit=1, offset=0).total == 200 * 5
+
+
+def test_migrations_take_a_url_whose_password_has_a_percent_sign(repository):
+    """`50%off`, percent-encoded in the URL as `50%25off`: Alembic's ini options would read the
+    `%` as interpolation. (The test database trusts local connections: the password is ignored.)"""
+    assert DATABASE_URL
+    with_password = DATABASE_URL.replace("weather@", "weather:50%25off@", 1)
+
+    downgrade_database(with_password, "0006")
+    upgrade_database(with_password)
+
+    repository.ping()

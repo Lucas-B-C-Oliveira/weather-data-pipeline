@@ -1,8 +1,9 @@
 """What can go wrong with an external API, so callers react to the kind, not the message.
 
 An error's text is short and safe to show anyone: where (at most host and path, never the query or
-credentials), the status and a few words. What the API itself said stays out of it, since an
-upstream body can echo a request's secrets: `status` and `body_excerpt` keep it, for logs.
+credentials), the status and a few words. The API's body stays out of it, since it can echo a
+request's secrets: `status` and `body_excerpt` keep it, for logs. Only a reason a connector reads
+from it (e.g. Open-Meteo's `reason`) may be repeated, and only when short and free of the query.
 """
 
 # How much of an upstream body an error keeps, for logs: enough to read the API's own reason.
@@ -28,13 +29,22 @@ class UpstreamUnavailableError(ConnectorError):
 
 
 class QuotaExhaustedError(UpstreamUnavailableError):
-    """The client's own budget for the API's quota is spent: the call was not even sent.
+    """A quota is spent: either the client's own budget refused the call before sending it
+    (`status` None), or the API answered 429 with a `Retry-After`, after any retries the policy
+    allows, or without one when the policy reads that as a spent quota (`status` 429).
 
-    `retry_after_seconds` says when the call would fit again; None when it never will (it weighs
-    more than a whole quota)."""
+    `retry_after_seconds` says when the call would fit again (the budget's own count, or the API's
+    `Retry-After`); None when that is unknown, or never (it weighs more than a whole quota)."""
 
-    def __init__(self, message: str, *, retry_after_seconds: float | None = None) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_seconds: float | None = None,
+        status: int | None = None,
+        body_excerpt: str | None = None,
+    ) -> None:
+        super().__init__(message, status=status, body_excerpt=body_excerpt)
         self.retry_after_seconds = retry_after_seconds
 
 

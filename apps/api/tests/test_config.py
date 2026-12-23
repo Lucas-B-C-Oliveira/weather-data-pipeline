@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from weather.config import Settings
+from weather.config import ENV_FILE, Settings
 from weather.errors import ConfigurationError
 
 
@@ -18,3 +20,12 @@ def test_the_database_url_is_a_secret_never_shown():
     assert "hunter2" not in repr(settings)
     assert "hunter2" not in str(settings.model_dump())
     assert settings.require_database_url() == "postgresql://weather:hunter2@db/weather"
+
+
+def test_reads_the_api_s_env_file_whatever_the_current_directory(tmp_path, monkeypatch):
+    monkeypatch.delenv("WEATHER_MAX_RETRIES", raising=False)
+    (tmp_path / ".env").write_text("WEATHER_MAX_RETRIES=7\n")
+    monkeypatch.chdir(tmp_path)
+
+    assert Path(__file__).resolve().parents[1] / ".env" == ENV_FILE
+    assert Settings().max_retries != 7  # another directory's .env is not this API's

@@ -52,6 +52,8 @@ class GeocodingMatch(_Strict):
     country_code: str | None = None
     country: str | None = None
     admin1: str | None = None
+    # GeoNames' feature code: PPL for a populated place, PRK for a park, AIRP for an airport...
+    feature_code: str | None = None
 
 
 class GeocodingPayload(_Strict):

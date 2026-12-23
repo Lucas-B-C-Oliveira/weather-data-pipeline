@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+import requests
 import responses
 from connector_sdk import (
     CallBudget,
@@ -9,6 +10,8 @@ from connector_sdk import (
     InvalidResponseError,
     QuotaExhaustedError,
     RetryPolicy,
+    UpstreamRejectedError,
+    UpstreamUnavailableError,
 )
 
 from open_meteo import (
@@ -20,6 +23,7 @@ from open_meteo import (
     OpenMeteoClient,
     Place,
     create_http_client,
+    error_reason,
     forecast_weight,
 )
 
@@ -155,6 +159,20 @@ SPRINGFIELD_IL = {
     "country_code": "US",
     "country": "United States",
     "admin1": "Illinois",
+    "feature_code": "PPLA",
+}
+# What the live API answers for "Springfield, Illinois" (2026-12-23), past the city itself.
+SPRINGFIELD_PARK = {
+    **SPRINGFIELD_IL,
+    "id": 4912327,
+    "name": "Springfield Park",
+    "feature_code": "PRK",
+}
+LINCOLN_AIRPORT = {
+    **SPRINGFIELD_IL,
+    "id": 6299113,
+    "name": "Abraham Lincoln Capital Airport",
+    "feature_code": "AIRP",
 }
 
 
@@ -170,9 +188,11 @@ def test_finds_places_by_name_with_what_tells_namesakes_apart(client):
             country_code="US",
             country="United States",
             region="Illinois",
+            feature_code="PPLA",
         )
     ]
-    assert responses.calls[0].request.params == {"name": "springfield", "count": "1"}
+    # Asks for Open-Meteo's maximum, to find a populated place among parks and airports.
+    assert responses.calls[0].request.params == {"name": "springfield", "count": "100"}
 
 
 @responses.activate
@@ -280,3 +300,169 @@ def test_a_geocoding_id_as_text_is_unexpected(client):
 
     with pytest.raises(InvalidResponseError, match=r"results\.0\.id"):
         client.search_places("Springfield", limit=1)
+
+
+@responses.activate
+def test_sends_the_qualifier_after_a_comma_in_the_name_with_the_country_code(client):
+    responses.get(GEOCODING_URL, json={"results": [SPRINGFIELD_IL]})
+
+    client.search_places(" Springfield ", limit=1, country_code="US", qualifier=" Vermont ")
+
+    params = responses.calls[0].request.params
+    assert (params["name"], params["countryCode"]) == ("Springfield, Vermont", "US")
+
+
+@responses.activate
+def test_offers_only_populated_places_by_default(client):
+    responses.get(
+        GEOCODING_URL, json={"results": [SPRINGFIELD_PARK, LINCOLN_AIRPORT, SPRINGFIELD_IL]}
+    )
+
+    places = client.search_places("Springfield", limit=5, qualifier="Illinois")
+
+    assert [(p.name, p.feature_code) for p in places] == [("Springfield", "PPLA")]
+
+
+@responses.activate
+def test_keeps_every_kind_of_place_when_asked(client):
+    responses.get(
+        GEOCODING_URL, json={"results": [SPRINGFIELD_IL, SPRINGFIELD_PARK, LINCOLN_AIRPORT]}
+    )
+
+    places = client.search_places("Springfield", limit=2, populated_only=False)
+
+    assert [p.feature_code for p in places] == ["PPLA", "PRK"]
+    assert responses.calls[0].request.params["count"] == "2"
+
+
+@pytest.mark.parametrize(
+    ("code", "kept"),
+    [("PPL", True), ("PPLC", True), ("PPLX", True), ("PPLH", False), ("PPLW", False),
+     ("DAM", False), (None, False)],
+)  # fmt: skip
+@responses.activate
+def test_populated_means_geonames_class_p_still_lived_in(client, code, kept):
+    responses.get(GEOCODING_URL, json={"results": [{**SPRINGFIELD_IL, "feature_code": code}]})
+
+    assert bool(client.search_places("Springfield", limit=1)) is kept
+
+
+@responses.activate
+def test_returns_at_most_the_limit_in_open_meteos_order(client):
+    others = [{**SPRINGFIELD_IL, "id": 10 + i} for i in range(4)]
+    responses.get(GEOCODING_URL, json={"results": others})
+
+    assert [p.geonames_id for p in client.search_places("Springfield", limit=2)] == [10, 11]
+
+
+@pytest.mark.parametrize("name", ["", " ", "L", " L "])
+@responses.activate
+def test_a_name_shorter_than_two_characters_matches_nothing_without_asking(client, name):
+    assert client.search_places(name, limit=5) == []
+    assert not responses.calls
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"limit": 0}, "between 1 and 100"),
+        ({"limit": 101}, "between 1 and 100"),
+        ({"limit": 1, "qualifier": "Springfield, IL"}, "cannot contain a comma"),
+    ],
+)
+def test_refuses_what_open_meteo_cannot_answer(client, options, message):
+    with pytest.raises(ValueError, match=message):
+        client.search_places("Springfield", **options)
+
+
+def test_error_reason_reads_open_meteos_error_object():
+    def response(body: bytes) -> requests.Response:
+        answer = requests.Response()
+        answer.status_code = 400
+        answer._content = body
+        return answer
+
+    assert error_reason(response(b'{"error":true,"reason":"Latitude must be in range"}')) == (
+        "Latitude must be in range"
+    )
+    assert error_reason(response(b'{"reason":"no error flag"}')) is None
+    assert error_reason(response(b'{"error":true,"reason":42}')) is None
+    assert error_reason(response(b"<html>")) is None
+
+
+@responses.activate
+def test_a_rejection_carries_open_meteos_reason():
+    # Only because the reason quotes nothing that was sent ("100" would be, with count=100).
+    responses.get(
+        GEOCODING_URL,
+        status=400,
+        json={"error": True, "reason": "Parameter count must be between 1 and 100."},
+    )
+
+    with pytest.raises(UpstreamRejectedError) as raised:
+        OpenMeteoClient(create_http_client(1, 0)).search_places(
+            "Lisbon", limit=5, populated_only=False
+        )
+
+    assert str(raised.value) == (
+        "geocoding-api.open-meteo.com/v1/search answered 400 (Bad Request): "
+        "Parameter count must be between 1 and 100."
+    )
+
+
+@responses.activate
+def test_a_spent_quota_at_open_meteo_is_a_quota_error_with_its_wait_and_reason():
+    # The free API's answer once a quota is spent (docs/api-rate-limiting.md).
+    responses.get(
+        FORECAST_URL,
+        status=429,
+        headers={"Retry-After": "42"},
+        json={
+            "error": True,
+            "reason": "Minutely API request limit exceeded. Please try again in one minute.",
+        },
+    )
+
+    with pytest.raises(QuotaExhaustedError) as raised:
+        OpenMeteoClient(create_http_client(1, 3)).current_conditions([TOKYO])
+
+    assert raised.value.retry_after_seconds == 42
+    assert str(raised.value).endswith(
+        ": Minutely API request limit exceeded. Please try again in one minute."
+    )
+    assert len(responses.calls) == 1  # 42 s is longer than the client waits
+
+
+@responses.activate
+def test_a_concurrency_rejection_is_retried_then_unavailable_not_a_spent_quota():
+    responses.get(
+        FORECAST_URL, status=429, json={"error": True, "reason": "Too many concurrent requests"}
+    )
+    http = create_http_client(1, 1)
+    http._sleep = lambda _: None
+
+    with pytest.raises(UpstreamUnavailableError) as raised:
+        OpenMeteoClient(http).current_conditions([TOKYO])
+
+    assert not isinstance(raised.value, QuotaExhaustedError)
+    assert "Too many concurrent requests (after 1 retry)" in str(raised.value)
+    assert len(responses.calls) == 2
+
+
+def test_the_http_client_keeps_within_open_meteos_concurrency_limit():
+    http = create_http_client(1, 0)
+
+    assert http._in_flight is not None
+    assert http._in_flight._value == 5
+    assert http._session.get_adapter(FORECAST_URL)._pool_maxsize == 5
+
+
+def test_closes_its_connections(monkeypatch):
+    http = create_http_client(1, 0)
+    closed: list[bool] = []
+    monkeypatch.setattr(http, "close", lambda: closed.append(True))
+
+    with OpenMeteoClient(http):
+        pass
+
+    assert closed == [True]

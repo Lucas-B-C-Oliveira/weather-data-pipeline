@@ -5,12 +5,18 @@ from dataclasses import replace
 
 from connector_sdk import ConnectorError, UpstreamUnavailableError
 
-from weather.collect.cities import DEFAULT_CITIES, CityDirectory, CityQuery, normalize
+from weather.collect.cities import (
+    DEFAULT_CITIES,
+    CityDirectory,
+    CityQuery,
+    GeocoderSearch,
+    normalize,
+)
 from weather.collect.ports import Geocoder, WeatherProvider
 from weather.models import City, CityFailure, CityResolution, Collection
 
-# Places asked of the geocoder per name: enough for a qualifier ("Springfield, Oregon") to find its
-# place among namesakes, and for the alternatives shown with the chosen one.
+# Places asked of the geocoder per search: enough for the alternatives shown with the chosen one,
+# and for the qualifier check to keep some when the geocoder returns a place that does not fit.
 CANDIDATES = 10
 MAX_ALTERNATIVES = 4
 
@@ -86,25 +92,19 @@ class WeatherCollector:
     def _resolve_one(
         query: CityQuery, directory: CityDirectory, geocoding: _Geocoding
     ) -> CityResolution | CityFailure:
-        """The best place for the query, and the others it could mean.
+        """The place for the query, and the others it could mean.
 
-        A predefined name needs no geocoding. Any other is geocoded, and the qualifiers pick among
-        the matches; without them the geocoder's best match wins and the rest are alternatives.
-        A city found from its name alone is marked so (`resolves_by_name`); one found only through
-        a qualifier is not, as its name alone would find another.
+        A predefined name needs no geocoding. Any other is geocoded with its qualifiers (see
+        `CityQuery.searches`: one search, or two for a two-letter code), and Open-Meteo's first
+        result that fits them is collected; the rest are alternatives. The qualifiers are checked
+        here too, since the geocoder may return a place that does not fit them all. A city found
+        from its name alone is marked so (`resolves_by_name`); one found only through a qualifier
+        is not, as its name alone would find another.
         """
         if city := directory.predefined(query):
             return CityResolution(query.text, directory.canonical(city, query.name))
         try:
-            places = geocoding.search(query.name)
-            candidates = _fitting(query, places, directory)
-            # A namesake beyond the first matches: search its country only. Not at first, as "IL" or
-            # "CA" may be a state ("Springfield, IL") rather than Israel or Canada.
-            for country_code in query.country_codes:
-                if candidates:
-                    break
-                in_country = geocoding.search(query.name, country_code)
-                candidates = _fitting(query, in_country, directory)
+            places, fitting = search_fitting(query, geocoding.search)
         except ConnectorError as error:
             # Without the geocoder, a city collected before can still be collected, if one fits.
             known = directory.known(query)
@@ -112,6 +112,7 @@ class WeatherCollector:
                 return CityResolution(query.text, known[0])
             return CityFailure(query.text, str(error))
 
+        candidates = _known_or_new(fitting, directory, query)
         if not candidates:
             return CityFailure(query.text, _not_found(query, places))
         chosen, *others = candidates
@@ -130,34 +131,54 @@ class _Geocoding:
 
     def __init__(self, geocoder: Geocoder) -> None:
         self._geocoder = geocoder
-        self._searches: dict[tuple[str, str | None], list[City]] = {}
+        self._searches: dict[tuple[str, str, str | None], list[City]] = {}
         self._down: UpstreamUnavailableError | None = None
 
-    def search(self, name: str, country_code: str | None = None) -> list[City]:
+    def search(self, search: GeocoderSearch) -> list[City]:
         if self._down:
             raise self._down
-        key = (normalize(name), country_code)
+        key = (normalize(search.name), normalize(search.qualifier or ""), search.country_code)
         if key not in self._searches:
             try:
-                self._searches[key] = self._geocoder.search(name, CANDIDATES, country_code)
+                self._searches[key] = self._geocoder.search(
+                    search.name, CANDIDATES, search.country_code, qualifier=search.qualifier
+                )
             except UpstreamUnavailableError as error:
                 self._down = error
                 raise
         return self._searches[key]
 
 
-def _fitting(query: CityQuery, places: Sequence[City], directory: CityDirectory) -> list[City]:
-    """The places the qualifiers fit, as known cities when they are, without repeats."""
-    fitting: dict[str, City] = {}
+def search_fitting(
+    query: CityQuery, search: Callable[[GeocoderSearch], list[City]]
+) -> tuple[list[City], list[City]]:
+    """Run the query's searches until one finds places its qualifiers fit.
+
+    Returns the last search's places, in Open-Meteo's order, and those of them that fit. A run and
+    `GET /v1/locations` both find places this way.
+    """
+    places: list[City] = []
+    for each in query.searches():
+        places = search(each)
+        if fitting := [place for place in places if query.matches(place)]:
+            return places, fitting
+    return places, []
+
+
+def _known_or_new(places: Sequence[City], directory: CityDirectory, query: CityQuery) -> list[City]:
+    """The places as known cities when they are, without repeats, in their order."""
+    cities: dict[str, City] = {}
     for place in places:
-        if query.matches(place):
-            city = directory.canonical(place, query.name)
-            fitting.setdefault(city.id, city)
-    return list(fitting.values())
+        city = directory.canonical(place, query.name)
+        cities.setdefault(city.id, city)
+    return list(cities.values())
 
 
 def _not_found(query: CityQuery, places: Sequence[City]) -> str:
-    if not places:
+    if not query.qualifiers:
         return "City not found"
-    found = "; ".join(place.label for place in places[:3])
-    return f"No {query.name} in {', '.join(query.qualifiers)}. Found: {found}"
+    missing = f"No {query.name} in {', '.join(query.qualifiers)}"
+    if not places:
+        return missing
+    # The geocoder found places that do not fit every qualifier.
+    return f"{missing}. Found: {'; '.join(place.label for place in places[:3])}"

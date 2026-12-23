@@ -229,12 +229,14 @@ source = { editable = "../../packages/connector-open-meteo" }
 dependencies = [
     { name = "connector-sdk" },
     { name = "pydantic" },
+    { name = "requests" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "connector-sdk", editable = "../../packages/connector-sdk" },
     { name = "pydantic", specifier = "==2.14.4" },
+    { name = "requests", specifier = "==2.34.2" },
 ]
 
 [package.metadata.requires-dev]

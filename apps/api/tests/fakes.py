@@ -6,6 +6,7 @@ from uuid import UUID
 
 from connector_sdk import ConnectorError, UpstreamUnavailableError
 
+from weather.collect.cities import US_STATES
 from weather.errors import DatabaseUnavailableError
 from weather.models import City, CityFailure, Collection, CollectionRun, Page, WeatherReading
 
@@ -115,15 +116,27 @@ class FakeProvider:
 
 
 class FakeGeocoder:
+    """Open-Meteo's geocoding, as far as the collector relies on it: a name, a region or country
+    that must match exactly (a US state code reads as the state), and a country code."""
+
     def __init__(self, *places: City, down: bool = False) -> None:
         self._places = places
         self._down = down
         # Raised by every search when set: any failure of the geocoding API.
         self.error: ConnectorError | None = None
         self.searches = 0
+        self.queries: list[tuple[str, str | None, str | None]] = []
 
-    def search(self, name: str, limit: int, country_code: str | None = None) -> list[City]:
+    def search(
+        self,
+        name: str,
+        limit: int,
+        country_code: str | None = None,
+        *,
+        qualifier: str | None = None,
+    ) -> list[City]:
         self.searches += 1
+        self.queries.append((name, qualifier, country_code))
         if self.error:
             raise self.error
         if self._down:
@@ -133,4 +146,13 @@ class FakeGeocoder:
             for place in self._places
             if place.name.casefold() == name.casefold()
             and (country_code is None or place.country_code == country_code)
+            and (qualifier is None or _fits(qualifier, place))
         ][:limit]
+
+
+def _fits(qualifier: str, place: City) -> bool:
+    state = US_STATES.get(qualifier.upper())
+    if state:
+        return place.country_code == "US" and place.region == state
+    names = (place.region, place.country, place.country_code)
+    return qualifier.casefold() in {value.casefold() for value in names if value}

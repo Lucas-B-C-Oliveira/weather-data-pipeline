@@ -6,16 +6,22 @@ from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from weather import models
+from weather.collect.cities import MIN_NAME_LENGTH, checked_city_name
 from weather.models import RunStatus
 from weather.process.freshness import Freshness, age_minutes, freshness
 from weather.process.report import ReportRow
 
 MAX_CITIES_PER_RUN = 25
 
-CityName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+# The name before any comma needs 2 characters: Open-Meteo finds nothing for fewer.
+CityName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=MIN_NAME_LENGTH, max_length=100),
+    AfterValidator(checked_city_name),
+]
 
 
 class Order(StrEnum):
@@ -170,9 +176,12 @@ class CityResolution(Schema):
     """Which place a requested name became, and the others it could have meant."""
 
     query: str = Field(description="The name as requested.", examples=["Springfield"])
-    city: Location = Field(description="The place collected: the best match for `query`.")
+    city: Location = Field(
+        description="The place collected: a predefined city, or Open-Meteo's first populated "
+        "place for `query` that fits its qualifiers."
+    )
     alternatives: list[Location] = Field(
-        description="Other places with that name, best match first. To collect one, name it "
+        description="Other places with that name, in Open-Meteo's order. To collect one, name it "
         'with its region or country: `"Springfield, Illinois"`, `"Springfield, US"`.'
     )
 
@@ -230,7 +239,8 @@ class CollectionRunRequest(Schema):
         default_factory=list,
         max_length=MAX_CITIES_PER_RUN,
         description="City names. Predefined cities use their known coordinates; any other name is "
-        "geocoded with Open-Meteo, and the best match is collected (see `resolutions` in the "
+        "geocoded with Open-Meteo, and its first populated place that fits is collected (see "
+        "`resolutions` in the "
         'answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, '
         '`"Springfield, IL"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.',
         examples=[["Tokyo", "Lisbon", "Springfield, Illinois"]],

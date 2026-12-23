@@ -47,3 +47,6 @@ class Place:
     country: str | None = None
     # The first-level division: a state, province or region, such as "Illinois".
     region: str | None = None
+    # What kind of place, as GeoNames codes it (geonames.org/export/codes.html): PPL a populated
+    # place, PPLA the seat of a state or province, PRK a park, AIRP an airport...
+    feature_code: str | None = None

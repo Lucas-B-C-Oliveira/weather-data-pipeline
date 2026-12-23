@@ -10,6 +10,7 @@ from open_meteo.client import (
     GEOCODING_URL,
     OpenMeteoClient,
     create_http_client,
+    error_reason,
     forecast_weight,
 )
 from open_meteo.models import Coordinates, CurrentConditions, Place
@@ -23,5 +24,6 @@ __all__ = [
     "OpenMeteoClient",
     "Place",
     "create_http_client",
+    "error_reason",
     "forecast_weight",
 ]

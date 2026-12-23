@@ -24,5 +24,8 @@ def print_revision(database_url: str) -> None:
 def _config(database_url: str) -> Config:
     config = Config()
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
-    config.set_main_option("sqlalchemy.url", database_url)
+    # Not `set_main_option("sqlalchemy.url", ...)`: that value goes through configparser, where a
+    # `%` (common in an encoded password) is interpolation syntax and breaks (alembic.sqlalchemy.
+    # org/en/latest/api/config.html#alembic.config.Config.set_main_option). `env.py` reads this.
+    config.attributes["database_url"] = database_url
     return config

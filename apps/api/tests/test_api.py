@@ -20,10 +20,12 @@ from tests.conftest import (
     reading,
 )
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
+from weather.api import app as app_module
 from weather.api.app import create_app, log_outgoing_calls
 from weather.api.dependencies import get_clock, get_collector, get_geocoder, get_repository
 from weather.api.problems import UPSTREAM_UNAVAILABLE
 from weather.collect.collector import WeatherCollector
+from weather.config import Settings
 from weather.models import CityFailure, CollectionRun
 
 # Requests are served 10 minutes after the fakes' observations: fresh, unless a test says otherwise.
@@ -351,8 +353,7 @@ class TestNamesakes:
         assert run["failures"] == [
             {
                 "city": "Springfield, TX",
-                "reason": "No Springfield in TX. Found: Springfield, Missouri, United States; "
-                "Springfield, Illinois, United States",
+                "reason": "No Springfield in TX",
             }
         ]
 
@@ -437,6 +438,16 @@ class TestDisplayNames:
         ]
         assert [p["display_name"] for p in lisbon] == ["Lisbon"]
         assert [p["display_name"] for p in qualified] == ["Lisbon (Lisbon District, Portugal)"]
+
+
+@pytest.mark.parametrize("name", ["x", "x, US", " , Illinois"])
+def test_a_name_shorter_than_open_meteo_searches_is_refused_before_any_call(client, geocoder, name):
+    search = client.get("/v1/locations", params={"name": name})
+    run = client.post("/v1/collection-runs", json={"cities": [name]})
+
+    assert_problem(search, 422)
+    assert_problem(run, 422)
+    assert geocoder.searches == 0
 
 
 def test_finds_locations_narrowed_by_a_qualifier(client):
@@ -571,3 +582,28 @@ def test_leaves_a_logging_configured_elsewhere_alone():
 
         assert not logging.getLogger("connector_sdk.http").isEnabledFor(logging.INFO)
         assert logging.getLogger("weather").level == logging.NOTSET
+
+
+def test_closes_open_meteo_and_the_database_at_shutdown(monkeypatch):
+    closed: list[str] = []
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            closed.append("open-meteo")
+
+    @contextmanager
+    def pool(url):
+        yield None
+        closed.append("database")
+
+    monkeypatch.setattr(app_module, "open_meteo_client", lambda *_: Client())
+    monkeypatch.setattr(app_module, "open_pool", pool)
+    app = create_app(Settings(_env_file=None, database_url="postgresql://unused/none"))
+
+    with TestClient(app):
+        assert closed == []
+
+    assert sorted(closed) == ["database", "open-meteo"]

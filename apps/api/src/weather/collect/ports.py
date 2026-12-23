@@ -19,9 +19,17 @@ class WeatherProvider(Protocol):
 
 
 class Geocoder(Protocol):
-    def search(self, name: str, limit: int, country_code: str | None = None) -> list[City]:
-        """Return up to `limit` places matching the name, best match first, only in the country
-        given (ISO 3166-1 alpha-2).
+    def search(
+        self,
+        name: str,
+        limit: int,
+        country_code: str | None = None,
+        *,
+        qualifier: str | None = None,
+    ) -> list[City]:
+        """Return up to `limit` populated places matching the name, in the service's own order
+        (Open-Meteo's first result first), only in the country given (ISO 3166-1 alpha-2) and
+        the region or country `qualifier` names ("Vermont", "VT", "United States").
 
         Raises `ConnectorError` when the geocoding service cannot be used.
         """

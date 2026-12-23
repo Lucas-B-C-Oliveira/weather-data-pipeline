@@ -39,7 +39,8 @@ class FakeClient:
         self.asked = list(points)
         return self._answers
 
-    def search_places(self, name, limit, country_code=None):
+    def search_places(self, name, limit, country_code=None, *, qualifier=None):
+        self.searched = (name, limit, country_code, qualifier)
         return self._places[:limit]
 
 
@@ -99,8 +100,11 @@ def test_maps_places_to_cities_identified_by_their_geonames_id():
     places = [
         Place(4250542, "Springfield", Coordinates(39.8, -89.6), "US", "United States", "Illinois")
     ]
-    geocoder = OpenMeteoGeocoder(FakeClient(places=places))  # type: ignore[arg-type]
+    client = FakeClient(places=places)
+    geocoder = OpenMeteoGeocoder(client)  # type: ignore[arg-type]
 
-    assert geocoder.search("springfield", limit=1, country_code="US") == [
+    assert geocoder.search("springfield", limit=1, country_code="US", qualifier="IL") == [
         City("geonames:4250542", "Springfield", 39.8, -89.6, "US", "United States", "Illinois")
     ]
+    # The qualifier goes to the connector, which sends it to Open-Meteo.
+    assert client.searched == ("springfield", 1, "US", "IL")

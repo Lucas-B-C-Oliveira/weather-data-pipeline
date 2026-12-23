@@ -203,17 +203,17 @@ export interface paths {
         };
         /**
          * Find a city's coordinates by name
-         * @description Places with that name, best match first, from Open-Meteo's geocoding API.
+         * @description Populated places with that name, in Open-Meteo's order, from its geocoding API: what a
+         *     run would collect for that name is the first one listed.
          *
-         *     Qualifiers narrow them as a run does: `Springfield, Illinois`, `Springfield, IL`,
-         *     `Cambridge, US`. Without one, a run collects the first place listed here; with one, the
-         *     first that fits, which a run may also find by searching that country when it is not among
-         *     Open-Meteo's first 10 matches. `display_name` names the places among themselves and the
-         *     predefined cities.
+         *     Qualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,
+         *     `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it
+         *     finds nothing for is tried again as a country (`Haifa, IL`). `display_name` names the places
+         *     among themselves and the predefined cities.
          *
-         *     Limited per minute: each search is an Open-Meteo call. A `HEAD` makes no call and takes no
-         *     slot: it answers `200` (or the `422` or `429` a `GET` would get now) without `Content-Length`,
-         *     which only the search could tell (RFC 9110, section 9.3.2).
+         *     Limited per minute: a search is one Open-Meteo call, or two for a two-letter code. A `HEAD`
+         *     makes no call and takes no slot: it answers `200` (or the `422` or `429` a `GET` would get
+         *     now) without `Content-Length`, which only the search could tell (RFC 9110, section 9.3.2).
          */
         get: operations["search_locations"];
         put?: never;
@@ -332,11 +332,11 @@ export interface components {
              * @example Springfield
              */
             query: string;
-            /** @description The place collected: the best match for `query`. */
+            /** @description The place collected: a predefined city, or Open-Meteo's first populated place for `query` that fits its qualifiers. */
             city: components["schemas"]["Location"];
             /**
              * Alternatives
-             * @description Other places with that name, best match first. To collect one, name it with its region or country: `"Springfield, Illinois"`, `"Springfield, US"`.
+             * @description Other places with that name, in Open-Meteo's order. To collect one, name it with its region or country: `"Springfield, Illinois"`, `"Springfield, US"`.
              */
             alternatives: components["schemas"]["Location"][];
         };
@@ -423,7 +423,7 @@ export interface components {
         CollectionRunRequest: {
             /**
              * Cities
-             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and the best match is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, `"Springfield, IL"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.
+             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and its first populated place that fits is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, `"Springfield, IL"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.
              * @example [
              *       "Tokyo",
              *       "Lisbon",

@@ -1,13 +1,13 @@
 """Server-side rate limits on what spends Open-Meteo's quota: collections and place searches.
 
-A collection geocodes each name that is not predefined (one to three searches) and fetches the
-forecast of every city found in one request; a place search is one geocoding search. Open-Meteo's
-free tier allows 600 calls a minute, 5,000 an hour and 10,000 a day (open-meteo.com/en/terms), and
-weighs a request: one for several cities counts as several calls ("the number of locations is now
-a factor", openmeteo.substack.com/p/weather-data-for-multiple-locations). The connector keeps its
-own count of that quota; these limits keep the callers of this API from spending it all. Current
-conditions are model values for 15-minute intervals, so a burst of collections brings nothing new
-anyway.
+A collection geocodes each name that is not predefined (one search, or two for a two-letter code
+such as "Haifa, IL") and fetches the forecast of every city found in one request; a place search
+is one or two geocoding searches the same way. Open-Meteo's free tier allows 600 calls a minute,
+5,000 an hour and 10,000 a day (open-meteo.com/en/terms), and weighs a request: one for several
+cities counts as several calls ("the number of locations is now a factor",
+openmeteo.substack.com/p/weather-data-for-multiple-locations). The connector keeps its own count
+of that quota; these limits keep the callers of this API from spending it all. Current conditions
+are model values for 15-minute intervals, so a burst of collections brings nothing new anyway.
 
 Only a request that will call Open-Meteo takes a slot: one refused as invalid (`422`), one that
 cannot be stored (the database is down, `503`) and a `HEAD` take none. Reads of our own database

@@ -10,6 +10,7 @@ No database needed: it calls Open-Meteo and writes files.
 
 import argparse
 import logging
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -20,12 +21,12 @@ from weather.collect.adapters.open_meteo import (
     OpenMeteoWeatherProvider,
     open_meteo_client,
 )
-from weather.collect.cities import city_names
+from weather.collect.cities import checked_city_name, city_names, normalize
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.export.charts import render_weather_chart
 from weather.export.csv import CSV_FILENAME, to_csv, to_text_table
-from weather.models import CityFailure, CityResolution
+from weather.models import City, CityFailure, CityResolution
 from weather.process.report import Metric, rank_cities
 
 logger = logging.getLogger("weather")
@@ -41,12 +42,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("urllib3").setLevel(logging.ERROR)
 
     settings = Settings()
-    client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
-    collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
-
     # Exercise steps a and b: the user's cities (or the predefined 10) and their weather. A city
     # that fails is reported and skipped, so one bad name never loses the others.
-    collection = collector.collect(arguments.cities or [])
+    with open_meteo_client(settings.request_timeout_seconds, settings.max_retries) as client:
+        collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
+        collection = collector.collect(arguments.cities or [])
     # Which place each name became: a namesake is never picked silently.
     for resolution in collection.resolutions if arguments.cities else []:
         logger.info("%s", describe_resolution(resolution))
@@ -73,7 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     output_dir: Path = arguments.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = output_dir / CSV_FILENAME
-    csv_path.write_text(to_csv(rows), encoding="utf-8")
+    # Bytes, not text: text mode would turn each "\n" into "\r\n" on Windows.
+    csv_path.write_bytes(to_csv(rows).encode("utf-8"))
     chart_path = output_dir / generate_file_name(
         "weather-chart", f"{metric}-ranked-{arguments.order}", "png"
     )
@@ -101,18 +102,41 @@ def summarize_failures(failures: Sequence[CityFailure]) -> list[str]:
 
 def describe_resolution(resolution: CityResolution) -> str:
     """`Springfield → Springfield, Missouri, United States. Also: Illinois, US; Ohio, US. Name one
-    as "Springfield, Illinois".`, so a namesake is never picked silently."""
+    as "Springfield, Illinois".`, so a namesake is never picked silently.
+
+    The hint names an alternative in another region: one in the same region ("Springfield,
+    New Jersey" found Springfield Township, then Springfield) would be found by the same request.
+    """
     city = resolution.city
     text = f"{resolution.query} → {city.label}"
     if not resolution.alternatives:
         return text
-    others = "; ".join(
-        ", ".join(part for part in (other.region, other.country_code) if part) or other.label
-        for other in resolution.alternatives
+    others = "; ".join(_alternative(other, city) for other in resolution.alternatives)
+    areas = Counter(_area(other) for other in resolution.alternatives)
+    example = next(
+        (
+            other
+            for other in resolution.alternatives
+            if _area(other) and _area(other) != _area(city) and areas[_area(other)] == 1
+        ),
+        None,
     )
-    example = resolution.alternatives[0]
-    hint = f"{example.name}, {example.region or example.country_code}"
-    return f'{text}. Also: {others}. Name one as "{hint}".'
+    if example is None:
+        return f"{text}. Also: {others}."
+    return f'{text}. Also: {others}. Name one as "{example.name}, {_area(example)}".'
+
+
+def _area(city: City) -> str | None:
+    """What a qualifier names: the region, or the country when the region is unknown."""
+    return city.region or city.country_code
+
+
+def _alternative(other: City, chosen: City) -> str:
+    """`Illinois, US`, or `Springfield Downtown, New Jersey, US` when its name differs too."""
+    name = other.name if normalize(other.name) != normalize(chosen.name) else None
+    return (
+        ", ".join(part for part in (name, other.region, other.country_code) if part) or other.label
+    )
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -123,6 +147,7 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--cities",
         nargs="+",
+        type=_city_name,
         metavar="CITY",
         help="city names, quoted when they have spaces; narrow one down with its region or "
         'country: "Springfield, Illinois" (default: the 10 predefined cities)',
@@ -148,6 +173,13 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         help="where to save the files (default: %(default)s)",
     )
     return parser.parse_args(argv)
+
+
+def _city_name(value: str) -> str:
+    try:
+        return checked_city_name(value.strip())
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def _positive_int(value: str) -> int:

@@ -17,9 +17,10 @@ from weather.collect.adapters.open_meteo import (
 )
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
+from weather.errors import WeatherError
 from weather.runs import execute_run
 from weather.storage.migrate import downgrade_database, print_revision, upgrade_database
-from weather.storage.repository import PostgresWeatherRepository, create_pool
+from weather.storage.repository import PostgresWeatherRepository, open_pool
 
 logger = logging.getLogger("weather")
 
@@ -27,8 +28,15 @@ logger = logging.getLogger("weather")
 def main(argv: list[str] | None = None) -> int:
     command = _parse_arguments(argv).command
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    try:
+        return _run(command, Settings())
+    except WeatherError as error:
+        # An expected failure (no URL, database unreachable): one line, not a traceback.
+        logger.error("%s", error)
+        return 1
 
-    settings = Settings()
+
+def _run(command: str, settings: Settings) -> int:
     match command:
         case "setup":
             return _setup(settings)
@@ -54,7 +62,7 @@ def _setup(settings: Settings) -> int:
     failure (Open-Meteo unreachable) does not stop the API from starting.
     """
     upgrade_database(settings.require_database_url())
-    with create_pool(settings.require_database_url()) as pool:
+    with open_pool(settings.require_database_url()) as pool:
         has_data = PostgresWeatherRepository(pool).list_runs(limit=1, offset=0).total > 0
     if has_data:
         logger.info("The database already has data: no seed needed.")
@@ -66,9 +74,11 @@ def _setup(settings: Settings) -> int:
 
 def _seed(settings: Settings) -> int:
     """Collect real, current weather for the exercise's cities: the seed is never made-up data."""
-    client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
-    collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
-    with create_pool(settings.require_database_url()) as pool:
+    with (
+        open_meteo_client(settings.request_timeout_seconds, settings.max_retries) as client,
+        open_pool(settings.require_database_url()) as pool,
+    ):
+        collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
         run = execute_run(collector, PostgresWeatherRepository(pool))
     logger.info(
         "Seeded %d of %d cities (run %s).",

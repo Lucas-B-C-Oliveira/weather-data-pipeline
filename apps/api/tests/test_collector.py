@@ -67,14 +67,53 @@ def test_a_region_or_country_picks_one_namesake():
     assert collection.resolutions[0].alternatives == ()
 
 
-def test_two_namesakes_are_two_cities_found_with_one_search():
+def test_two_namesakes_are_two_cities():
     provider = FakeProvider()
     geocoder = FakeGeocoder(SPRINGFIELD_MO, SPRINGFIELD_IL)
 
-    WeatherCollector(provider, geocoder).collect(["Springfield", "springfield, Illinois"])
+    WeatherCollector(provider, geocoder).collect(
+        ["Springfield", "springfield, Illinois", "SPRINGFIELD"]
+    )
 
     assert provider.requested == [SPRINGFIELD_MO, SPRINGFIELD_IL]
-    assert geocoder.searches == 1
+    # One search per name and qualifier: "Springfield" twice is searched once.
+    assert geocoder.queries == [("Springfield", None, None), ("springfield", "Illinois", None)]
+
+
+def test_a_qualifier_finds_a_namesake_beyond_the_geocoder_s_first_results():
+    """Twelve Springfields rank before Vermont's: the qualifier goes to the geocoder, which
+    filters before it limits its results, so Vermont is found."""
+    others = [
+        City(f"geonames:{n}", "Springfield", 40, -90, "US", "United States", f"State {n}")
+        for n in range(12)
+    ]
+    vermont = City(
+        "geonames:5241423", "Springfield", 43.3, -72.48, "US", "United States", "Vermont"
+    )
+    provider = FakeProvider()
+    geocoder = FakeGeocoder(*others, vermont)
+    collector = WeatherCollector(provider, geocoder)
+
+    collector.collect(["Springfield, Vermont"])
+    by_state_code = collector.collect(["Springfield, VT"])
+
+    assert provider.requested == [vermont]
+    assert by_state_code.resolutions[0].city == vermont
+    assert geocoder.queries == [
+        ("Springfield", "Vermont", None),
+        ("Springfield", "VT", None),
+    ]
+
+
+def test_a_two_letter_code_that_is_also_a_us_state_is_tried_as_a_country():
+    haifa = City("geonames:294801", "Haifa", 32.8, 34.99, "IL", "Israel", "Haifa District")
+    provider = FakeProvider()
+    geocoder = FakeGeocoder(haifa)
+
+    WeatherCollector(provider, geocoder).collect(["Haifa, IL"])
+
+    assert provider.requested == [haifa]
+    assert geocoder.queries == [("Haifa", "IL", None), ("Haifa", None, "IL")]
 
 
 def test_a_country_code_finds_a_namesake_beyond_the_first_matches():
@@ -94,7 +133,7 @@ def test_a_qualifier_that_fits_no_namesake_says_what_exists():
 
     (failure,) = collection.failures
     assert failure.city == "Springfield, Texas"
-    assert failure.reason.startswith("No Springfield in Texas. Found: Springfield, Missouri")
+    assert failure.reason == "No Springfield in Texas"
 
 
 def test_reports_unknown_cities_and_collects_the_rest():
@@ -204,7 +243,9 @@ def test_a_legacy_city_named_as_requested_moves_to_a_known_city_s_id():
     class Geocoder:
         """Answers with the English name, as GeoNames does, whatever name was searched."""
 
-        def search(self, name: str, limit: int, country_code: str | None = None) -> list[City]:
+        def search(
+            self, name: str, limit: int, country_code: str | None = None, *, qualifier=None
+        ) -> list[City]:
             return [City(MOSCOW.id, "Moscow", 55.7522, 37.6156, "RU")]
 
     provider = FakeProvider([reading(MOSCOW, -3, 90, 2)])

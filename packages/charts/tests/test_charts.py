@@ -1,4 +1,9 @@
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
+from matplotlib.figure import Figure
 
 from charts import Bar, BarChart, ChartRenderer, ColorScale, ImageFormat, MatplotlibRenderer
 
@@ -51,3 +56,65 @@ class TestColorScale:
     def test_rejects_an_empty_range(self):
         with pytest.raises(ValueError, match="low < high"):
             ColorScale(5, 5, ["#000000", "#ffffff"])
+
+
+def test_two_bars_with_the_same_label_stay_two_bars():
+    chart = BarChart(
+        title="Temperature",
+        bars=(
+            Bar("Springfield", 1.0, "#ffc766"),
+            Bar("Springfield", 2.0, "#5aa9ff"),
+            CHART.bars[0],
+        ),
+    )
+
+    figure = MatplotlibRenderer()._draw(chart)
+
+    (axes,) = figure.axes
+    assert [bar.get_width() for bar in axes.containers[0]] == [1.0, 2.0, 15.0]
+    assert len({bar.get_y() for bar in axes.containers[0]}) == 3  # three rows, none on another
+    assert [tick.get_text() for tick in axes.get_yticklabels()] == [
+        "Springfield",
+        "Springfield",
+        "Tokyo",
+    ]
+
+
+def chart_of(value: float) -> BarChart:
+    return BarChart(title=f"Chart {value}", bars=(Bar("Tokyo", value, "#ffc766"),))
+
+
+def test_renders_from_many_threads_each_its_own_correct_image():
+    renderer = MatplotlibRenderer()
+    charts = [chart_of(float(i)) for i in range(12)]
+    expected = [renderer.render(chart, ImageFormat.PNG) for chart in charts]
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        images = list(pool.map(lambda chart: renderer.render(chart, ImageFormat.PNG), charts))
+
+    assert images == expected
+    assert len(set(images)) == 12
+
+
+def test_renders_one_at_a_time_across_threads(monkeypatch):
+    drawing = 0
+    most = 0
+    count = threading.Lock()
+    real_savefig = Figure.savefig
+
+    def slow_savefig(self: Figure, *args: object, **kwargs: object) -> None:
+        nonlocal drawing, most
+        with count:
+            drawing += 1
+            most = max(most, drawing)
+        time.sleep(0.01)
+        real_savefig(self, *args, **kwargs)
+        with count:
+            drawing -= 1
+
+    monkeypatch.setattr(Figure, "savefig", slow_savefig)
+    renderer = MatplotlibRenderer()
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(lambda i: renderer.render(chart_of(i), ImageFormat.SVG), range(6)))
+
+    assert most == 1

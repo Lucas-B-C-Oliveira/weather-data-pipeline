@@ -4,6 +4,7 @@ from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import AfterValidator
 
 from weather import models
 from weather.api.dependencies import GeocoderDep, Names, Repository
@@ -15,8 +16,13 @@ from weather.api.problems import (
 )
 from weather.api.rate_limit import LocationSearchLimiter
 from weather.api.schemas import City, Location
-from weather.collect.cities import DEFAULT_CITIES, CityQuery
-from weather.collect.collector import CANDIDATES
+from weather.collect.cities import (
+    DEFAULT_CITIES,
+    MIN_NAME_LENGTH,
+    CityQuery,
+    checked_city_name,
+)
+from weather.collect.collector import CANDIDATES, search_fitting
 
 router = APIRouter(prefix="/v1", tags=["Cities"])
 
@@ -88,20 +94,24 @@ def search_locations(
     request: Request,
     geocoder: GeocoderDep,
     limiter: LocationSearchLimiter,
-    name: Annotated[str, Query(min_length=2, max_length=100, examples=["Lisbon"])],
+    name: Annotated[
+        str,
+        Query(min_length=MIN_NAME_LENGTH, max_length=100, examples=["Lisbon"]),
+        AfterValidator(checked_city_name),
+    ],
     limit: Annotated[int, Query(ge=1, le=10, description="At most this many places.")] = 5,
 ) -> list[Location] | Response:
-    """Places with that name, best match first, from Open-Meteo's geocoding API.
+    """Populated places with that name, in Open-Meteo's order, from its geocoding API: what a
+    run would collect for that name is the first one listed.
 
-    Qualifiers narrow them as a run does: `Springfield, Illinois`, `Springfield, IL`,
-    `Cambridge, US`. Without one, a run collects the first place listed here; with one, the
-    first that fits, which a run may also find by searching that country when it is not among
-    Open-Meteo's first 10 matches. `display_name` names the places among themselves and the
-    predefined cities.
+    Qualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,
+    `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it
+    finds nothing for is tried again as a country (`Haifa, IL`). `display_name` names the places
+    among themselves and the predefined cities.
 
-    Limited per minute: each search is an Open-Meteo call. A `HEAD` makes no call and takes no
-    slot: it answers `200` (or the `422` or `429` a `GET` would get now) without `Content-Length`,
-    which only the search could tell (RFC 9110, section 9.3.2).
+    Limited per minute: a search is one Open-Meteo call, or two for a two-letter code. A `HEAD`
+    makes no call and takes no slot: it answers `200` (or the `422` or `429` a `GET` would get
+    now) without `Content-Length`, which only the search could tell (RFC 9110, section 9.3.2).
     """
     if is_head(request):
         limiter.check()
@@ -110,8 +120,14 @@ def search_locations(
         return head
     limiter.acquire()
     query = CityQuery.parse(name)
-    places = geocoder.search(query.name, CANDIDATES if query.qualifiers else limit)
-    fitting = [city for city in places if query.matches(city)][:limit]
+    count = CANDIDATES if query.qualifiers else limit
+    _, fitting = search_fitting(
+        query,
+        lambda search: geocoder.search(
+            search.name, count, search.country_code, qualifier=search.qualifier
+        ),
+    )
+    fitting = fitting[:limit]
     if fitting and not query.qualifiers:
         # What a run would collect for this name alone.
         fitting[0] = replace(fitting[0], resolves_by_name=True)

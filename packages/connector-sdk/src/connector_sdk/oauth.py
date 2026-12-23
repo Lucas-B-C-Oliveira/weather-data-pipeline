@@ -80,6 +80,11 @@ class _OAuth2(AuthBase, ABC):
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self._client!r})"
 
+    def close(self) -> None:
+        """Close the token endpoint's pooled connections. `HttpClient.close()` leaves the auth to
+        whoever made it, since one auth may serve several clients."""
+        self._session.close()
+
     @abstractmethod
     def _grant(self) -> dict[str, str]:
         """The grant's own form fields."""

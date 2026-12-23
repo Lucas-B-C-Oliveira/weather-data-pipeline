@@ -25,7 +25,7 @@ from weather.collect.adapters.open_meteo import (
 )
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
-from weather.storage.repository import PostgresWeatherRepository, create_pool
+from weather.storage.repository import PostgresWeatherRepository, open_pool
 
 OPENAPI_PATH = "/openapi.json"
 
@@ -113,9 +113,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_outgoing_calls()
-        client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
-        geocoder = OpenMeteoGeocoder(client)
-        with create_pool(settings.require_database_url()) as pool:
+        # Both closed at shutdown: the database connections and Open-Meteo's.
+        with (
+            open_meteo_client(settings.request_timeout_seconds, settings.max_retries) as client,
+            open_pool(settings.require_database_url()) as pool,
+        ):
+            geocoder = OpenMeteoGeocoder(client)
             repository = PostgresWeatherRepository(pool)
             app.state.repository = repository
             app.state.geocoder = geocoder

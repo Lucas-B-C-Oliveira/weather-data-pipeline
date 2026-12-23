@@ -74,7 +74,15 @@ class OpenMeteoGeocoder:
     def __init__(self, client: OpenMeteoClient) -> None:
         self._client = client
 
-    def search(self, name: str, limit: int, country_code: str | None = None) -> list[City]:
+    def search(
+        self,
+        name: str,
+        limit: int,
+        country_code: str | None = None,
+        *,
+        qualifier: str | None = None,
+    ) -> list[City]:
+        """Populated places only: the connector leaves out parks, dams and airports."""
         return [
             City(
                 id=geonames_id(place.geonames_id),
@@ -85,5 +93,5 @@ class OpenMeteoGeocoder:
                 country=place.country,
                 region=place.region,
             )
-            for place in self._client.search_places(name, limit, country_code)
+            for place in self._client.search_places(name, limit, country_code, qualifier=qualifier)
         ]

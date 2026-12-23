@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { env } from "@/env";
 import { resilientFetch } from "@/lib/api/resilient-fetch";
+import { upstreamFailure } from "@/lib/api/upstream-failure";
 
 /**
  * The weather CSV, served from this origin. It forwards the ranking parameters to the API, so
@@ -21,9 +22,7 @@ export async function GET(request: NextRequest) {
   }
 
   const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
-  if (!upstream?.ok) {
-    return new Response("The Weather API is not answering.", { status: 502 });
-  }
+  if (!upstream?.ok) return upstreamFailure(upstream);
   // The API names the file (see packages/file-naming); pass its name through unchanged.
   return new Response(upstream.body, {
     headers: {

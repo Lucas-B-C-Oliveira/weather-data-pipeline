@@ -29,9 +29,23 @@ def test_reads_a_name_and_what_narrows_it_down():
         "Springfield",
         ("Illinois", "us"),
     )
-    assert query.country_codes == ("US",)
-    assert CityQuery.parse("Springfield, IL").country_codes == ("IL", "US")
-    assert CityQuery.parse("Springfield").country_codes == ()
+
+
+def test_sends_the_qualifier_to_the_geocoder_and_tries_a_two_letter_code_as_a_country():
+    def searches(text: str) -> list[tuple[str, str | None, str | None]]:
+        return [(s.name, s.qualifier, s.country_code) for s in CityQuery.parse(text).searches()]
+
+    assert searches("Springfield") == [("Springfield", None, None)]
+    assert searches("Springfield, Vermont") == [("Springfield", "Vermont", None)]
+    # "IL" is Illinois to Open-Meteo; if nothing fits there, Israel.
+    assert searches("Haifa, il") == [("Haifa", "il", None), ("Haifa", None, "IL")]
+    assert searches("Springfield, Illinois, US") == [
+        ("Springfield", "Illinois", None),
+        ("Springfield", "Illinois", "US"),
+    ]
+    assert searches("Springfield, Hampden County, Massachusetts") == [
+        ("Springfield", "Hampden County", None)
+    ]
 
 
 @pytest.mark.parametrize(

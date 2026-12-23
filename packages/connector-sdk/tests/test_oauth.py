@@ -326,3 +326,13 @@ def test_the_token_type_is_case_insensitive():
     client(ClientCredentialsAuth(OAUTH)).get_json(URL)
 
     assert calls_to(URL)[0].headers["Authorization"] == "Bearer tok-1"
+
+
+def test_closes_the_token_endpoint_connections_when_asked(monkeypatch):
+    auth = ClientCredentialsAuth(OAUTH)
+    closed: list[bool] = []
+    monkeypatch.setattr(auth._session, "close", lambda: closed.append(True))
+
+    auth.close()
+
+    assert closed == [True]

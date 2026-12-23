@@ -17,12 +17,13 @@ models in an adapter.
 | Units: asks for °C and m/s, converts °F, km/h, mph and knots | The project's models (`City`, `WeatherReading`) |
 | One request for many points; one unusable answer never discards the others | |
 | Current conditions as Open-Meteo gives them: weather-model values valid at the start of the current 15-minute step, not station measurements | |
-| Geocoding: the GeoNames id, country and region of each match, so namesakes stay apart | |
+| Geocoding: the GeoNames id, country, region and feature code of each match, so namesakes stay apart. A qualifier ("Vermont", "VT", a country) goes after a comma in the name and a country code alongside, as Open-Meteo documents; only populated places by default (GeoNames class P), never parks, dams or airports; results in Open-Meteo's order; names under 2 characters match nothing, without a request | Which match is the one meant: the project decides |
+| Open-Meteo's failures: its `reason` in the error when safe to repeat; a 429 with `Retry-After` is a spent quota, one without (too many requests at once) is retried with jitter; at most 5 requests in flight | |
 
 ```python
 from open_meteo import Coordinates, OpenMeteoClient, create_http_client
 
 client = OpenMeteoClient(create_http_client(timeout_seconds=10, max_retries=3))
 conditions = client.current_conditions([Coordinates(35.6895, 139.6917)])
-places = client.search_places("Lisbon", limit=5)
+places = client.search_places("Springfield", limit=5, country_code="US", qualifier="Vermont")
 ```
