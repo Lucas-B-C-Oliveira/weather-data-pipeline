@@ -6,7 +6,7 @@ Library-agnostic bar charts. Describe a chart once; draw it with any library thr
 
 | Piece | What it is |
 |---|---|
-| `BarChart`, `Bar` | The chart: title, bars, labels, colours. No library in sight |
+| `BarChart`, `Bar` | The chart: title, bars, labels, colours, an optional footnote (a data credit, say). No library in sight |
 | `ColorScale` | A colour per value, along a gradient, in plain Python |
 | `ChartRenderer` | The port: `render(chart, image_format) -> bytes` |
 | `MatplotlibRenderer` | The adapter included. Switching library = writing another adapter. Matplotlib is not thread-safe, so it draws one chart at a time per process, from any thread; bars sharing a label stay separate bars |

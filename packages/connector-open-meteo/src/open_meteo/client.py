@@ -9,13 +9,23 @@ from typing import Any, Self
 
 import requests
 from connector_sdk import CallBudget, HttpClient, InvalidResponseError, Quota, RetryPolicy
+from connector_sdk.http import DEFAULT_CONNECT_TIMEOUT_SECONDS
 from pydantic import ValidationError
 
 from open_meteo.models import Coordinates, CurrentConditions, Place
 from open_meteo.payloads import CurrentUnits, ForecastPayload, GeocodingPayload
 
+# The free API: "You may only use the free API services for non-commercial purposes"
+# (open-meteo.com/en/terms).
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+# The commercial API: "The customer endpoint is customer-api.open-meteo.com; requests include
+# &apikey=abc123", and "All parameters and response formats are otherwise identical to the free
+# API" (open-meteo.com/en/pricing). Geocoding the same way: its `apikey` is "Only required to
+# commercial use [...] The server URL requires the prefix customer-" (open-meteo.com/en/docs/
+# geocoding-api).
+CUSTOMER_FORECAST_URL = "https://customer-api.open-meteo.com/v1/forecast"
+CUSTOMER_GEOCODING_URL = "https://customer-geocoding-api.open-meteo.com/v1/search"
 
 # The free tier's limits. Terms (open-meteo.com/en/terms): "Less than 10'000 API calls per day,
 # 5'000 per hour and 600 per minute"; pricing (open-meteo.com/en/pricing): 300.000 a month. "Less
@@ -103,17 +113,30 @@ WIND_SPEED_TO_MPS: dict[str, Callable[[float], float]] = {
 }
 
 
-def create_http_client(
-    timeout_seconds: float, max_retries: int, user_agent: str = "connector-open-meteo/1.0"
+def create_http_client(  # noqa: PLR0913 - each option is its own concern
+    timeout_seconds: float,
+    max_retries: int,
+    user_agent: str = "connector-open-meteo/1.0",
+    *,
+    connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    quotas: Sequence[Quota] = FREE_TIER_QUOTAS,
+    max_requests_per_second: float = MAX_REQUESTS_PER_SECOND,
 ) -> HttpClient:
-    """An SDK client tuned to Open-Meteo's free tier: calls spaced out, weighed against its
-    quotas, at most 5 in flight, retried with jitter, its errors carrying Open-Meteo's `reason`.
-    The count is this client's own: share the client to share the count."""
+    """An SDK client tuned to Open-Meteo: calls spaced out, weighed against `quotas`, at most 5 in
+    flight, retried with jitter, its errors carrying Open-Meteo's `reason`. The count is this
+    client's own: share the client to share the count.
+
+    `timeout_seconds` is the wait for an answer once connected; `connect_timeout_seconds` the wait
+    for the connection. `quotas` default to the free tier's. A commercial plan has a monthly
+    allowance instead ("Standard: 1M calls/month", /en/pricing): pass it, e.g.
+    `(Quota(1_000_000, 31 * 24 * 60 * 60, "per month"),)`, or `()` to count nothing.
+    """
     return HttpClient(
         timeout_seconds=timeout_seconds,
+        connect_timeout_seconds=connect_timeout_seconds,
         retry=RetryPolicy(max_retries=max_retries, jitter_seconds=RETRY_JITTER_SECONDS),
-        max_requests_per_second=MAX_REQUESTS_PER_SECOND,
-        call_budget=CallBudget(FREE_TIER_QUOTAS),
+        max_requests_per_second=max_requests_per_second,
+        call_budget=CallBudget(quotas) if quotas else None,
         user_agent=user_agent,
         pool_maxsize=MAX_CONCURRENT_REQUESTS,
         max_concurrent_requests=MAX_CONCURRENT_REQUESTS,
@@ -122,8 +145,31 @@ def create_http_client(
 
 
 class OpenMeteoClient:
-    def __init__(self, http_client: HttpClient) -> None:
+    def __init__(
+        self,
+        http_client: HttpClient,
+        *,
+        api_key: str | None = None,
+        forecast_url: str | None = None,
+        geocoding_url: str | None = None,
+        geocoding_api_key: str | None = None,
+    ) -> None:
+        """The free API by default, for non-commercial use only.
+
+        With `api_key`, both services go to their commercial hosts (`CUSTOMER_FORECAST_URL`,
+        `CUSTOMER_GEOCODING_URL`) with the key as `apikey`; `forecast_url`, `geocoding_url` and
+        `geocoding_api_key` override each part (a self-hosted server, another key). A key reaches
+        only the request: logs mask it (`apikey` is a secret parameter) and error messages never
+        carry the query.
+        """
+        geocoding_key = geocoding_api_key or api_key
         self._http_client = http_client
+        self._forecast_url = forecast_url or (CUSTOMER_FORECAST_URL if api_key else FORECAST_URL)
+        self._forecast_key = {"apikey": api_key} if api_key else {}
+        self._geocoding_url = geocoding_url or (
+            CUSTOMER_GEOCODING_URL if geocoding_key else GEOCODING_URL
+        )
+        self._geocoding_key = {"apikey": geocoding_key} if geocoding_key else {}
 
     def close(self) -> None:
         """Close the HTTP client's connections."""
@@ -152,7 +198,7 @@ class OpenMeteoClient:
         if not points:
             return []
         response = self._http_client.get_json(
-            FORECAST_URL,
+            self._forecast_url,
             weight=forecast_weight(len(points), len(CurrentUnits.model_fields)),
             params={
                 "latitude": ",".join(str(point.latitude) for point in points),
@@ -160,6 +206,7 @@ class OpenMeteoClient:
                 "current": ",".join(CurrentUnits.model_fields),
                 "wind_speed_unit": "ms",  # The default is km/h.
                 "timeformat": "unixtime",  # Unambiguous UTC instants, not naive local times.
+                **self._forecast_key,
             },
         )
         # One location gets a bare object; several get a list.
@@ -170,7 +217,7 @@ class OpenMeteoClient:
             )
         return [
             _parse_conditions(point, payload)
-            for point, payload in zip(points, payloads, strict=True)
+            for point, payload in zip(points, _by_location(payloads), strict=True)
         ]
 
     def search_places(
@@ -206,7 +253,9 @@ class OpenMeteoClient:
         }
         if country_code:
             params["countryCode"] = country_code
-        response = self._http_client.get_json(GEOCODING_URL, params=params, weight=GEOCODING_WEIGHT)
+        response = self._http_client.get_json(
+            self._geocoding_url, params={**params, **self._geocoding_key}, weight=GEOCODING_WEIGHT
+        )
         try:
             matches = GeocodingPayload.model_validate(response).results
         except ValidationError as error:
@@ -227,6 +276,30 @@ class OpenMeteoClient:
             if not populated_only or match.feature_code in POPULATED_PLACE_CODES
         ]
         return places[:limit]
+
+
+def _by_location(payloads: list[Any]) -> list[Any]:
+    """The answers in the order the places were asked, by each one's `location_id`.
+
+    Open-Meteo numbers the places of a request from 0, in the order given, and leaves
+    `location_id` out of the first answer (its `JsonWriter.swift` writes it only when not 0;
+    `ForecastapiQuery.swift` defaults it to the place's index: github.com/open-meteo/open-meteo,
+    f374d13). Answers that are not exactly 0..n-1 cannot be matched to places: none is used.
+    """
+    by_id = {_location_id(payload): payload for payload in payloads}
+    asked = range(len(payloads))
+    if len(by_id) != len(payloads) or set(by_id) != set(asked):
+        raise InvalidResponseError(
+            "Open-Meteo's answers do not match the places asked one to one (location_id)"
+        )
+    return [by_id[index] for index in asked]
+
+
+def _location_id(payload: Any) -> int | None:
+    if not isinstance(payload, dict):
+        return None
+    value = payload.get("location_id", 0)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _parse_conditions(

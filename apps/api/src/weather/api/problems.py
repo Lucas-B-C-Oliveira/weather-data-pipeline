@@ -104,7 +104,11 @@ def problem_response_for(
 
 async def _http_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, HTTPException)  # noqa: S101 - narrows the type for mypy
-    response = problem_response_for(request, error.status_code, str(error.detail))
+    detail = str(error.detail)
+    if error.status_code == HTTPStatus.CONTENT_TOO_LARGE:
+        # FastAPI's body limit says "Content Too Large": say what the limit is.
+        detail = f"The request body is larger than {request.app.max_body_size // 1024} KiB."
+    response = problem_response_for(request, error.status_code, detail)
     response.headers.update(error.headers or {})
     if error.status_code == HTTPStatus.METHOD_NOT_ALLOWED:
         # RFC 9110 requires `Allow`. Starlette lists only the first route with this path; this

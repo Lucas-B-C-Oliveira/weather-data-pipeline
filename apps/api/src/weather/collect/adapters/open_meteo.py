@@ -8,18 +8,46 @@ failures of the run.
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
-from connector_sdk import InvalidResponseError
-from open_meteo import Coordinates, CurrentConditions, OpenMeteoClient, create_http_client
+from connector_sdk import InvalidResponseError, Quota
+from open_meteo import (
+    FREE_TIER_QUOTAS,
+    Coordinates,
+    CurrentConditions,
+    OpenMeteoClient,
+    create_http_client,
+)
 
 from weather.collect.cities import geonames_id
 from weather.collect.quality import find_issues
+from weather.config import Settings
 from weather.models import City, CityFailure, Collection, WeatherReading
 
 USER_AGENT = "weather-api/1.0"
+MONTH_SECONDS = 31 * 24 * 60 * 60
 
 
-def open_meteo_client(timeout_seconds: float, max_retries: int) -> OpenMeteoClient:
-    return OpenMeteoClient(create_http_client(timeout_seconds, max_retries, USER_AGENT))
+def open_meteo_client(settings: Settings) -> OpenMeteoClient:
+    """The connector as the settings say: the free API and its limits; or, with a commercial
+    plan's key, the customer hosts and the plan's monthly allowance (`create_http_client` takes
+    the quotas a plan passes)."""
+    key = settings.open_meteo_api_key.get_secret_value() if settings.open_meteo_api_key else None
+    quotas = (
+        (Quota(settings.open_meteo_calls_per_month, MONTH_SECONDS, "per month"),)
+        if key
+        else FREE_TIER_QUOTAS
+    )
+    http = create_http_client(
+        settings.request_timeout_seconds, settings.max_retries, USER_AGENT, quotas=quotas
+    )
+    forecast = settings.open_meteo_forecast_url
+    geocoding = settings.open_meteo_geocoding_url
+    # With a key, the connector picks both customer hosts itself; a URL set here overrides it.
+    return OpenMeteoClient(
+        http,
+        api_key=key,
+        forecast_url=str(forecast) if forecast else None,
+        geocoding_url=str(geocoding) if geocoding else None,
+    )
 
 
 def _utc_now() -> datetime:

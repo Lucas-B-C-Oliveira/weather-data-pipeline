@@ -15,6 +15,7 @@ from charts import (
     MatplotlibRenderer,
 )
 
+from weather.attribution import CHART_CREDIT
 from weather.process.report import Metric, ReportRow, Units, metric_label
 
 # Each bar takes the colour of its own value on a fixed scale per metric, so a colour means the
@@ -47,7 +48,8 @@ def weather_chart(
     metric: Metric,
     units: Units = Units(),  # noqa: B008 - Units is frozen
 ) -> BarChart:
-    """One bar per city, in the rows' order, as long as its value in the unit asked for.
+    """One bar per city, in the rows' order, as long as its value in the unit asked for, with the
+    data's credit under it (`weather.attribution`).
 
     The colour always comes from the metric unit (°C, m/s), so a colour means the same weather
     whatever unit the bars are drawn in.
@@ -59,6 +61,7 @@ def weather_chart(
             Bar(row.display_name, row.value_in(metric, units), scale.color_for(row.value(metric)))
             for row in rows
         ),
+        footnote=CHART_CREDIT,
     )
 
 

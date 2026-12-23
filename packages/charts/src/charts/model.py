@@ -27,6 +27,9 @@ class BarChart:
     title: str
     bars: tuple[Bar, ...]
     value_format: str = "{:.1f}"
+    # A small line under the chart: where the data comes from, its licence (a credit the data's
+    # licence may require), what was done to it.
+    footnote: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

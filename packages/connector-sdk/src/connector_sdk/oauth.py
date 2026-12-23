@@ -31,7 +31,7 @@ from connector_sdk.errors import (
     UpstreamRejectedError,
     UpstreamUnavailableError,
 )
-from connector_sdk.http import TRANSIENT_STATUS_CODES, location
+from connector_sdk.http import DEFAULT_CONNECT_TIMEOUT_SECONDS, TRANSIENT_STATUS_CODES, location
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,9 @@ class OAuth2Client:
     # Credentials go as HTTP Basic (the RFC's default) unless the server only reads them from the
     # form body.
     credentials_in_body: bool = False
+    # As in `HttpClient`: the wait for the answer, and for the connection.
     timeout_seconds: float = 10
+    connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS
 
 
 class _OAuth2(AuthBase, ABC):
@@ -142,7 +144,7 @@ class _OAuth2(AuthBase, ABC):
                 data=form,
                 auth=auth,
                 headers={"Accept": "application/json"},
-                timeout=client.timeout_seconds,
+                timeout=(client.connect_timeout_seconds, client.timeout_seconds),
             )
         except requests.RequestException as error:
             # The exception's text is left out: only its kind, never anything from the request.

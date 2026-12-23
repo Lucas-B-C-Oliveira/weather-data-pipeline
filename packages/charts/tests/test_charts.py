@@ -28,6 +28,15 @@ def test_the_svg_carries_the_labels_and_values():
     assert "Temperature by city" in svg
 
 
+def test_draws_the_footnote_under_the_chart():
+    chart = BarChart(CHART.title, CHART.bars, footnote="Data: Example, CC BY 4.0")
+
+    svg = MatplotlibRenderer().render(chart, ImageFormat.SVG).decode()
+
+    assert "Data: Example, CC BY 4.0" in svg
+    assert "Data: Example" not in MatplotlibRenderer().render(CHART, ImageFormat.SVG).decode()
+
+
 def test_matplotlib_fulfils_the_port():
     renderer: ChartRenderer = MatplotlibRenderer()
 

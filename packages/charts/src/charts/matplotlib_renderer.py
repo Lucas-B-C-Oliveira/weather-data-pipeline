@@ -67,4 +67,7 @@ class MatplotlibRenderer:
         # Every bar carries its value, so the value axis and the frame would only add noise.
         axes.xaxis.set_visible(False)
         axes.spines[:].set_visible(False)
+        if chart.footnote:
+            # A figure-level label, so the constrained layout makes room for it under the bars.
+            figure.supxlabel(chart.footnote, x=0.01, ha="left", fontsize=7, color=theme.muted)
         return figure

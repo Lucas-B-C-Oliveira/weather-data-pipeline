@@ -1,3 +1,4 @@
+import inspect
 import logging
 import re
 from collections.abc import Iterator
@@ -21,9 +22,12 @@ from tests.conftest import (
 )
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
 from weather.api import app as app_module
+from weather.api import dependencies, rate_limit
 from weather.api.app import create_app, log_outgoing_calls
 from weather.api.dependencies import get_clock, get_collector, get_geocoder, get_repository
 from weather.api.problems import UPSTREAM_UNAVAILABLE
+from weather.api.routes import weather as weather_routes
+from weather.attribution import DATA_CREDIT
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.models import CityFailure, CollectionRun
@@ -607,3 +611,51 @@ def test_closes_open_meteo_and_the_database_at_shutdown(monkeypatch):
         assert closed == []
 
     assert sorted(closed) == ["database", "open-meteo"]
+
+
+def test_dependencies_that_do_no_io_skip_the_thread_pool():
+    """FastAPI runs a `def` dependency in its thread pool; these only read state or the clock."""
+    no_io = [
+        dependencies.get_repository,
+        dependencies.get_collector,
+        dependencies.get_geocoder,
+        dependencies.get_clock,
+        rate_limit.collection_run_limiter,
+        rate_limit.location_search_limiter,
+        weather_routes.units_query,
+        weather_routes.ranking_filter,
+    ]
+    assert all(inspect.iscoroutinefunction(dependency) for dependency in no_io)
+    # It queries the database: it must not block the event loop.
+    assert not inspect.iscoroutinefunction(dependencies.get_city_names)
+
+
+@pytest.mark.usefixtures("collected")
+@pytest.mark.parametrize(
+    "path",
+    ["/v1/weather", "/v1/weather.csv", "/v1/weather/charts/temperature.svg", "/v1/readings"],
+)
+def test_every_answer_carrying_the_data_credits_it_and_links_its_licence(client, path):
+    response = client.get(path)
+
+    link = response.headers["link"]
+    assert '<https://creativecommons.org/licenses/by/4.0/>; rel="license"' in link
+    assert '<https://open-meteo.com/>; rel="via"' in link
+    assert '<https://www.geonames.org/>; rel="via"' in link
+
+
+@pytest.mark.usefixtures("collected")
+def test_the_chart_prints_the_credit_and_the_csv_keeps_only_the_exercise_rows(client):
+    svg = client.get("/v1/weather/charts/temperature.svg").text
+    csv = client.get("/v1/weather.csv").text.splitlines()
+
+    assert "Weather data: Open-Meteo.com · Locations: GeoNames · CC BY 4.0" in svg
+    assert csv[0].startswith("City,Temperature (C)")
+    assert len(csv) == 4  # the header and the three cities: no credit row for readers to trip on
+
+
+def test_the_reference_credits_the_data():
+    description = create_app().openapi()["info"]["description"]
+
+    assert DATA_CREDIT in description
+    assert "{credit}" not in description

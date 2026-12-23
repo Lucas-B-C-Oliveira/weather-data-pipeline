@@ -1,6 +1,7 @@
 from charts import Bar, BarChart, ImageFormat
 
 from tests.conftest import LONDON, TOKYO, reading
+from weather.attribution import CHART_CREDIT
 from weather.collect.cities import city_names
 from weather.export.charts import render_weather_chart, weather_chart
 from weather.process.report import Metric, rank_cities
@@ -39,3 +40,9 @@ def test_draws_through_whatever_renderer_it_is_given():
     assert image == b"image"
     ((chart, image_format),) = renderer.drawn
     assert (chart.bars[0].value, image_format) == (60.0, ImageFormat.SVG)
+
+
+def test_every_chart_credits_the_data():
+    rows = rank_cities([reading(TOKYO, 15, 60, 3)], Metric.TEMPERATURE, name_of=city_names())
+
+    assert weather_chart(rows, Metric.TEMPERATURE).footnote == CHART_CREDIT

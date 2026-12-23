@@ -1,6 +1,6 @@
 """The HTTP client every connector builds on. It knows HTTP, not any particular API.
 
-- Timeout on every request.
+- Two timeouts on every request: to connect, and to wait for the answer.
 - Retries only what can recover (connection errors, timeouts, 429, 500, 502, 503, 504), with
   exponential backoff and optional jitter, honouring `Retry-After`. Only idempotent requests (GET)
   are retried. A 429 that still stands after them is a spent quota (`QuotaExhaustedError`) when
@@ -55,6 +55,11 @@ SECRET_PARAMS = frozenset(
     {"key", "api_key", "apikey", "token", "access_token", "secret", "client_secret", "password",
      "signature", "sig", "auth"}
 )  # fmt: skip
+
+# requests' advice: "set connect timeouts to slightly larger than a multiple of 3, which is the
+# default TCP packet retransmission window"
+# (https://requests.readthedocs.io/en/latest/user/advanced/#timeouts).
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 3.05
 
 # The request itself is wrong: sending it again cannot help.
 # https://requests.readthedocs.io/en/latest/api/#exceptions
@@ -116,6 +121,7 @@ class HttpClient:
         self,
         *,
         timeout_seconds: float = 10,
+        connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
         retry: RetryPolicy = RetryPolicy(),
         max_requests_per_second: float | None = None,
         call_budget: CallBudget | None = None,
@@ -129,6 +135,11 @@ class HttpClient:
     ) -> None:
         """`auth` plugs in any `requests` authentication (API key, bearer token, OAuth...).
 
+        `timeout_seconds` is how long the server may take to answer once connected (requests'
+        read timeout: the wait between bytes, in practice before the first one);
+        `connect_timeout_seconds` how long to wait for the connection itself. Neither is a limit
+        on the whole call: retries, waits between them and the rate limiter add to it.
+
         `max_requests_per_second` spaces calls out; `call_budget` stops them once an API's quota
         (per minute, hour, day...) is spent. Every attempt, retries and the repeat after a 401
         included, counts against both.
@@ -138,11 +149,14 @@ class HttpClient:
         opened and thrown away. `max_concurrent_requests` caps the requests in flight at once, for
         APIs that refuse more. `error_reason` reads the API's own explanation from a failed answer.
         """
+        if timeout_seconds <= 0 or connect_timeout_seconds <= 0:
+            raise ValueError("timeouts must be positive")
         if pool_maxsize < 1:
             raise ValueError("pool_maxsize must be at least 1")
         if max_concurrent_requests is not None and max_concurrent_requests < 1:
             raise ValueError("max_concurrent_requests must be at least 1")
-        self._timeout_seconds = timeout_seconds
+        # requests takes (connect, read) as a tuple.
+        self._timeout = (connect_timeout_seconds, timeout_seconds)
         self._retry = retry
         self._rate_limiter = (
             RateLimiter(max_requests_per_second) if max_requests_per_second else None
@@ -251,9 +265,9 @@ class HttpClient:
 
     def _send(self, url: str, params: Params | None) -> requests.Response:
         if self._in_flight is None:
-            return self._session.get(url, params=params, timeout=self._timeout_seconds)
+            return self._session.get(url, params=params, timeout=self._timeout)
         with self._in_flight:
-            return self._session.get(url, params=params, timeout=self._timeout_seconds)
+            return self._session.get(url, params=params, timeout=self._timeout)
 
     def _may_renew(self, response: requests.Response | None) -> bool:
         return (
@@ -413,8 +427,10 @@ def _unreachable(error: requests.RequestException) -> str:
             return "the proxy refused the connection"
         case requests.exceptions.SSLError():
             return "the TLS handshake failed"
+        case requests.exceptions.ConnectTimeout():
+            return "timed out connecting"
         case requests.Timeout():
-            return "timed out"
+            return "timed out waiting for the answer"
         case requests.ConnectionError():
             return "connection failed"
         case _:

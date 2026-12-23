@@ -1,6 +1,9 @@
 """The FastAPI application. Run it with `uvicorn --factory weather.api.app:create_app`."""
 
+import base64
+import hashlib
 import logging
+import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
@@ -17,7 +20,8 @@ from weather.api.http_semantics import HttpSemanticsMiddleware
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.rate_limit import SlidingWindowLimiter
 from weather.api.routes import cities, collection_runs, health, readings, weather
-from weather.api.security import BodySizeLimit, SecurityHeaders
+from weather.api.security import MAX_BODY_BYTES, SecurityHeaders
+from weather.attribution import DATA_CREDIT
 from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
     OpenMeteoWeatherProvider,
@@ -56,6 +60,12 @@ as JSON, as the exercise's `weather_data.csv` and as charts.
 - **City names.** `display_name` names a city the same way in every answer, the CSV and the
   charts: its name alone when that identifies it, otherwise with its region and country.
 - **No authentication**, by design for this exercise.
+
+## Data and licence
+
+{credit} Every answer that carries the data, JSON, CSV or chart, says so in a `Link` header
+(`rel="license"`, `rel="via"`); every chart also prints it under the bars. The CSV keeps the
+exercise's columns, so its credit is that header.
 """
 
 TAGS = [
@@ -115,7 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log_outgoing_calls()
         # Both closed at shutdown: the database connections and Open-Meteo's.
         with (
-            open_meteo_client(settings.request_timeout_seconds, settings.max_retries) as client,
+            open_meteo_client(settings) as client,
             open_pool(settings.require_database_url()) as pool,
         ):
             geocoder = OpenMeteoGeocoder(client)
@@ -133,7 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Weather API",
         version="1.0.0",
         summary="Current weather for any city, from Open-Meteo, processed with pandas.",
-        description=DESCRIPTION,
+        description=DESCRIPTION.replace("{credit}", DATA_CREDIT),
         openapi_tags=TAGS,
         lifespan=lifespan,
         generate_unique_id_function=lambda route: route.name,
@@ -142,6 +152,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         # Served below, with this server's address added.
         openapi_url=None,
+        # Bytes counted as they arrive, chunked or not; reading stops past the limit with a `413`
+        # (fastapi.tiangolo.com/advanced/request-body-limits). The largest valid request, 25 city
+        # names, is far below it.
+        max_body_size=MAX_BODY_BYTES,
     )
     app.state.collection_run_limiter = SlidingWindowLimiter(
         settings.collection_runs_per_minute, window_seconds=60
@@ -151,9 +165,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     install_problem_handlers(app)
     app.add_middleware(HttpSemanticsMiddleware)
-    app.add_middleware(BodySizeLimit)
+    reference_page = _reference_page(app.title)
     app.outermost = [
-        Middleware(SecurityHeaders),
+        Middleware(SecurityHeaders, page_policies={"/docs": reference_policy(reference_page)}),
         # `Location` is exposed, so a browser app can read it after a POST; `Retry-After`, so it
         # can say how long to wait after a 429 or 503.
         Middleware(
@@ -177,8 +191,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Insomnia work on whatever port the API took. The committed openapi.json has none.
         server = {"url": str(request.base_url).rstrip("/"), "description": "This server"}
         return JSONResponse({**app.openapi(), "servers": [server]})
-
-    reference_page = _reference_page(app.title)
 
     @app.get("/docs", include_in_schema=False)
     def api_reference() -> HTMLResponse:
@@ -226,6 +238,33 @@ def _reference_page(title: str) -> str:
         raise RuntimeError("The Scalar page changed shape: its script tag was not found.")
     return page.replace(
         script, f'{script} integrity="{SCALAR_JS_INTEGRITY}" crossorigin="anonymous"'
+    )
+
+
+def reference_policy(page: str) -> str:
+    """The reference page's Content Security Policy: exactly what it loads, nothing more.
+
+    Its script from the pinned CDN URL (its integrity hash is checked too), its inline start-up
+    script by hash (CSP level 3 hash sources: w3.org/TR/CSP3/#grammardef-hash-source), styles
+    (Scalar inserts its own at run time), `data:` images and fonts, and requests to this server
+    only: the OpenAPI document, and "Try it" calls.
+    """
+    inline_hashes = " ".join(
+        f"'sha256-{base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()}'"
+        for script in re.findall(r"<script>(.*?)</script>", page, flags=re.DOTALL)
+    )
+    return "; ".join(
+        (
+            "default-src 'none'",
+            f"script-src {SCALAR_JS_URL} {inline_hashes}",
+            "style-src 'unsafe-inline'",
+            "img-src 'self' data:",
+            "font-src 'self' data:",
+            "connect-src 'self'",
+            "base-uri 'none'",
+            "form-action 'none'",
+            "frame-ancestors 'none'",
+        )
     )
 
 

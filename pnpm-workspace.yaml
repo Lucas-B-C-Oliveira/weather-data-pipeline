@@ -2,5 +2,12 @@ packages:
   - apps/*
   - packages/*
 
-onlyBuiltDependencies:
-  - sharp
+# Supply-chain defences (pnpm.io/supply-chain-security). Only sharp, which Next.js uses for images,
+# may run an install script; any other package with one fails the install until reviewed here.
+allowBuilds:
+  sharp: true
+strictDepBuilds: true
+# A version newer than one day is not installed: most malicious releases are pulled within hours.
+minimumReleaseAge: 1440
+# A package whose release is less trusted than its previous one (e.g. lost its provenance) fails.
+trustPolicy: no-downgrade

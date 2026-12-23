@@ -12,6 +12,7 @@ from weather.api.dependencies import Clock, Names, Repository
 from weather.api.parameters import CitiesQuery, CityIdsQuery
 from weather.api.problems import DATABASE_UNAVAILABLE_RESPONSE, problem_response
 from weather.api.schemas import Order, RankedReading
+from weather.attribution import LINK_HEADER
 from weather.export import charts as weather_charts
 from weather.export.csv import to_csv
 from weather.process.report import (
@@ -47,7 +48,7 @@ MaxAgeQuery = Annotated[
 ]
 
 
-def units_query(
+async def units_query(
     temperature_unit: Annotated[
         TemperatureUnit,
         Query(description="`celsius`, `fahrenheit` or `both` (Open-Meteo's names)."),
@@ -77,7 +78,7 @@ class RankingFilter:
     now: datetime
 
 
-def ranking_filter(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
+async def ranking_filter(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
     clock: Clock,
     order: OrderQuery = Order.DESC,
     limit: LimitQuery = None,
@@ -110,6 +111,7 @@ def _ranked_rows(
 
 @router.get("/weather", summary="Rank the latest weather of each city")
 def list_weather(
+    response: Response,
     repository: Repository,
     names: Names,
     ranking: Filter,
@@ -125,6 +127,7 @@ def list_weather(
     `POST /v1/collection-runs`.
     """
     rows = _ranked_rows(repository, names, sort_by, ranking)
+    response.headers["Link"] = LINK_HEADER  # the data's credit and licence
     return [RankedReading.from_report_row(row, ranking.now) for row in rows]
 
 
@@ -167,7 +170,9 @@ def download_weather_csv(
     return Response(
         to_csv(rows, units),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+        # The data's credit and licence: the file keeps the exercise's columns, with no row
+        # added (CSV readers such as pandas would read one as data).
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"', "Link": LINK_HEADER},
     )
 
 
@@ -217,5 +222,5 @@ def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of the HT
         ),
         media_type=chart_format.media_type,
         # `inline` shows the chart; the name is what a browser saves it as.
-        headers={"Content-Disposition": f'inline; filename="{file_name}"'},
+        headers={"Content-Disposition": f'inline; filename="{file_name}"', "Link": LINK_HEADER},
     )

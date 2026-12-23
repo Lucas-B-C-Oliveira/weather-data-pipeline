@@ -37,7 +37,7 @@ flowchart LR
 |---|---|---|
 | **OK** | Plausible values, current, for the right place | Stored and served with `quality.status: "ok"` |
 | **Suspect** | Humidity 140 %, temperature outside -90 to 60 °C (Earth's records, -89.2 and 56.7 °C, with a margin), a reading 5 hours old or in the future, data for a point 300 km away | **Kept**, stored and served with `quality: {"status": "suspect", "issues": [...]}`. The web app marks the row and shows why |
-| **Unusable** | A missing field, a value that is not a number, an unknown unit, fewer answers than cities | Not stored: it has no value to show. Reported in the run's `failures`, with the reason |
+| **Unusable** | A missing field, a value that is not a number (strictly: not even "12.5" as text), an unknown unit, values on another step than 15 minutes, answers that do not map one to one to the cities asked (`location_id`) | Not stored: it has no value to show. Reported in the run's `failures`, with the reason |
 
 Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
 
@@ -78,7 +78,7 @@ What the SDK offers, and what Open-Meteo uses of it:
 
 | Capability | Open-Meteo | For the next connectors |
 |---|---|---|
-| HTTP client: timeout, retries with backoff and `Retry-After`, client-side rate limit and a weighted quota budget (a call can weigh more than one), one log line per attempt, typed errors whose message never carries the query, and of the API's answer only a short reason that quotes nothing sent (Open-Meteo's `reason`); a sized connection pool, an optional cap on requests in flight, `close()` | ✅ Uses it, with the free tier's quotas, one call per place in a request | ✅ |
+| HTTP client: connect and read timeouts, retries with backoff and `Retry-After`, client-side rate limit and a weighted quota budget (a call can weigh more than one), one log line per attempt, typed errors whose message never carries the query, and of the API's answer only a short reason that quotes nothing sent (Open-Meteo's `reason`); a sized connection pool, an optional cap on requests in flight, `close()` | ✅ Uses it, with the free tier's quotas, one call per place in a request | ✅ |
 | Pagination: cursor, offset, page number, `Link` header (RFC 8288). A page is requested only when iteration reaches it; a cursor or `next` link back to a page already read raises instead of looping, and with a total, a short page midway is not the end | One request answers every city: no pages | ✅ |
 | Incremental sync: one checkpoint per stream, saved atomically and only after the sink has the items (as Singer and dlt do). A page's `checkpoint` survives the end of a run, so the next one asks only for what came after, re-reading at most the last page. `Watermark` keeps the highest `updated_at` handed off, asks from it inclusively and drops, by key, what it already delivered. Caveats: an offset or a page number may skip or repeat items if the list changed; a watermark never skips one only if the API filters inclusively and sorts ascending (checked), and paging by offset while items change can still skip one | "Current" weather has no history to sync | ✅ |
 | OAuth 2.0: client credentials and refresh token. Bearer tokens only (RFC 6749 §7.1), reused until shortly before they expire (half their life if short-lived). After a 401, the HTTP client gets a new token and makes one more attempt, counted, rate limited and logged like any other; rotated refresh tokens kept; token requests logged; secrets never logged | No authentication | ✅ |

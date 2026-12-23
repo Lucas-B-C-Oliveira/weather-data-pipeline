@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,6 +9,7 @@ from connector_sdk import (
     CallBudget,
     HttpClient,
     InvalidResponseError,
+    Quota,
     QuotaExhaustedError,
     RetryPolicy,
     UpstreamRejectedError,
@@ -15,6 +17,8 @@ from connector_sdk import (
 )
 
 from open_meteo import (
+    CUSTOMER_FORECAST_URL,
+    CUSTOMER_GEOCODING_URL,
     FORECAST_URL,
     FREE_TIER_QUOTAS,
     GEOCODING_URL,
@@ -55,6 +59,7 @@ def answer(
         },
         "current": {
             "time": int(OBSERVED_AT.timestamp()),
+            "interval": 900,
             "temperature_2m": 15.0,
             "relative_humidity_2m": 60,
             "wind_speed_10m": 3.0,
@@ -63,9 +68,16 @@ def answer(
     }
 
 
+def numbered(*payloads: dict[str, Any]) -> list[dict[str, Any]]:
+    """Several answers as Open-Meteo sends them: `location_id` on all but the first (0)."""
+    return [
+        payload if i == 0 else {**payload, "location_id": i} for i, payload in enumerate(payloads)
+    ]
+
+
 @responses.activate
 def test_fetches_every_point_in_one_request(client):
-    responses.get(FORECAST_URL, json=[answer(TOKYO), answer(LONDON, temperature_2m=12.0)])
+    responses.get(FORECAST_URL, json=numbered(answer(TOKYO), answer(LONDON, temperature_2m=12.0)))
 
     conditions = client.current_conditions([TOKYO, LONDON])
 
@@ -121,7 +133,7 @@ def test_converts_other_known_units(client, units, values, expected):
 )
 @responses.activate
 def test_an_unusable_answer_takes_its_place_without_discarding_the_others(client, unusable, reason):
-    responses.get(FORECAST_URL, json=[unusable, answer(LONDON)])
+    responses.get(FORECAST_URL, json=numbered(unusable, answer(LONDON)))
 
     bad, good = client.current_conditions([TOKYO, LONDON])
 
@@ -254,8 +266,8 @@ def budgeted_client() -> OpenMeteoClient:
 @responses.activate
 def test_a_request_for_many_places_spends_one_call_per_place():
     points = [Coordinates(float(i % 90), 0.0) for i in range(300)]
-    responses.get(FORECAST_URL, json=[answer(point) for point in points])
-    responses.get(FORECAST_URL, json=[answer(point) for point in points[:299]])
+    responses.get(FORECAST_URL, json=numbered(*(answer(point) for point in points)))
+    responses.get(FORECAST_URL, json=numbered(*(answer(point) for point in points[:299])))
     client = budgeted_client()
 
     client.current_conditions(points)  # 300 of the minute's 599
@@ -466,3 +478,131 @@ def test_closes_its_connections(monkeypatch):
         pass
 
     assert closed == [True]
+
+
+@responses.activate
+def test_matches_each_answer_to_its_place_by_location_id(client):
+    tokyo, london = numbered(answer(TOKYO, temperature_2m=15.0), answer(LONDON, temperature_2m=2.0))
+    responses.get(FORECAST_URL, json=[london, tokyo])  # out of order
+
+    conditions = client.current_conditions([TOKYO, LONDON])
+
+    assert [(c.requested, c.temperature_c) for c in conditions] == [(TOKYO, 15.0), (LONDON, 2.0)]
+
+
+@pytest.mark.parametrize(
+    "location_ids",
+    [
+        pytest.param([None, None], id="both unnumbered: both claim place 0"),
+        pytest.param([None, 2], id="a place that was not asked"),
+        pytest.param([None, "1"], id="an id that is not a number"),
+    ],
+)
+@responses.activate
+def test_answers_that_do_not_map_one_to_one_are_all_unusable(client, location_ids):
+    payloads = [answer(TOKYO), answer(LONDON)]
+    for payload, location_id in zip(payloads, location_ids, strict=True):
+        if location_id is not None:
+            payload["location_id"] = location_id
+    responses.get(FORECAST_URL, json=payloads)
+
+    with pytest.raises(InvalidResponseError, match="do not match the places asked"):
+        client.current_conditions([TOKYO, LONDON])
+
+
+@responses.activate
+def test_an_answer_that_is_not_an_object_cannot_be_matched(client):
+    responses.get(FORECAST_URL, json=["oops", answer(LONDON) | {"location_id": 1}])
+
+    with pytest.raises(InvalidResponseError, match="do not match the places asked"):
+        client.current_conditions([TOKYO, LONDON])
+
+
+@pytest.mark.parametrize("interval", [3600, None])
+@responses.activate
+def test_current_values_on_any_step_but_15_minutes_are_unusable(client, interval):
+    payload = answer()
+    if interval is None:
+        del payload["current"]["interval"]
+    else:
+        payload["current"]["interval"] = interval
+    responses.get(FORECAST_URL, json=payload)
+
+    (conditions,) = client.current_conditions([TOKYO])
+
+    assert isinstance(conditions, InvalidResponseError)
+    assert "current.interval" in str(conditions)
+
+
+@responses.activate
+def test_an_api_key_goes_to_the_commercial_host_and_never_into_logs_or_errors(caplog):
+    responses.get(
+        CUSTOMER_FORECAST_URL,
+        status=400,
+        json={"error": True, "reason": "Invalid API key k3y-s3cr3t"},
+    )
+    client = OpenMeteoClient(create_http_client(1, 0), api_key="k3y-s3cr3t")
+
+    with caplog.at_level(logging.INFO), pytest.raises(UpstreamRejectedError) as raised:
+        client.current_conditions([TOKYO])
+
+    assert responses.calls[0].request.params["apikey"] == "k3y-s3cr3t"
+    assert "apikey=***" in caplog.text
+    assert "k3y-s3cr3t" not in caplog.text
+    assert "k3y-s3cr3t" not in str(raised.value)
+    assert str(raised.value) == "customer-api.open-meteo.com/v1/forecast answered 400 (Bad Request)"
+
+
+@responses.activate
+def test_a_key_sends_geocoding_to_its_customer_host_too_unless_told_otherwise():
+    responses.get(CUSTOMER_GEOCODING_URL, json={"results": [SPRINGFIELD_IL]})
+    responses.get("https://geo.example.com/v1/search", json={"results": [SPRINGFIELD_IL]})
+    http = create_http_client(1, 0)
+
+    OpenMeteoClient(http, api_key="k").search_places("Springfield", limit=1)
+    OpenMeteoClient(
+        http, api_key="k", geocoding_url="https://geo.example.com/v1/search", geocoding_api_key="g"
+    ).search_places("Springfield", limit=1)
+
+    first, second = (call.request for call in responses.calls)
+    assert first.url.startswith(CUSTOMER_GEOCODING_URL)
+    assert first.params["apikey"] == "k"
+    assert second.params["apikey"] == "g"
+
+
+@responses.activate
+def test_without_a_key_geocoding_uses_the_free_host_and_sends_no_key():
+    responses.get(GEOCODING_URL, json={"results": [SPRINGFIELD_IL]})
+
+    OpenMeteoClient(create_http_client(1, 0)).search_places("Springfield", limit=1)
+
+    assert "apikey" not in responses.calls[0].request.params
+
+
+@responses.activate
+def test_the_forecast_host_can_be_any_url():
+    responses.get("https://weather.example.com/v1/forecast", json=answer())
+
+    OpenMeteoClient(
+        create_http_client(1, 0), forecast_url="https://weather.example.com/v1/forecast"
+    ).current_conditions([TOKYO])
+
+    assert len(responses.calls) == 1
+
+
+def test_quotas_are_the_free_tiers_unless_the_caller_passes_its_plans():
+    monthly = (Quota(1_000_000, 31 * 86_400, "per month"),)
+
+    free = create_http_client(1, 0)._call_budget
+    paid = create_http_client(1, 0, quotas=monthly)._call_budget
+
+    assert free is not None
+    assert [w.quota for w in free._windows] == list(FREE_TIER_QUOTAS)
+    assert paid is not None
+    assert [w.quota for w in paid._windows] == list(monthly)
+    assert create_http_client(1, 0, quotas=())._call_budget is None
+
+
+def test_sends_a_connect_and_a_read_timeout():
+    assert create_http_client(10, 0)._timeout == (3.05, 10)
+    assert create_http_client(10, 0, connect_timeout_seconds=5)._timeout == (5, 10)

@@ -73,14 +73,14 @@ class SlidingWindowLimiter:
             )
 
 
-def collection_run_limiter(request: Request) -> SlidingWindowLimiter:
+async def collection_run_limiter(request: Request) -> SlidingWindowLimiter:
     """The limiter of `POST /v1/collection-runs`. The route takes a slot itself, once the request
     is known valid and storable: a dependency would take it before the body is validated."""
     limiter: SlidingWindowLimiter = request.app.state.collection_run_limiter
     return limiter
 
 
-def location_search_limiter(request: Request) -> SlidingWindowLimiter:
+async def location_search_limiter(request: Request) -> SlidingWindowLimiter:
     """The limiter of `GET /v1/locations`, taken by the route once the query is known valid."""
     limiter: SlidingWindowLimiter = request.app.state.location_search_limiter
     return limiter

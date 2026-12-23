@@ -9,18 +9,20 @@ from open_meteo import FORECAST_URL, GEOCODING_URL
 
 from tests.conftest import SPRINGFIELD_IL, SPRINGFIELD_MO
 from tests.open_meteo_answers import forecast
+from weather.attribution import DATA_CREDIT
 from weather.cli import describe_resolution, main, summarize_failures
 from weather.collect.cities import DEFAULT_CITIES
 from weather.models import City, CityFailure, CityResolution
 
 
 @responses.activate
-def test_saves_the_csv_and_the_chart(tmp_path, capsys):
+def test_saves_the_csv_and_the_chart(tmp_path, capsys, caplog):
+    caplog.set_level(logging.INFO, logger="weather")
     now = datetime.now(UTC)
     responses.get(
         FORECAST_URL,
         json=[
-            forecast(city, observed_at=now, temperature_2m=t)
+            forecast(city, observed_at=now, location_id=t, temperature_2m=t)
             for t, city in enumerate(DEFAULT_CITIES)
         ],
     )
@@ -38,6 +40,8 @@ def test_saves_the_csv_and_the_chart(tmp_path, capsys):
     assert len(rows) == 4
     (chart,) = tmp_path.glob("weather-chart_*_temperature-ranked-desc_*.png")
     assert chart.read_bytes().startswith(b"\x89PNG")
+    # The CSV keeps the exercise's columns: the data's credit is said on the way out.
+    assert DATA_CREDIT in caplog.text
     assert "Rio de Janeiro" in capsys.readouterr().out
 
 
@@ -130,7 +134,10 @@ def test_the_csv_ends_lines_in_a_newline_on_every_system(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "linesep", "\r\n")
     responses.get(
         FORECAST_URL,
-        json=[forecast(city, observed_at=datetime.now(UTC)) for city in DEFAULT_CITIES],
+        json=[
+            forecast(city, observed_at=datetime.now(UTC), location_id=i)
+            for i, city in enumerate(DEFAULT_CITIES)
+        ],
     )
 
     assert main(["--output-dir", str(tmp_path)]) == 0

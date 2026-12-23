@@ -5,6 +5,8 @@ own models, validated and in metric units. Built on the connector SDK.
 """
 
 from open_meteo.client import (
+    CUSTOMER_FORECAST_URL,
+    CUSTOMER_GEOCODING_URL,
     FORECAST_URL,
     FREE_TIER_QUOTAS,
     GEOCODING_URL,
@@ -16,6 +18,8 @@ from open_meteo.client import (
 from open_meteo.models import Coordinates, CurrentConditions, Place
 
 __all__ = [
+    "CUSTOMER_FORECAST_URL",
+    "CUSTOMER_GEOCODING_URL",
     "FORECAST_URL",
     "FREE_TIER_QUOTAS",
     "GEOCODING_URL",

@@ -1,18 +1,19 @@
 """HTTP hardening that applies to every response, whatever the route.
 
 - Browsers must not guess content types, frame the API or send a referrer from it.
-- Everything but the API reference gets a Content Security Policy that allows nothing to load: a
-  chart (SVG) opened straight in a browser can then never run a script. The reference (Scalar)
-  loads its own script and styles, so it keeps the browser defaults.
-- Request bodies are small (at most 25 city names); anything far larger is refused with `413`:
-  at once when `Content-Length` declares it, otherwise as soon as the bytes actually received
-  (a chunked body declares no length) pass the limit, so a huge body is never read whole.
+- Every response gets a Content Security Policy. The API's own (JSON, CSV, charts) allows nothing
+  to load: a chart (SVG) opened straight in a browser can then never run a script. A page that
+  needs more (the Scalar reference) gets its own policy, allowing exactly what it loads.
+- Request bodies are small (at most 25 city names): FastAPI's `max_body_size` (see `app.py`)
+  counts the bytes received, chunked or not, and stops at the limit. A body *declared* larger is
+  refused here at once, as an RFC 9457 problem: FastAPI answers that case in plain text when the
+  route never reads the body.
 """
 
+from collections.abc import Mapping
 from http import HTTPStatus
 
 from starlette.datastructures import MutableHeaders
-from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -26,62 +27,35 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 LOCKED_DOWN_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
-REFERENCE_PATHS = ("/docs",)
-
 
 TOO_LARGE = f"The request body is larger than {MAX_BODY_BYTES // 1024} KiB."
-
-
-class BodySizeLimit:
-    """Counts the body's bytes as they arrive and stops past the limit, whatever was declared.
-
-    The route reading the body gets an `HTTPException(413)`, which the problem handlers turn into
-    an RFC 9457 answer; the rest of the body is never read.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        received = 0
-
-        async def counted() -> Message:
-            nonlocal received
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > MAX_BODY_BYTES:
-                    raise HTTPException(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, TOO_LARGE)
-            return message
-
-        await self.app(scope, counted, send)
 
 
 class SecurityHeaders:
     """The headers above on every response, and the early `413` for a declared length.
 
-    Pure ASGI, so `weather.api.app` can wrap it around the whole application, Starlette's
+    Pure ASGI (Starlette advises against `BaseHTTPMiddleware`: starlette.dev/middleware), so
+    `weather.api.app` can wrap it around the whole application, Starlette's
     `ServerErrorMiddleware` included: the `500` answer gets the headers too.
+
+    `page_policies` maps a path to the Content Security Policy of the page it serves.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, page_policies: Mapping[str, str] | None = None) -> None:
         self.app = app
+        self.page_policies = dict(page_policies or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        locked_down = not scope["path"].startswith(REFERENCE_PATHS)
+        policy = self.page_policies.get(scope["path"], LOCKED_DOWN_CSP)
 
         async def send_hardened(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers.update(SECURITY_HEADERS)
-                if locked_down:
-                    headers["Content-Security-Policy"] = LOCKED_DOWN_CSP
+                headers["Content-Security-Policy"] = policy
             await send(message)
 
         request = Request(scope)

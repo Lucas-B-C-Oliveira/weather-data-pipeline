@@ -1,6 +1,10 @@
 """Dependencies the routes receive. They come from `app.state`, filled on start-up.
 
 Tests replace them with `app.dependency_overrides`, so no route ever builds its own collaborators.
+
+Those that only read `app.state` or the clock are `async def`: FastAPI runs a plain `def`
+dependency in its thread pool (fastapi.tiangolo.com/async/#dependencies), a needless hop for a
+lookup. Those that query the database stay `def`, so they never block the event loop.
 """
 
 from collections.abc import Callable
@@ -16,15 +20,15 @@ from weather.models import CityNames
 from weather.storage.repository import WeatherRepository
 
 
-def get_repository(request: Request) -> WeatherRepository:
+async def get_repository(request: Request) -> WeatherRepository:
     return cast(WeatherRepository, request.app.state.repository)
 
 
-def get_collector(request: Request) -> WeatherCollector:
+async def get_collector(request: Request) -> WeatherCollector:
     return cast(WeatherCollector, request.app.state.collector)
 
 
-def get_geocoder(request: Request) -> Geocoder:
+async def get_geocoder(request: Request) -> Geocoder:
     return cast(Geocoder, request.app.state.geocoder)
 
 
@@ -33,7 +37,7 @@ Collector = Annotated[WeatherCollector, Depends(get_collector)]
 GeocoderDep = Annotated[Geocoder, Depends(get_geocoder)]
 
 
-def get_clock() -> Callable[[], datetime]:
+async def get_clock() -> Callable[[], datetime]:
     """The time a reading's age is measured against: now, in UTC."""
     return lambda: datetime.now(UTC)
 

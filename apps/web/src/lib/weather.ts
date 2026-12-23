@@ -22,21 +22,26 @@ export const WEATHER_TAG = "weather";
 
 const WEATHER_CACHE = { stale: 30, revalidate: 60, expire: 600 };
 
-/** The API could not be reached or answered with an error. `error.tsx` shows it. */
-export class ApiUnavailableError extends Error {
-  constructor(cause?: unknown) {
-    super(`The Weather API at ${env.API_URL} is not answering.`, { cause });
-  }
-}
-
-async function request<T>(call: () => Promise<{ data?: T; error?: unknown }>): Promise<T> {
+/**
+ * Reads the API, or throws: `error.tsx` shows the failure. A plain `Error`, never a class of our
+ * own: an error thrown inside `"use cache"` reaches the caller rebuilt, without its class or extra
+ * properties (node_modules/next/dist/docs/app/api-reference/directives/use-cache.md, "Thrown
+ * errors"). A failure is thrown rather than returned, so it is never cached: the next request, or
+ * "Try again", asks the API afresh.
+ */
+export async function request<T>(call: () => Promise<{ data?: T; error?: unknown }>): Promise<T> {
+  let answer: { data?: T; error?: unknown };
   try {
-    const { data, error } = await call();
-    if (data === undefined) throw new ApiUnavailableError(error);
-    return data;
-  } catch (error) {
-    throw error instanceof ApiUnavailableError ? error : new ApiUnavailableError(error);
+    answer = await call();
+  } catch (cause) {
+    throw new Error(`The Weather API at ${env.API_URL} is not answering.`, { cause });
   }
+  if (answer.data === undefined) {
+    throw new Error(`The Weather API at ${env.API_URL} answered with an error.`, {
+      cause: answer.error,
+    });
+  }
+  return answer.data;
 }
 
 export async function getWeather(ranking: Ranking): Promise<RankedReading[]> {

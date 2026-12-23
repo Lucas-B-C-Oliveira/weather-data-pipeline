@@ -16,6 +16,7 @@ from pathlib import Path
 
 from file_naming import generate_file_name
 
+from weather.attribution import DATA_CREDIT
 from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
     OpenMeteoWeatherProvider,
@@ -44,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings()
     # Exercise steps a and b: the user's cities (or the predefined 10) and their weather. A city
     # that fails is reported and skipped, so one bad name never loses the others.
-    with open_meteo_client(settings.request_timeout_seconds, settings.max_retries) as client:
+    with open_meteo_client(settings) as client:
         collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
         collection = collector.collect(arguments.cities or [])
     # Which place each name became: a namesake is never picked silently.
@@ -80,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     chart_path.write_bytes(render_weather_chart(rows, metric))
     logger.info("Saved %s and %s", csv_path, chart_path)
+    # The CSV keeps the exercise's columns, so the credit its licence asks for is said here.
+    logger.info("%s", DATA_CREDIT)
     return 0
 
 

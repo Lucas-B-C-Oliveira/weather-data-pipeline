@@ -2,14 +2,34 @@
 # (the web app's standalone `server.js` from `next build`, uvicorn without reload, non-root users),
 # and no code syncing.
 # `pnpm dev` leaves this file out and runs everything with hot reload instead.
+#
+# Long-running services come back after a crash or a Docker restart, unless stopped on purpose
+# (`pnpm down`). `setup` runs once and exits, so it never restarts.
 
 services:
+  db:
+    restart: unless-stopped
   setup:
     build:
       target: runtime
   api:
     build:
       target: runtime
+    restart: unless-stopped
+    # uvicorn lets running requests (a collection) finish for up to 25 s on SIGTERM (see the API's
+    # Dockerfile); Compose's default 10 s would kill it first.
+    stop_grace_period: 30s
   web:
     build:
       target: runtime
+    restart: unless-stopped
+    # The server is up when it serves a static file: the pages themselves need the API.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/icon.svg').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 20

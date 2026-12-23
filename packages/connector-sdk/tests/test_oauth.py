@@ -336,3 +336,16 @@ def test_closes_the_token_endpoint_connections_when_asked(monkeypatch):
     auth.close()
 
     assert closed == [True]
+
+
+@responses.activate
+def test_the_token_request_has_a_connect_and_a_read_timeout():
+    token("tok-1")
+    responses.get(URL, json={})
+    oauth = OAuth2Client(
+        TOKEN_URL, "my-client", SECRET, timeout_seconds=7, connect_timeout_seconds=2
+    )
+
+    client(ClientCredentialsAuth(oauth)).get_json(URL)
+
+    assert calls_to(TOKEN_URL)[0].req_kwargs["timeout"] == (2, 7)

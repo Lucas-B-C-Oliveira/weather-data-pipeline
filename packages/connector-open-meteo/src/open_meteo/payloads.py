@@ -28,6 +28,10 @@ class CurrentUnits(_Strict):
 class CurrentWeather(_Strict):
     # Seconds since 1970-01-01 00:00 UTC (`timeformat=unixtime`).
     time: int
+    # "Current conditions are based on 15-minutely weather model data" (open-meteo.com/en/docs),
+    # and `interval` is that step in seconds. Any other step breaks what `time` means here (the
+    # start of a 15-minute step), so the answer is unusable.
+    interval: Literal[900]
     temperature_2m: float
     relative_humidity_2m: float
     wind_speed_10m: float

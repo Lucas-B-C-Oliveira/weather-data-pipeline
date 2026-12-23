@@ -26,13 +26,13 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://weather@localhost:5432/weather_test
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
           enable-cache: true
@@ -54,27 +54,44 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - run: docker build --target runtime -f apps/api/Dockerfile .
-      - run: docker build --target runtime -f apps/web/Dockerfile .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Layers cached in GitHub's cache between runs (docs.docker.com/build/cache/backends/gha):
+      # a change to the web app rebuilds only the web app's changed layers.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          target: runtime
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          target: runtime
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
 
   # Known vulnerabilities in any dependency fail the build. Dependabot proposes the fixes.
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: pnpm audit --audit-level low
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
       - name: Audit the Python packages
         # GHSA-rr9w-vmjp-9cg9 (Pillow): a crash when ImageMath divides a crafted TIFF's pixels.
         # This project never opens an image, it only writes PNGs, and no fixed Pillow exists yet.
+        # Audited against the lockfile's exact versions and hashes (pip-audit --require-hashes);
+        # the workspace's own packages are local paths, audited through their dependencies.
         run: |
           for dir in apps/api packages/*/; do
-            (cd "$dir" && uv export --frozen --no-hashes --no-emit-project --no-emit-workspace \
+            (cd "$dir" && uv export --frozen --no-emit-project --no-emit-workspace --no-emit-local \
               --output-file "$RUNNER_TEMP/requirements.txt" \
               && uvx --from pip-audit==2.10.0 pip-audit --requirement "$RUNNER_TEMP/requirements.txt" \
-                --no-deps --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9)
+                --require-hashes --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9)
           done

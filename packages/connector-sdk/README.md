@@ -11,7 +11,7 @@ APIs.
 
 | What | How |
 |---|---|
-| Timeout | On every request |
+| Timeout | Two on every request, as requests takes them: `connect_timeout_seconds` to connect (3.05 s by default, requests' advice) and `timeout_seconds` for the answer once connected (10 s). Neither bounds the whole call: retries and waits add to it |
 | Retries | Only what can recover: connection errors, timeouts, 429, 500, 502, 503 and 504. Exponential backoff plus optional jitter (`jitter_seconds`), or the wait `Retry-After` asks for (up to `max_wait_seconds`). Only GET, which is safe to repeat. A 429 still standing after that is a spent quota (`QuotaExhaustedError`, with `retry_after_seconds`) when it carried `Retry-After`; one without is retried, or, with `retry_429_without_retry_after=False`, a spent quota at once |
 | Connections | One pooled `requests.Session` per client: `pool_maxsize` connections kept per host (10 by default, as in requests; size it to the threads sharing the client), optionally `max_concurrent_requests` in flight at most. `close()`, or `with HttpClient(...) as client:`, releases them |
 | Rate limit | Optional: `max_requests_per_second` spaces calls out; `call_budget` (`CallBudget` of `Quota`s, per minute, hour, day...) refuses a call before it is sent once it would not fit in a quota. A call can weigh more than one (`get_json(..., weight=2.5)`), for APIs that count a big request as several calls. Both count every attempt, retries and the repeat after a 401 included. In the process's memory |

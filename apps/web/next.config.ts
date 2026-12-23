@@ -37,6 +37,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // T3 Env with standalone output must be transpiled, or the server bundle misses it
+  // (env.t3.gg/docs/nextjs).
+  transpilePackages: ["@t3-oss/env-nextjs", "@t3-oss/env-core"],
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,

@@ -176,7 +176,8 @@ def test_a_url_requests_cannot_send_fails_at_once_without_retrying(monkeypatch):
     [
         (requests.ConnectionError("refused"), "connection failed"),
         (requests.exceptions.ProxyError("refused"), "the proxy refused the connection"),
-        (requests.ConnectTimeout("slow"), "timed out"),
+        (requests.ConnectTimeout("slow"), "timed out connecting"),
+        (requests.ReadTimeout("slow"), "timed out waiting for the answer"),
         (requests.exceptions.SSLError("bad certificate"), "the TLS handshake failed"),
     ],
 )
@@ -437,3 +438,28 @@ def test_a_reason_reader_that_breaks_does_not_hide_the_failure():
 
     with pytest.raises(UpstreamRejectedError, match=r"answered 400 \(Bad Request\)$"):
         client(error_reason=reason_from_json).get_json(URL)
+
+
+@responses.activate
+def test_sends_a_connect_and_a_read_timeout():
+    responses.get(URL, json={})
+    http = HttpClient(timeout_seconds=12, connect_timeout_seconds=4)
+
+    http.get_json(URL)
+
+    assert responses.calls[0].request.req_kwargs["timeout"] == (4, 12)
+
+
+@responses.activate
+def test_the_connect_timeout_defaults_to_requests_advice():
+    responses.get(URL, json={})
+
+    HttpClient(timeout_seconds=10).get_json(URL)
+
+    assert responses.calls[0].request.req_kwargs["timeout"] == (3.05, 10)
+
+
+@pytest.mark.parametrize("option", [{"timeout_seconds": 0}, {"connect_timeout_seconds": -1}])
+def test_refuses_a_timeout_that_is_not_positive(option):
+    with pytest.raises(ValueError, match="timeouts must be positive"):
+        HttpClient(**option)

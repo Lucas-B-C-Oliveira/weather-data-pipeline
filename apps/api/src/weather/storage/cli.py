@@ -75,7 +75,7 @@ def _setup(settings: Settings) -> int:
 def _seed(settings: Settings) -> int:
     """Collect real, current weather for the exercise's cities: the seed is never made-up data."""
     with (
-        open_meteo_client(settings.request_timeout_seconds, settings.max_retries) as client,
+        open_meteo_client(settings) as client,
         open_pool(settings.require_database_url()) as pool,
     ):
         collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))

@@ -33,7 +33,9 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
     if (value && values.includes(value)) url.searchParams.set(name, value);
   }
 
-  const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
+  // Never cached: with Cache Components a handler that reads its request runs on every request
+  // (node_modules/next/dist/docs/app/getting-started/route-handlers.md, "With Cache Components").
+  const upstream = await resilientFetch(url).catch(() => null);
   if (!upstream?.ok) return upstreamFailure(upstream);
   return new Response(upstream.body, {
     headers: {

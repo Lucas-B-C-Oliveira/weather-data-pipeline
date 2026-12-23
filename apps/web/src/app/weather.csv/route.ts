@@ -21,7 +21,9 @@ export async function GET(request: NextRequest) {
     if (value) url.searchParams.set(name, value);
   }
 
-  const upstream = await resilientFetch(url, { cache: "no-store" }).catch(() => null);
+  // Never cached: with Cache Components a handler that reads its request runs on every request
+  // (node_modules/next/dist/docs/app/getting-started/route-handlers.md, "With Cache Components").
+  const upstream = await resilientFetch(url).catch(() => null);
   if (!upstream?.ok) return upstreamFailure(upstream);
   // The API names the file (see packages/file-naming); pass its name through unchanged.
   return new Response(upstream.body, {

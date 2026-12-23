@@ -1,3 +1,4 @@
+import { Attribution } from "@/components/attribution";
 import { SiteHeader } from "@/components/site-header";
 
 /** The frame of every page: header, content and the data credit. */
@@ -7,14 +8,7 @@ export function PageShell({ children }: { children: React.ReactNode }) {
       <SiteHeader />
       <main className="flex flex-col gap-14 pt-6 sm:pt-12">{children}</main>
       <footer className="border-t border-border pt-6 text-sm text-muted-foreground">
-        Weather data by{" "}
-        <a
-          href="https://open-meteo.com"
-          className="underline underline-offset-4 hover:text-foreground"
-        >
-          Open-Meteo
-        </a>
-        : weather model values, each valid at the start of a 15-minute interval.
+        <Attribution />
       </footer>
     </div>
   );

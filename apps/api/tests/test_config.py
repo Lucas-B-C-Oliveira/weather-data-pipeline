@@ -29,3 +29,14 @@ def test_reads_the_api_s_env_file_whatever_the_current_directory(tmp_path, monke
 
     assert Path(__file__).resolve().parents[1] / ".env" == ENV_FILE
     assert Settings().max_retries != 7  # another directory's .env is not this API's
+
+
+def test_an_empty_variable_counts_as_unset(monkeypatch):
+    # Docker Compose passes an optional variable through as an empty string.
+    monkeypatch.setenv("WEATHER_OPEN_METEO_API_KEY", "")
+    monkeypatch.setenv("WEATHER_OPEN_METEO_FORECAST_URL", "")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.open_meteo_api_key is None
+    assert settings.open_meteo_forecast_url is None
