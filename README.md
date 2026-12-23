@@ -56,8 +56,8 @@ The first run downloads Python and the dependencies (about a minute). Then it pr
 of the exercise, hottest first, and ends with:
 
 ```
-INFO Saved output/weather_data.csv and output/weather-chart_2026-12-23_16-05-35_temperature-ranked-desc_kw1jei.png
-INFO Weather data: Open-Meteo.com · Locations: GeoNames · CC BY 4.0 ...
+INFO Saved output/weather_data.csv and output/weather-chart_2026-12-23_18-03-09_temperature-ranked-desc_w51xib.png
+INFO Weather data by Open-Meteo.com (https://open-meteo.com/), locations from GeoNames ...
 ```
 
 Any city works too: `uv run weather --cities Lisbon "Springfield, IL" Tokyo`.
