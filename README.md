@@ -98,7 +98,7 @@ database is empty, it first collects the exercise's 10 cities, so there is data 
 the current weather**, click **Test**, then **Send**: the answer is `201 Created`, with the cities
 collected.
 
-**6. Open the web app** at <http://localhost:3000>. Type `Lisbon`, press Enter, then **Collect**:
+**6. Open the web app** at <http://localhost:3000>. Type `Lisbon`, press Enter, then **Collect weather**:
 Lisbon appears in the ranking, marked "Just collected".
 
 **7. Stop everything.** Press `Ctrl+C` in the terminal running `pnpm start`, then:
