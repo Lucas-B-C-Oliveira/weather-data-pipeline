@@ -35,8 +35,9 @@ export interface paths {
          *     Collections are limited per minute, across every caller
          *     (`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.
          *     Past the limit the answer is `429`, with `Retry-After`, at once: the slot is taken before the
-         *     request waits for a thread. Only a request that reaches Open-Meteo counts: one refused with
-         *     `422`, or with `503` before collecting, gives its slot back.
+         *     request waits for a thread. One refused with `422`, or with `503` before collecting, gives
+         *     its slot back; once collecting starts the slot is spent, even if the connector's own quota
+         *     count refuses every call before it is sent.
          *
          *     A collection starts no call to Open-Meteo once `WEATHER_COLLECTION_TIME_LIMIT_SECONDS` are
          *     spent; the cities not reached by then fail, saying so.
@@ -128,8 +129,11 @@ export interface paths {
          *     city ever collected would be unreadable and slow to draw.
          *
          *     Drawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):
-         *     `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`. Drawn in threads of
-         *     their own (`api/bulkhead.py`): a burst of charts never delays `/health` or the other reads.
+         *     `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`. A city whose
+         *     reading is more than 3 hours old has its age in its label ("Paris · 17 h old"), explained
+         *     under the chart; `max_age_minutes=180` leaves such cities out. Drawn in threads of
+         *     their own (`api/bulkhead.py`): a burst of charts does not hold the shared threads while
+         *     drawing, though each one first reads the city names on a shared thread.
          *     A chart that cannot start drawing within 5 s is refused (`503`, with `Retry-After`).
          */
         get: operations["render_weather_chart"];
@@ -353,7 +357,7 @@ export interface components {
             city: components["schemas"]["Location"];
             /**
              * Name Matches Query
-             * @description Whether `city` bears the name asked, case and accents aside. False when Open-Meteo found a longer name by prefix (`Lond` gave London) or the city goes by another name (`Moskva` is Moscow); its `display_name` then names its region and country, unless it is a predefined city.
+             * @description Whether `city` bears the name asked, case and accents aside. False when Open-Meteo found a longer name by prefix (`Lond` gave London) or the city goes by another name (`Moskva` is Moscow). Its `display_name` is then its name alone only if that name already finds it (a predefined city, or one collected by its own name) and no other known city shares it; otherwise it adds its region and country.
              * @example true
              */
             name_matches_query: boolean;

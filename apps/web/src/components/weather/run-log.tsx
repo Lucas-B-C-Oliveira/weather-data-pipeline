@@ -107,8 +107,8 @@ function RunItem({ run }: { run: CollectionRun }) {
   );
 }
 
-/** One requested city: which place it became (and which others it could have been), and whether
- * its weather came back. */
+/** One requested city, shown as the place it became (the name as typed is not repeated), the
+ * other places of that name, and whether its weather came back. */
 function CityOutcome({
   name,
   reason,

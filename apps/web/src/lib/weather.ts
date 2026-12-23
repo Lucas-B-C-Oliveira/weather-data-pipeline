@@ -5,7 +5,11 @@ import { api, type CollectionRun, type RankedReading, type Reading } from "@/lib
 import { type Ranking, rankingQuery } from "@/lib/ranking";
 
 /**
- * Every read of the Weather API is cached on this server (`"use cache"`), under one tag.
+ * The pages' reads of the Weather API (ranking, collections, a city's readings) are cached on this
+ * server (`"use cache"`), under one tag. Not cached: the chart image and the CSV download
+ * (`app/charts/[file]/route.ts`, `app/weather.csv/route.ts`), fetched from the API on every
+ * request, and the check `proxy.ts` makes before a city page (it remembers a city found with
+ * readings for a minute).
  *
  * - A collection made from this app expires the tag at once (`updateTag` in `app/actions.ts`), so
  *   the page shows the new readings straight away.
@@ -13,7 +17,8 @@ import { type Ranking, rankingQuery } from "@/lib/ranking";
  *   is a minute old, the next visit still sees it and refreshes it in the background, and the
  *   visit after that sees the new readings. An answer 10 minutes old is never shown.
  *
- * Weather only changes when someone collects, so most page views cost the API nothing.
+ * Weather only changes when someone collects, so most page views read the API only through this
+ * cache; the chart image each ranking shows is still drawn by the API on every view.
  *
  * Callers render at request time (`await connection()`): the API is not there while the app is
  * built, so nothing may be fetched during prerendering.
@@ -62,8 +67,10 @@ export async function getRecentCollectionRuns(limit = 6): Promise<CollectionRun[
   return page.items;
 }
 
-/** The newest 96 readings of one city (a day of 15-minute windows, if it was collected that
- * often), newest first. By id: a name may belong to several cities. */
+/** The newest 96 readings of one city, newest first: a day of 15-minute windows if it was
+ * collected that often, more than a day if it was collected less often (the city page keeps the
+ * 24 hours before its latest), less if some are stamped in the future. By id: a name may belong
+ * to several cities. */
 export async function getCityHistory(cityId: string): Promise<Reading[]> {
   "use cache";
   cacheTag(WEATHER_TAG);

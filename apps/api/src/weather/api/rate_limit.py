@@ -9,9 +9,11 @@ openmeteo.substack.com/p/weather-data-for-multiple-locations). The connector kee
 of that quota; these limits keep the callers of this API from spending it all. Current conditions
 are model values for 15-minute steps, so a burst of collections brings nothing new anyway.
 
-Only a request that will call Open-Meteo takes a slot: one refused as invalid (`422`), one that
-cannot be stored (the database is down, `503`) and a `HEAD` take none. Reads of our own database
-are not limited.
+A request that is refused before it starts collecting or searching takes no slot: one refused
+as invalid (`422`), one that cannot be stored (the database is down, `503`), one the server is too
+busy to start (`503`) and a `HEAD`. Once it starts, it keeps its slot even if no call goes out
+(the connector's own count of Open-Meteo's quota can refuse every call before sending it). Reads
+of our own database are not limited.
 
 The limit is global, not per client: behind Docker or a proxy every caller can share one IP, so
 a per-IP limit would be meaningless. Per-client limits belong to the gateway in production. The

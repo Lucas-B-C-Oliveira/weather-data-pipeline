@@ -1,21 +1,25 @@
 """The HTTP client every connector builds on. It knows HTTP, not any particular API.
 
 - Two timeouts on every request: to connect, and to wait for the answer.
-- Retries only what can recover (connection errors, timeouts, 429, 500, 502, 503, 504), with
+- Retries every network error (a refused connection, a reset, a TLS failure too, even one that
+  cannot recover, such as a bad certificate), timeouts, 429, 500, 502, 503 and 504, with
   exponential backoff and optional jitter, honouring `Retry-After`. Only idempotent requests (GET)
   are retried. A 429 that still stands after them is a spent quota (`QuotaExhaustedError`) when
   it says when to come back (`Retry-After`), or, if the policy says so, when it does not.
 - A deadline on the whole call (`deadline_seconds`): waiting for a slot, every attempt, the waits
   between them and reading the body, a socket read at a time. Not DNS resolution: a hung resolver
   can make a call outlast it (see `transport.py`).
-- A bounded pool of `requests.Session`s, one lent per request (`pool_maxsize` kept idle, or the
-  in-flight cap `max_concurrent_requests`); `close()` or `with` releases them.
+- A pool of `requests.Session`s, one lent per request: the idle ones are capped (`pool_maxsize`,
+  or the in-flight cap `max_concurrent_requests`); with no in-flight cap, busy threads can each
+  hold one at once. `close()` or `with` releases them.
 - Optional client-side limits: calls spaced out per second, and a budget per minute, hour or day
   that stops calls before the API's own quota would. A call may weigh more than one.
 - An auth that can renew its credential (`RenewableAuth`, such as OAuth) gets one more attempt
   after a 401, made like any other: counted by both limits and logged.
-- One log line per attempt: method, URL (secrets masked), status or error, duration, attempt
-  number and the wait before the next one.
+- One log line per attempt that ends in an answer or a network error: method, URL (secrets
+  masked), status or error, duration, attempt number and the wait before the next one. An
+  attempt cut by the deadline, a body over the size cap or a refused redirect raises its typed
+  error without a line of its own.
 - Failures become typed errors (see `errors.py`), never raw `requests` exceptions. Their text names
   at most the host and path, never the query or credentials. Of the API's answer it repeats only
   the reason a connector's `error_reason` reads from it, when that is short, one line, and echoes
@@ -295,12 +299,14 @@ class HttpClient:
     ) -> JsonResponse:
         """Like `get_json`, but also keeps the headers and final URL (e.g. for `Link` paging).
 
-        Retries what can recover (connection errors, timeouts, 429, 500, 502, 503, 504), with
+        Retries network errors (any, TLS failures included), timeouts, 429, 500, 502, 503, 504, with
         exponential backoff or the wait `Retry-After` asks for. Only GET, safe to repeat, is
         retried. `weight` is what one attempt costs against `call_budget`, for APIs that count a
         big request as several calls. Every attempt is charged: whether an API counts a failed
-        one varies, and counting it errs on the safe side. One log line per attempt: URL (secrets
-        masked), status or error, duration, attempt number, and the wait before the next one.
+        one varies, and counting it errs on the safe side. One log line per attempt that ends in an
+        answer or a network error: URL (secrets masked), status or error, duration, attempt
+        number, and the wait before the next one (an attempt cut by the deadline, a body over the
+        cap or a refused redirect raises without one).
         `headers` go with this request only and are never logged: the place for an API key.
         `authenticated=False` sends the request without the client's `auth` (and without a
         `.netrc` login): for a URL an API named, on a host the credentials are not meant for.

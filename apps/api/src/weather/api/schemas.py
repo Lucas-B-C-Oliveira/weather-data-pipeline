@@ -197,8 +197,9 @@ class CityResolution(Schema):
     name_matches_query: bool = Field(
         description="Whether `city` bears the name asked, case and accents aside. False when "
         "Open-Meteo found a longer name by prefix (`Lond` gave London) or the city goes by another "
-        "name (`Moskva` is Moscow); its `display_name` then names its region and country, unless "
-        "it is a predefined city.",
+        "name (`Moskva` is Moscow). Its `display_name` is then its name alone only if that name "
+        "already finds it (a predefined city, or one collected by its own name) and no other "
+        "known city shares it; otherwise it adds its region and country.",
         examples=[True],
     )
     alternatives: list[Location] = Field(

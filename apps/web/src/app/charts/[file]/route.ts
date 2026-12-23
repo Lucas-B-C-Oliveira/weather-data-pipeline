@@ -23,7 +23,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
   if (order === "asc" || order === "desc") url.searchParams.set("order", order);
   const maxAge = request.nextUrl.searchParams.get("max_age_minutes");
   if (maxAge && /^\d{1,5}$/.test(maxAge)) url.searchParams.set("max_age_minutes", maxAge);
-  // Only known values are passed on: the API is never sent anything the page did not mean.
+  // Only these parameters are passed on, and only with a value of the expected shape; anything
+  // else in the URL is dropped.
   const ALLOWED: Record<string, string[]> = {
     theme: ["dark", "light"],
     temperature_unit: ["celsius", "fahrenheit"],

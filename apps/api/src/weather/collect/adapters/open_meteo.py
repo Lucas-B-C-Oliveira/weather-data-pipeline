@@ -36,7 +36,9 @@ def open_meteo_client(settings: Settings) -> OpenMeteoClient:
     month associated with your subscription start date", and a key over it is answered "403
     Forbidden [...] Your API key is over quota." (github.com/open-meteo/open-meteo, docs/
     api-rate-limiting.md), which the connector reports as a spent quota (a `503` on
-    `/v1/locations`, a failure of each city in a collection). A local count could not follow that
+    `/v1/locations`, a failure of each city in a collection). Its pricing page says today that
+    "Until it is available, monthly limits are not enforced" (open-meteo.com/en/pricing, a usage
+    portal still in development): the 403 is handled for when they are. A local count could not follow that
     date across restarts, so it would refuse calls Open-Meteo allows, or allow ones it refuses.
     The calls are still spaced out and limited to the plan's concurrency.
     """

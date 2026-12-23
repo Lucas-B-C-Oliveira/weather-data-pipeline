@@ -6,7 +6,8 @@ anyio.readthedocs.io/en/stable/threads.html). A hung Open-Meteo, or a burst of c
 would hold them all, and `/health` and the reads of our own database would wait behind it. So
 those routes are `async def` and run their blocking work through `anyio.to_thread.run_sync`
 with a `CapacityLimiter` of their own: past it, they wait among themselves, and the shared
-threads stay free for everything else.
+threads are not held while they call Open-Meteo or draw. One shared-thread step remains for
+charts: the city names (`Names`, a database read) are resolved before the chart route runs.
 """
 
 import math

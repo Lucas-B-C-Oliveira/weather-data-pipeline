@@ -15,6 +15,11 @@ resolver that does not answer makes a call outlast its deadline by the resolver'
 the deadline would mean connecting to an address resolved elsewhere while keeping the host name
 for TLS and `Host`, which urllib3 offers no documented hook for; so it is left out, and said here.
 
+Nor does it cut a connection attempt short across several addresses: when a name resolves to
+several IP addresses, urllib3 tries them one after another, each with the full connect timeout,
+and the watchdog only knows a connection once it is made. A host whose addresses all hang can make
+the connect phase last the connect timeout times the number of addresses.
+
 How it hooks in, and what of that is urllib3's internals. A connection registers itself when it
 connects (its raw socket exists before a proxy's CONNECT tunnel is read, line by line like
 headers) and when it sends a request. A TLS handshake needs no watchdog: Python bounds the whole

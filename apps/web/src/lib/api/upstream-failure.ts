@@ -1,7 +1,8 @@
 /**
  * The answer a route of this app gives when its call to the Weather API failed. The API's own
- * refusal (a 404, a 422 for a bad parameter, a 429 with `Retry-After`, a 503) passes through with
- * its status and RFC 9457 body, so the reader learns what actually went wrong. Only when the API
+ * refusal (a 404, a 422 for a bad parameter, a 503, with `Retry-After` when it has one) passes
+ * through with its status and RFC 9457 body, so the reader learns what actually went wrong. (The
+ * routes using it read the CSV and the charts, which the API does not rate-limit: no 429.) Only when the API
  * gave no answer at all does this app answer 502 Bad Gateway itself (RFC 9110 §15.6.3).
  */
 export function upstreamFailure(upstream: Response | null): Response {

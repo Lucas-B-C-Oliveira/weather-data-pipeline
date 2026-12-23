@@ -79,8 +79,9 @@ async def create_collection_run(  # noqa: PLR0913, PLR0917 - each one is part of
     Collections are limited per minute, across every caller
     (`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.
     Past the limit the answer is `429`, with `Retry-After`, at once: the slot is taken before the
-    request waits for a thread. Only a request that reaches Open-Meteo counts: one refused with
-    `422`, or with `503` before collecting, gives its slot back.
+    request waits for a thread. One refused with `422`, or with `503` before collecting, gives
+    its slot back; once collecting starts the slot is spent, even if the connector's own quota
+    count refuses every call before it is sent.
 
     A collection starts no call to Open-Meteo once `WEATHER_COLLECTION_TIME_LIMIT_SECONDS` are
     spent; the cities not reached by then fail, saying so.

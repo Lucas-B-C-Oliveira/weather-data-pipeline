@@ -112,12 +112,12 @@ async function CityHistory({ params }: Pick<Props, "params">) {
       <section aria-labelledby="history-title" className="space-y-5">
         <div className="space-y-1">
           <h2 id="history-title" className="font-display text-2xl font-semibold tracking-tight">
-            24 hours to the latest reading
+            Up to 24 hours before the latest reading
           </h2>
           <p className="text-sm text-muted-foreground">
             {readings.length === 1
               ? "One reading so far. Collect this city again later to see it change."
-              : `${readings.length} readings, one per 15-minute window collected.`}
+              : `${readings.length} readings, one per 15-minute window collected: those of its 96 newest within 24 hours of the latest.`}
           </p>
         </div>
         <div className="grid gap-4 md:grid-cols-3">
