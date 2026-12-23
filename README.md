@@ -109,19 +109,21 @@ The data stays in a Docker volume for the next `pnpm start`.
 
 ## 2. The script
 
-One command, `uv run weather`, from `apps/api`. No Docker or database needed. It lives in
-[`apps/api/src/weather/cli.py`](apps/api/src/weather/cli.py), whose
-[`main()`](apps/api/src/weather/cli.py#L48) runs the exercise's four steps in order:
+`uv run weather`, from `apps/api`. No Docker or database needed.
 
-| Step | In `cli.py` | What it does, and with what |
-|---|---|---|
-| 1. Input | [`read_input()`](apps/api/src/weather/cli.py#L66) | Reads the cities and the ranking from the command line |
-| | [`read_settings()`](apps/api/src/weather/cli.py#L79), [`prepare_output_dir()`](apps/api/src/weather/cli.py#L93) | Checks the settings (`apps/api/.env`, read with python-dotenv) and the output folder, before any call |
-| 2. Retrieve | [`retrieve()`](apps/api/src/weather/cli.py#L107) | Locates each name ([`collector.py`](apps/api/src/weather/collect/collector.py#L81)), then gets every city's weather in one request with `requests` ([`client.py`](packages/connector-open-meteo/src/open_meteo/client.py#L227)) |
-| 3. Process and display | [`process()`](apps/api/src/weather/cli.py#L123) | pandas: °F, mph, ranking ([`report.py`](apps/api/src/weather/process/report.py#L137)); the table is printed |
-| 4. Save | [`save()`](apps/api/src/weather/cli.py#L138) | `weather_data.csv` ([`csv.py`](apps/api/src/weather/export/csv.py#L45)) and the matplotlib chart ([`charts.py`](apps/api/src/weather/export/charts.py#L58)) |
+**Read it in 5 minutes.** These five places are the whole exercise:
 
-The module's docstring walks the same four steps.
+1. [`main()`](apps/api/src/weather/cli.py#L48): the four steps in order (input, retrieve, process and display, save). The
+   module's docstring explains each one.
+2. [`retrieve()`](apps/api/src/weather/cli.py#L107): finds each city, then gets the weather of all of them in one request.
+3. [`current_conditions()`](packages/connector-open-meteo/src/open_meteo/client.py#L227): the request to Open-Meteo, made with `requests`
+   ([the call](packages/connector-open-meteo/src/open_meteo/client.py#L238)).
+4. [`process()`](apps/api/src/weather/cli.py#L123): pandas converts °C to °F and m/s to mph
+   ([`report.py`](apps/api/src/weather/process/report.py#L24)) and ranks the cities ([`rank_cities()`](apps/api/src/weather/process/report.py#L137)).
+5. [`save()`](apps/api/src/weather/cli.py#L138): writes `weather_data.csv` ([`to_csv()`](apps/api/src/weather/export/csv.py#L45)) and the chart.
+
+What sits under these calls (the connector SDK: timeouts, retries, quotas) goes beyond the
+exercise and is not needed to evaluate it: [Beyond the exercise](#beyond-the-exercise).
 
 Options:
 
@@ -163,7 +165,7 @@ Each link opens the line that does it.
 | Asked | Done | Where |
 |---|---|---|
 | Temperature, wind and humidity from Open-Meteo | ✅ One request for every city | [`client.py:227`](packages/connector-open-meteo/src/open_meteo/client.py#L227), called by [`open_meteo.py:107`](apps/api/src/weather/collect/adapters/open_meteo.py#L107) |
-| Use `requests` | ✅ Through the connector SDK | [`http.py:43`](packages/connector-sdk/src/connector_sdk/http.py#L43), [`http.py:411`](packages/connector-sdk/src/connector_sdk/http.py#L411) |
+| Use `requests` | ✅ Through the connector | [`client.py:238`](packages/connector-open-meteo/src/open_meteo/client.py#L238) (the call); [`http.py:43`](packages/connector-sdk/src/connector_sdk/http.py#L43) (the SDK that wraps `requests`) |
 | At least 10 cities, from the attached list | ✅ The 10 attached cities, same coordinates | [`cities.py:18`](apps/api/src/weather/collect/cities.py#L18) |
 | Bonus: lat/long from the city name | ✅ Open-Meteo geocoding, for any other city | [`client.py:262`](packages/connector-open-meteo/src/open_meteo/client.py#L262), used by [`collector.py:240`](apps/api/src/weather/collect/collector.py#L240) |
 | pandas DataFrame | ✅ | [`report.py:159`](apps/api/src/weather/process/report.py#L159) |
