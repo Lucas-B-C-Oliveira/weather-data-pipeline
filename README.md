@@ -142,6 +142,11 @@ Options:
 | `uv run weather --output-dir results` | Saves somewhere else |
 | `uv run weather --help` | Every option |
 
+In a terminal the ranking is a coloured table, each temperature in its colour from cold to hot;
+redirected to a file or piped, it is plain text. Colours also go with `NO_COLOR=1`.
+
+<img src="docs/screenshots/script-terminal.svg" alt="uv run weather in a terminal: the 10 cities ranked, hottest first, temperatures coloured" width="72%">
+
 A name shared by several cities prints which one was taken and how to name the others. An invalid
 setting or output folder stops the script in one line, an invalid option with argparse's usage
 and error, all before any call to Open-Meteo.

@@ -10,7 +10,7 @@ No database needed: it calls Open-Meteo and writes files. `main` runs four steps
    HTTP request made with `requests` (through the connector SDK, `packages/connector-sdk`).
 3. Process and display: pandas builds a DataFrame, converts °C to °F and m/s to mph, ranks the
    cities by one metric (`--sort-by`, `--order`) and keeps the first N (`--limit`). The table is
-   printed.
+   printed: coloured in a terminal, plain text when redirected (`terminal.py`).
 4. Save: `weather_data.csv`, the exercise's file, and a bar chart drawn with matplotlib.
 
     weather                                       # the 10 predefined cities, hottest first
@@ -37,10 +37,11 @@ from weather.collect.cities import checked_city_name, city_names
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.export.charts import render_weather_chart
-from weather.export.csv import CSV_FILENAME, to_csv, to_text_table
+from weather.export.csv import CSV_FILENAME, to_csv
 from weather.models import Collection
 from weather.process.report import Metric, ReportRow, rank_cities
 from weather.script_messages import describe_resolution, summarize_failures
+from weather.terminal import configure_logging, show_ranking
 
 logger = logging.getLogger("weather")
 
@@ -58,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("No city could be collected.")
         return 1
     rows = process(collection, arguments)  # 3. Process...
-    print(to_text_table(rows))  # ...and display
+    show_ranking(rows, arguments.sort_by, arguments.order)  # ...and display
     save(rows, arguments)  # 4. Save
     return 0
 
@@ -66,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
 def read_input(argv: list[str] | None) -> argparse.Namespace:
     """Step 1: the cities and the ranking the user asked for, and the script's logging."""
     arguments = _parse_arguments(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    configure_logging()  # coloured in a terminal, plain `LEVEL message` elsewhere
     # The script reports outcomes, not HTTP calls: what failed becomes one line per reason. The
     # SDK's line per call and the collector's line per failure (both for the API's log), and
     # urllib3's line per retry, would repeat it.
