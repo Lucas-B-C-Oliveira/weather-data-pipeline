@@ -1,5 +1,7 @@
 import json
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import responses
@@ -257,3 +259,60 @@ def test_a_watermark_refuses_a_checkpoint_that_is_not_one(saved):
 
     with pytest.raises(ValueError, match="not a watermark"):
         Watermark(store, "s", value=lambda t: t, key=lambda t: t)
+
+
+def test_threads_saving_different_streams_keep_every_one(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    store = JsonFileStateStore(path)
+    real_write = JsonFileStateStore._write
+
+    def slow_write(self: JsonFileStateStore, state: dict[str, object]) -> None:
+        time.sleep(0.02)  # widens the gap between reading the state and replacing the file
+        real_write(self, state)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(JsonFileStateStore, "_write", slow_write)
+    streams = [f"stream-{i}" for i in range(8)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda stream: store.set(stream, stream), streams))
+
+    assert json.loads(path.read_text()) == {stream: stream for stream in streams}
+
+
+def test_asking_again_after_a_failed_write_is_not_taken_for_disorder():
+    store = MemoryStateStore()
+    mark = watermark(store)
+    page = [ticket("t1", "2026-12-01T10:00:00Z"), ticket("t2", "2026-12-01T11:00:00Z")]
+
+    mark.start  # noqa: B018 - reading `start` begins a query
+    mark.new_items(page)  # ...and the sink fails: nothing committed
+
+    mark.start  # noqa: B018 - the same query again, from the same place
+    assert mark.new_items(page) == page
+
+
+def test_an_out_of_order_message_quotes_upstream_values_safely():
+    mark = watermark(MemoryStateStore())
+
+    with pytest.raises(InvalidResponseError) as raised:
+        mark.new_items([ticket("t1", "b\u0000" * 50), ticket("t2", "a\ud800")])
+
+    message = str(raised.value)
+    assert message.isprintable()
+    assert message.encode("utf-8")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_watermark_value_that_is_not_a_finite_number_is_refused(value):
+    mark = Watermark(MemoryStateStore(), "s", value=lambda t: t["v"], key=lambda t: t["id"])
+
+    with pytest.raises(InvalidResponseError, match="without a watermark"):
+        mark.new_items([{"id": 1, "v": value}])
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_a_saved_watermark_that_is_not_a_finite_number_is_refused(value):
+    store = MemoryStateStore()
+    store.set("s", {"value": value, "keys": [1]})
+
+    with pytest.raises(ValueError, match="not a watermark"):
+        Watermark(store, "s", value=lambda t: t["v"], key=lambda t: t["id"])

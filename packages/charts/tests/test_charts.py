@@ -6,6 +6,7 @@ import pytest
 from matplotlib.figure import Figure
 
 from charts import Bar, BarChart, ChartRenderer, ColorScale, ImageFormat, MatplotlibRenderer
+from charts.matplotlib_renderer import _value_limits
 
 CHART = BarChart(
     title="Temperature by city",
@@ -127,3 +128,48 @@ def test_renders_one_at_a_time_across_threads(monkeypatch):
         list(pool.map(lambda i: renderer.render(chart_of(i), ImageFormat.SVG), range(6)))
 
     assert most == 1
+
+
+def test_stops_can_sit_at_chosen_values():
+    scale = ColorScale(-10, 35, ["#000000", "#ffffff", "#000000"], at=[-10, 0, 35])
+
+    assert scale.color_for(0) == "#ffffff"
+    assert scale.color_for(-5) == "#808080"
+
+
+def test_stops_out_of_order_are_refused():
+    with pytest.raises(ValueError, match="increasing"):
+        ColorScale(0, 10, ["#000000", "#ffffff", "#000000"], at=[0, 8, 5])
+
+
+# Labels as long as "1.7e+308" squeeze the axes until constrained layout gives up and says so: the
+# chart is still drawn, which is what this test is about (the API never sends such values).
+@pytest.mark.filterwarnings("ignore:constrained_layout not applied:UserWarning")
+@pytest.mark.parametrize("value", [1.7e308, -1.7e308, 8e307, 0.0])
+def test_draws_any_finite_value_however_extreme(value):
+    chart = BarChart("t", (Bar("a", value, "#ffffff"), Bar("b", 1.0, "#000000")))
+
+    assert MatplotlibRenderer().render(chart, ImageFormat.PNG).startswith(b"\x89PNG")
+
+
+def test_draws_a_label_with_a_lone_surrogate():
+    chart = BarChart("t\ud800", (Bar("Tok\ud800yo", 1.0, "#ffffff"),), footnote="f\ud800")
+
+    assert MatplotlibRenderer().render(chart, ImageFormat.PNG).startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize(
+    ("values", "limits"),
+    [([10.0, 20.0], (0.0, 22.4)), ([-5.0, 20.0], (-8.0, 23.0)), ([-5.0, -20.0], (-22.4, 0.0))],
+)
+def test_the_value_axis_matches_matplotlib_margins_for_ordinary_values(values, limits):
+    """Room for the labels past each bar's end, none past zero: `axes.margins(x=0.12)`'s layout."""
+    assert _value_limits(values) == pytest.approx(limits)
+
+
+@pytest.mark.parametrize("text", ["Mount $\\x$", "$^$", "Cost $5 and $6"])
+def test_draws_dollar_signs_as_written_never_as_math(text):
+    """matplotlib would parse text between two "$" as mathtext, and fail on these."""
+    chart = BarChart(text, (Bar(text, 1.0, "#ffffff"),), footnote=text)
+
+    assert MatplotlibRenderer().render(chart, ImageFormat.PNG).startswith(b"\x89PNG")

@@ -8,7 +8,7 @@ to the reading; the API and the web app show them, and every consumer decides wh
 from datetime import datetime, timedelta
 
 from weather.collect.cities import distance_km
-from weather.models import City
+from weather.models import MAX_CLOCK_SKEW, City
 
 # Records on Earth: -89.2 °C (Vostok, 1983) and 56.7 °C (Death Valley, 1913).
 PLAUSIBLE_TEMPERATURE_C = (-90.0, 60.0)
@@ -18,15 +18,15 @@ PLAUSIBLE_WIND_SPEED_MPS = (0.0, 120.0)
 
 # Sources answer for the centre of a grid cell, a few kilometres off. Further, it is another place.
 MAX_LOCATION_DRIFT_KM = 50
-# Open-Meteo's "current" conditions are weather-model values for the 15-minute interval now
-# running, stamped with its start (`current.time`, "the moment at which the data is valid"):
-# 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere
-# (open-meteo.com/en/docs). So a current answer is under 15 minutes old. One valid 3 hours before
-# collection is not current: a cache or the source served an old answer. Models are themselves
-# re-run only every 1 to 6 hours (open-meteo.com/en/features), so 3 hours stays clear of that.
+# Open-Meteo's "current" conditions are weather-model values: 15-minutely model data in Central
+# Europe and North America, hourly data interpolated elsewhere; `current.time` is "the moment at
+# which the data is valid", and `interval` looks backwards: sums and averages are "the total from
+# the previous 15 minutes" (open-meteo.com/en/docs). Observed, not documented: `time` is the
+# latest 15-minute step at or before the request (asked at 01:59, it says 01:45). So a current
+# answer is under 15 minutes old. One valid 3 hours before collection is not current: a cache or
+# the source served an old answer. Models are themselves re-run only every 1 to 6 hours
+# (open-meteo.com/en/features), so 3 hours stays clear of that.
 MAX_READING_AGE = timedelta(hours=3)
-# A time well ahead of our clock is not "current" either; 30 minutes absorbs clock skew.
-MAX_CLOCK_SKEW = timedelta(minutes=30)
 
 
 def find_issues(  # noqa: PLR0913 - one argument per fact being checked

@@ -1,19 +1,35 @@
 """Collection runs: each one collects the current weather and records what happened."""
 
+import threading
+from collections.abc import Callable
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
-from weather.api.dependencies import Collector, Names, Repository, known_city_names
+from weather.api.bulkhead import QUEUE_SECONDS, OpenMeteoThreads, run_in
+from weather.api.dependencies import Collector, Names, Repository, credit_the_data
 from weather.api.parameters import OffsetQuery
 from weather.api.problems import DATABASE_UNAVAILABLE_RESPONSE, problem_response
 from weather.api.rate_limit import CollectionRunLimiter
 from weather.api.schemas import CollectionRun, CollectionRunPage, CollectionRunRequest
-from weather.errors import CollectionRunNotFoundError
-from weather.runs import execute_run
+from weather.collect.cities import city_names
+from weather.errors import CollectionRunNotFoundError, DatabaseUnavailableError, ServiceBusyError
+from weather.runs import (
+    SHUTDOWN_RETRY_SECONDS,
+    SHUTTING_DOWN,
+    RunsInFlight,
+    StoredRun,
+    execute_run,
+)
 
-router = APIRouter(prefix="/v1/collection-runs", tags=["Collection runs"])
+# Each run names the places it resolved: location data, credited like the weather.
+router = APIRouter(
+    prefix="/v1/collection-runs",
+    tags=["Collection runs"],
+    dependencies=[Depends(credit_the_data)],
+)
 
 
 @router.post(
@@ -35,11 +51,13 @@ router = APIRouter(prefix="/v1/collection-runs", tags=["Collection runs"])
         503: DATABASE_UNAVAILABLE_RESPONSE,
     },
 )
-def create_collection_run(
+async def create_collection_run(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
+    http_request: Request,
     response: Response,
     collector: Collector,
     repository: Repository,
     limiter: CollectionRunLimiter,
+    open_meteo_threads: OpenMeteoThreads,
     request: CollectionRunRequest | None = None,
 ) -> CollectionRun:
     """Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.
@@ -47,24 +65,61 @@ def create_collection_run(
     Answers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo
     outage, is part of the run's outcome (`status` and `failures`), not an error of this request.
     The request itself can still be refused: an invalid body (`422`), too many collections
-    (`429`), or a database that cannot be reached (`503`, checked before Open-Meteo is called).
+    (`429`), a database that cannot be reached (`503`, checked before Open-Meteo is called), or a
+    server too busy to start it within 5 s, or shutting down (`503`, with `Retry-After`). If the
+    database stops answering while it confirms the save, and still cannot say afterwards whether
+    the run was stored, the answer is a `503` with `Location` naming the run: `GET` it before
+    collecting again.
 
-    Collecting twice within the same 15-minute interval updates the readings instead of
-    duplicating them: Open-Meteo's current values are stamped with the interval's start.
+    Collecting twice within the same 15-minute step updates the readings instead of duplicating
+    them: Open-Meteo stamps its current values with the latest step at or before the request
+    (observed; its docs say only "the moment at which the data is valid"). A retried POST
+    collects again: it is not idempotent.
 
     Collections are limited per minute, across every caller
     (`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.
-    Past the limit the answer is `429`, with `Retry-After`. Only a request that reaches Open-Meteo
-    counts: one refused with `422` or `503` does not.
+    Past the limit the answer is `429`, with `Retry-After`, at once: the slot is taken before the
+    request waits for a thread. Only a request that reaches Open-Meteo counts: one refused with
+    `422`, or with `503` before collecting, gives its slot back.
+
+    A collection starts no call to Open-Meteo once `WEATHER_COLLECTION_TIME_LIMIT_SECONDS` are
+    spent; the cities not reached by then fail, saying so.
     """
-    run = execute_run(
-        collector,
-        repository,
-        request.cities if request else [],
-        before_collecting=limiter.acquire,
-    )
-    response.headers["Location"] = f"{router.prefix}/{run.id}"
-    return CollectionRun.from_domain(run, known_city_names(repository))
+    state = http_request.app.state
+    if state.runs_in_flight.closing:
+        raise ServiceBusyError(SHUTTING_DOWN, retry_after_seconds=SHUTDOWN_RETRY_SECONDS)
+    slot = limiter.acquire()
+    collecting = threading.Event()
+    try:
+        stored = await run_in(
+            open_meteo_threads,
+            partial(
+                _collect,
+                state.runs_in_flight,
+                partial(
+                    execute_run,
+                    collector,
+                    repository,
+                    request.cities if request else [],
+                    before_collecting=collecting.set,
+                    time_limit_seconds=state.collection_time_limit_seconds,
+                ),
+            ),
+            queue_seconds=QUEUE_SECONDS,
+        )
+    except DatabaseUnavailableError, ServiceBusyError:
+        if not collecting.is_set():
+            limiter.release(slot)  # refused before Open-Meteo was called
+        raise
+    response.headers["Location"] = f"{router.prefix}/{stored.run.id}"
+    # Named from what the run already knows: no second read that could fail once it is stored.
+    return CollectionRun.from_domain(stored.run, city_names(stored.known_cities))
+
+
+def _collect(runs: RunsInFlight, run: Callable[[], StoredRun]) -> StoredRun:
+    """The run, counted among those the server waits for before closing the database."""
+    with runs.tracking():
+        return run()
 
 
 @router.get(

@@ -7,7 +7,8 @@
   that its limits count and its log shows; a second 401 is the API's real answer.
 - A refresh token the server rotates (a new one in the token response) replaces the old one.
 - Every token request gets a log line, failed or not; token requests go to the authorization
-  server, so the API's rate limit and call budget do not count them.
+  server, so the API's rate limit and call budget do not count them. Made inside an `HttpClient`
+  call, a token request, and the wait for another thread's, end at that call's deadline.
 - Secrets (client secret, access and refresh tokens) never reach logs, error messages or reprs.
 """
 
@@ -22,7 +23,7 @@ from typing import Any
 from urllib.parse import quote_plus
 
 import requests
-from requests import PreparedRequest, Response
+from requests import PreparedRequest
 from requests.auth import AuthBase, HTTPBasicAuth
 
 from connector_sdk.errors import (
@@ -31,7 +32,14 @@ from connector_sdk.errors import (
     UpstreamRejectedError,
     UpstreamUnavailableError,
 )
-from connector_sdk.http import DEFAULT_CONNECT_TIMEOUT_SECONDS, TRANSIENT_STATUS_CODES, location
+from connector_sdk.http import (
+    DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    TRANSIENT_STATUS_CODES,
+    location,
+    parse_json,
+    read_body,
+)
+from connector_sdk.transport import time_left, watched_session
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +57,8 @@ class OAuth2Client:
     # As in `HttpClient`: the wait for the answer, and for the connection.
     timeout_seconds: float = 10
     connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS
+    # A token answer is a few hundred bytes; anything past this, decoded, is refused.
+    max_response_bytes: int = 64 * 1024
 
 
 class _OAuth2(AuthBase, ABC):
@@ -62,7 +72,9 @@ class _OAuth2(AuthBase, ABC):
         self._client = client
         self._expiry_skew_seconds = expiry_skew_seconds
         self._clock = clock
-        self._session = requests.Session()
+        # Its connections are known to the calling request's watchdog: a token endpoint that
+        # stalls is cut at that call's deadline too.
+        self._session = watched_session()
         self._token: str | None = None
         # When to get a new token; None: the server gave no lifetime, so it lasts until a 401.
         self._renew_at: float | None = None
@@ -95,10 +107,19 @@ class _OAuth2(AuthBase, ABC):
         """Hook for what a grant keeps from a successful token response."""
 
     def _valid_token(self, rejected: str | None = None) -> str:
-        with self._lock:
+        # Inside an `HttpClient` call, waiting for another thread's renewal is bounded by that
+        # call's deadline, like everything else it does.
+        left = time_left()
+        if not self._lock.acquire(timeout=-1 if left is None else max(0.0, left)):
+            raise UpstreamUnavailableError(
+                f"No access token from {location(self._client.token_url)} before the deadline"
+            )
+        try:
             if self._token is None or self._token == rejected or self._expiring():
                 self._token, self._renew_at = self._fetch_token()
             return self._token
+        finally:
+            self._lock.release()
 
     def _expiring(self) -> bool:
         return self._renew_at is not None and self._clock() >= self._renew_at
@@ -144,8 +165,16 @@ class _OAuth2(AuthBase, ABC):
                 data=form,
                 auth=auth,
                 headers={"Accept": "application/json"},
-                timeout=(client.connect_timeout_seconds, client.timeout_seconds),
+                timeout=_within_deadline(client.connect_timeout_seconds, client.timeout_seconds),
+                stream=True,
+                # A token endpoint has no reason to redirect, and a 307 would resend the form,
+                # client secret included, wherever it pointed.
+                allow_redirects=False,
             )
+            # Read through the same capped loop as `HttpClient`: a small gzip must not decode to
+            # gigabytes here either, and the calling request's deadline holds between chunks.
+            with response:
+                content = read_body(response, client.max_response_bytes, where, _check_deadline)
         except requests.RequestException as error:
             # The exception's text is left out: only its kind, never anything from the request.
             raise UpstreamUnavailableError(
@@ -154,16 +183,18 @@ class _OAuth2(AuthBase, ABC):
             ) from None
 
         status = response.status_code
+        if 300 <= status < 400:  # noqa: PLR2004
+            raise UpstreamRejectedError(f"{where} answered {status}: a redirect, not followed")
         if status >= 500 or status in TRANSIENT_STATUS_CODES:  # noqa: PLR2004
             raise UpstreamUnavailableError(f"{where} answered {status}", status=status)
         if not response.ok:
             # Only the RFC's error code: the body or its description could echo a credential.
             raise UpstreamRejectedError(
-                f"{where} answered {status}: {_error_code(response)}", status=status
+                f"{where} answered {status}: {_error_code(content)}", status=status
             )
         try:
-            body = response.json()
-        except requests.JSONDecodeError:
+            body = parse_json(content)
+        except ValueError:
             raise InvalidResponseError(f"{where} did not answer with JSON", status=status) from None
         if not isinstance(body, dict):
             raise InvalidResponseError(f"{where} answered without an access_token", status=status)
@@ -235,10 +266,10 @@ class RefreshTokenAuth(_OAuth2):
                 self._on_refresh_token(rotated)
 
 
-def _error_code(response: Response) -> str:
+def _error_code(content: bytes) -> str:
     try:
-        body = response.json()
-    except requests.JSONDecodeError:
+        body = parse_json(content)
+    except ValueError:
         return "no error code"
     code = body.get("error") if isinstance(body, dict) else None
     return code if isinstance(code, str) and code.isidentifier() else "no error code"
@@ -269,3 +300,19 @@ def _token_type(value: Any) -> str:
 
 def _ms_since(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
+
+
+def _within_deadline(connect: float, read: float) -> tuple[float, float]:
+    """The token request's timeouts, cut to the calling request's deadline when there is one."""
+    left = time_left()
+    if left is None:
+        return connect, read
+    left = max(0.001, left)
+    return min(connect, left), min(read, left)
+
+
+def _check_deadline() -> None:
+    """Between chunks of a token answer: past the calling request's deadline, stop."""
+    left = time_left()
+    if left is not None and left <= 0:
+        raise UpstreamUnavailableError("No access token before the deadline")

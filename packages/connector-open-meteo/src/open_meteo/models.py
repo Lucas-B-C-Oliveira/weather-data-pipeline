@@ -27,9 +27,11 @@ class CurrentConditions:
     requested: Coordinates
     # Open-Meteo answers for the centre of its model's grid cell, a few kilometres away.
     answered: Coordinates
-    # The UTC instant the values are valid for: Open-Meteo's `current.time`, the start of the
-    # 15-minute step the request fell in (12:00 for a request at 12:07). A model's valid time, not
-    # an observation's; the name is kept because projects already map it.
+    # The UTC instant the values are valid for, Open-Meteo's `current.time`: "time specifies the
+    # moment at which the data is valid", and its 15-minute `interval` looks back from it
+    # (open-meteo.com/en/docs). Observed, not documented: it is the latest 15-minute step at or
+    # before the request (a request at 01:59:54 UTC on 2026-12-23 answered 01:45:00). A model's
+    # valid time, not an observation's; the name is kept because projects already map it.
     observed_at: datetime
     temperature_c: float
     relative_humidity_percent: float
@@ -50,3 +52,5 @@ class Place:
     # What kind of place, as GeoNames codes it (geonames.org/export/codes.html): PPL a populated
     # place, PPLA the seat of a state or province, PRK a park, AIRP an airport...
     feature_code: str | None = None
+    # Its number of inhabitants, as GeoNames records it; None when Open-Meteo does not give one.
+    population: int | None = None

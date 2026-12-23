@@ -151,6 +151,7 @@ version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "requests" },
+    { name = "urllib3" },
 ]
 
 [package.dev-dependencies]
@@ -163,7 +164,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "requests", specifier = "==2.34.2" }]
+requires-dist = [
+    { name = "requests", specifier = "==2.34.2" },
+    { name = "urllib3", specifier = "==2.8.1" },
+]
 
 [package.metadata.requires-dev]
 dev = [

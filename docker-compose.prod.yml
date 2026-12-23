@@ -16,9 +16,10 @@ services:
     build:
       target: runtime
     restart: unless-stopped
-    # uvicorn lets running requests (a collection) finish for up to 25 s on SIGTERM (see the API's
-    # Dockerfile); Compose's default 10 s would kill it first.
-    stop_grace_period: 30s
+    # uvicorn lets running requests (a collection) finish for up to 35 s on SIGTERM, then the app
+    # waits up to 20 s more for a run still inside (see the API's Dockerfile): 55 s, plus margin.
+    # Compose's default 10 s would kill it first.
+    stop_grace_period: 60s
   web:
     build:
       target: runtime

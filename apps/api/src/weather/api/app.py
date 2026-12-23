@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
+from anyio import to_thread
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -16,6 +17,7 @@ from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp
 
+from weather.api.bulkhead import QUEUE_SECONDS, install_bulkheads
 from weather.api.http_semantics import HttpSemanticsMiddleware
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.rate_limit import SlidingWindowLimiter
@@ -29,9 +31,37 @@ from weather.collect.adapters.open_meteo import (
 )
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
-from weather.storage.repository import PostgresWeatherRepository, open_pool
+from weather.runs import RunsInFlight
+from weather.storage.repository import (
+    CONNECTION_WAIT_SECONDS,
+    TRANSACTION_DEADLINE_SECONDS,
+    PostgresWeatherRepository,
+    open_pool,
+)
 
 OPENAPI_PATH = "/openapi.json"
+# uvicorn's graceful shutdown: how long it lets running requests finish on SIGTERM. Must match
+# `--timeout-graceful-shutdown` in the API's Dockerfile (a test checks both).
+UVICORN_GRACEFUL_SECONDS = 35
+
+
+def run_budget_seconds(settings: Settings) -> float:
+    """The longest a collection can take from its request to its answer: waiting for a thread,
+    the first database read, calling Open-Meteo (the time limit, plus the last call's deadline),
+    and the save. Each database step has one deadline, a connection's wait plus a transaction's,
+    that covers its retries on dead connections and, for the save, the look-up after a lost
+    COMMIT (`_Step` in `weather.storage.repository`). With the defaults, 5 + 15 + 20 + 15 = 55 s,
+    plus any DNS resolution, which no deadline covers (see connector_sdk.transport)."""
+    database_step = CONNECTION_WAIT_SECONDS + TRANSACTION_DEADLINE_SECONDS
+    open_meteo = settings.collection_time_limit_seconds + settings.open_meteo_deadline_seconds
+    return QUEUE_SECONDS + database_step + open_meteo + database_step
+
+
+def run_drain_seconds(settings: Settings) -> float:
+    """How long the lifespan waits for runs still inside after uvicorn's own wait: what the run
+    budget leaves beyond it (20 s with the defaults)."""
+    return max(0.0, run_budget_seconds(settings) - UVICORN_GRACEFUL_SECONDS)
+
 
 DESCRIPTION = """
 Collects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it
@@ -55,8 +85,9 @@ as JSON, as the exercise's `weather_data.csv` and as charts.
   return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.
 - **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
   (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`. A `503`
-  means the database cannot be reached, or Open-Meteo's call quota is spent (with `Retry-After`
-  when known); a `502`, that Open-Meteo failed.
+  means the database cannot be reached, Open-Meteo's call quota is spent (with `Retry-After` when
+  known), or the server is busy or shutting down (with `Retry-After`); a `502`, that Open-Meteo
+  failed.
 - **City names.** `display_name` names a city the same way in every answer, the CSV and the
   charts: its name alone when that identifies it, otherwise with its region and country.
 - **No authentication**, by design for this exercise.
@@ -105,11 +136,16 @@ class WeatherApi(FastAPI):
     middleware layer" (starlette.dev/middleware): what `add_middleware` adds never sees that answer.
     `outermost` goes around it, as Starlette's docs recommend for CORS ("wrap the entire Starlette
     application with CORSMiddleware", starlette.dev/middleware/#corsmiddleware), so every answer,
-    the `500` included, gets CORS and the security headers.
+    the `500` included, gets CORS and the security headers; the one exception is the early `413`
+    for a declared body over the limit, which the security headers' layer sends itself, outside
+    CORS.
     """
 
     outermost: Sequence[Middleware] = ()
 
+    # Overrides a method of Starlette's (and FastAPI's) that their docs do not describe: a change
+    # there would break this silently, so `test_a_500_carries_the_security_headers_and_cors`
+    # guards it.
     def build_middleware_stack(self) -> ASGIApp:
         app = super().build_middleware_stack()
         for cls, args, kwargs in reversed(self.outermost):
@@ -138,6 +174,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 known_cities=repository.known_cities,
             )
             yield
+            # uvicorn has already waited for the requests in flight (its graceful shutdown);
+            # a collection still running would find the database closed under it: start no
+            # more, and wait for those inside.
+            await to_thread.run_sync(
+                app.state.runs_in_flight.close_and_wait, run_drain_seconds(settings)
+            )
 
     app = WeatherApi(
         title="Weather API",
@@ -163,6 +205,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.location_search_limiter = SlidingWindowLimiter(
         settings.location_searches_per_minute, window_seconds=60, what="place searches"
     )
+    install_bulkheads(app.state)
+    app.state.runs_in_flight = RunsInFlight()
+    app.state.collection_time_limit_seconds = settings.collection_time_limit_seconds
     install_problem_handlers(app)
     app.add_middleware(HttpSemanticsMiddleware)
     reference_page = _reference_page(app.title)

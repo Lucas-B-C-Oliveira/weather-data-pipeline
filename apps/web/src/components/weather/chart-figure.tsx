@@ -12,6 +12,9 @@ import { cn } from "@/lib/utils";
  * The API draws it for a dark or a light page. Both versions are in the markup and CSS shows the
  * one of the current theme; the hidden one is lazy, so the browser does not fetch it.
  */
+/** The API's default number of bars (apps/api/src/weather/api/routes/weather.py, CHART_BARS). */
+const CHART_BARS = 50;
+
 export function ChartFigure({
   ranking,
   readings,
@@ -22,6 +25,8 @@ export function ChartFigure({
   units: Units;
 }) {
   const metric = METRICS[ranking.sort];
+  // The API draws the first 50 cities of the ranking unless asked for more (CHART_BARS).
+  const bars = Math.min(readings.length, CHART_BARS);
   const chartUrl = (format: "png" | "svg", theme: Theme) =>
     `/charts/${ranking.sort}.${format}?${new URLSearchParams({
       order: ranking.order,
@@ -61,9 +66,9 @@ export function ChartFigure({
           <img
             key={theme}
             src={chartUrl("svg", theme)}
-            alt={`Bar chart of ${metric.label.toLowerCase()} for ${readings.length} cities`}
+            alt={`Bar chart of ${metric.label.toLowerCase()} for ${bars} cities`}
             width={1200}
-            height={Math.round((1.4 + 0.42 * readings.length) * 150)}
+            height={Math.round((1.4 + 0.42 * bars) * 150)}
             loading={theme === "light" ? "lazy" : undefined}
             className={cn(
               "h-auto w-full min-w-[36rem]",

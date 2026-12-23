@@ -165,3 +165,19 @@ class TestCityNames:
         names = city_names().including([PARIS_TEXAS])
 
         assert names(PARIS) == "Paris (Île-de-France Region, France)"
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "km"),
+    [
+        # Antipodes: rounding puts the haversine term at 1.0000000000000002.
+        ((86.9738, 33.5461), (-86.9738, -146.4539), 20015),
+        # The same point written past the poles: the term rounds to -1.1e-16.
+        ((35.6895, 139.6917), (144.3105, 319.6917), 0),
+    ],
+)
+def test_distance_never_fails_on_rounding_at_the_ends_of_its_range(a, b, km):
+    here = City("a", "A", *a)
+    there = City("b", "B", *b)
+
+    assert distance_km(here, there) == pytest.approx(km, abs=1)

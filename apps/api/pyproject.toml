@@ -12,7 +12,9 @@ dependencies = [
     "fastapi==0.168.4",
     "file-naming==1.0.0",
     "pandas==3.1.2",
-    "psycopg[binary,pool]==3.3.10",
+    # The C implementation: the `production` group builds it against the system libpq (the
+    # runtime image); `dev` uses the self-contained binary wheel.
+    "psycopg[pool]==3.3.10",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
     "python-dotenv==1.2.4",
@@ -34,11 +36,18 @@ file-naming = { path = "../../packages/file-naming", editable = true }
 [dependency-groups]
 dev = [
     "httpx2==2.18.1",
+    "psycopg[binary]==3.3.10",
     "mypy==2.5.0",
     "pandas-stubs==3.1.2.261202",
     "pytest==9.2.0",
+    "pytest-timeout==2.4.0",
     "responses==0.26.3",
     "ruff==0.17.8",
+]
+# "Local installation [...] is the preferred way to install Psycopg for a production site"
+# (psycopg.org/psycopg3/docs/basic/install.html): built in the image, linked to its libpq.
+production = [
+    "psycopg[c]==3.3.10",
 ]
 
 [build-system]
@@ -68,4 +77,10 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers"
+# A test that hangs (a regression waiting forever on a socket, say) fails the run in 60 s instead
+# of stalling CI: the slowest test takes about 10 s. The thread method, "the surest and most
+# portable", also ends a wait inside C code, and prints every thread's stack
+# (pypi.org/project/pytest-timeout/2.4.0; 2.5.0 is yanked).
+timeout = 60
+timeout_method = "thread"
 markers = ["database: needs PostgreSQL; set TEST_DATABASE_URL to run"]

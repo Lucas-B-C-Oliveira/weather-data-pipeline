@@ -5,12 +5,14 @@ TEST_DATABASE_URL=postgresql://weather@localhost:5440/weather_test uv run pytest
 
 import os
 import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import timedelta
 from uuid import uuid7
 
+import psycopg
 import pytest
 from psycopg import connect, sql
 from psycopg.types.json import Jsonb
@@ -25,9 +27,10 @@ from tests.conftest import (
     TOKYO,
     reading,
 )
-from weather.collect.cities import DEFAULT_CITIES
+from weather.collect.cities import DEFAULT_CITIES, storable
 from weather.errors import DatabaseUnavailableError
 from weather.models import City, CityFailure, CityResolution, CollectionRun
+from weather.storage import repository as repository_module
 from weather.storage.cli import main as db_command
 from weather.storage.migrate import downgrade_database, upgrade_database
 from weather.storage.repository import (
@@ -180,7 +183,7 @@ def test_latest_readings_come_from_the_primary_key_read_backwards(repository):
         connection.execute("ANALYZE")
         ((plan,),) = connection.execute(
             sql.SQL("EXPLAIN (FORMAT JSON) ") + sql.SQL(_SELECT_LATEST_READINGS),
-            {"names": [], "ids": []},
+            {"names": [], "ids": [], "not_after": OBSERVED_AT},
         ).fetchall()
         extra_index = connection.execute(
             "SELECT 1 FROM pg_indexes WHERE indexname = 'weather_readings_latest_idx'"
@@ -412,3 +415,195 @@ def test_migrations_take_a_url_whose_password_has_a_percent_sign(repository):
     upgrade_database(with_password)
 
     repository.ping()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_the_database_refuses_a_value_that_is_not_a_number(repository, value):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repository.save_run(make_run(), [reading(TOKYO, value, 60, 3)])
+
+    assert repository.latest_readings() == []
+
+
+def test_migration_0008_deletes_readings_that_are_not_numbers(repository):
+    assert DATABASE_URL
+    repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3)])
+    downgrade_database(DATABASE_URL, "0007")
+    with connect(DATABASE_URL) as connection:
+        connection.execute(
+            "INSERT INTO weather_readings (city_id, observed_at, temperature_c, humidity_percent,"
+            " wind_speed_mps, run_id) SELECT city_id, observed_at - interval '1 hour', 'NaN', 60,"
+            " 3, run_id FROM weather_readings"
+        )
+
+    upgrade_database(DATABASE_URL)
+
+    assert [r.temperature_c for r in repository.list_readings(limit=10, offset=0).items] == [15]
+
+
+def test_migration_0009_keeps_the_flag_only_for_a_city_asked_by_its_own_name(repository):
+    """A run for "Spring" collected Springs and flagged it: "Springs" alone was never asked."""
+    assert DATABASE_URL
+    downgrade_database(DATABASE_URL, "0008")
+    springs = ("geonames:1018725", "Springs")
+    sao_paulo = ("geonames:3448439", "São Paulo")
+    with connect(DATABASE_URL) as connection:
+        for city_id, name in (springs, sao_paulo, (TOKYO.id, TOKYO.name)):
+            connection.execute(
+                "INSERT INTO cities (id, name, latitude, longitude, resolves_by_name)"
+                " VALUES (%s, %s, 0, 0, true)",
+                (city_id, name),
+            )
+        connection.execute(
+            "INSERT INTO cities (id, name, latitude, longitude, resolves_by_name)"
+            " VALUES ('legacy:nice', 'Nice', 0, 0, true)"
+        )
+        resolutions = [
+            {"query": "Spring", "city": {"id": springs[0]}, "alternatives": []},
+            {"query": "sao paulo", "city": {"id": sao_paulo[0]}, "alternatives": []},
+        ]
+        connection.execute(
+            "INSERT INTO collection_runs VALUES (%s, '{}', 2, '[]', %s, %s, %s)",
+            (uuid7(), OBSERVED_AT, OBSERVED_AT, Jsonb(resolutions)),
+        )
+
+    upgrade_database(DATABASE_URL)
+
+    assert {city.id: city.resolves_by_name for city in repository.known_cities()} == {
+        springs[0]: False,
+        sao_paulo[0]: True,  # its own name, accents aside
+        TOKYO.id: True,  # predefined
+        "legacy:nice": True,
+    }
+
+
+def test_a_statement_past_its_time_limit_is_cancelled_and_reported_as_unavailable(monkeypatch):
+    """`statement_timeout`, set on every connection: the server cancels a runaway query."""
+    assert DATABASE_URL
+    monkeypatch.setattr(repository_module, "STATEMENT_TIMEOUT_MS", 200)
+    with create_pool(DATABASE_URL) as pool:
+        repository = PostgresWeatherRepository(pool)
+
+        with pytest.raises(DatabaseUnavailableError, match="statement timeout"):
+            repository._read(lambda c: c.execute("SELECT pg_sleep(2)"))
+        settings = repository._read(
+            lambda c: c.execute("SELECT current_setting('lock_timeout') AS lock").fetchone()
+        )
+
+    assert settings == {"lock": "2s"}
+
+
+def test_connections_find_a_vanished_server_through_tcp():
+    kwargs = create_pool("postgresql://unused").kwargs
+
+    assert (kwargs["keepalives"], kwargs["keepalives_idle"], kwargs["keepalives_count"]) == (
+        1,
+        10,
+        3,
+    )
+    assert kwargs["tcp_user_timeout"] == 10_000
+
+
+def test_migrations_take_a_postgres_scheme_url_as_the_api_does(repository):
+    """libpq accepts `postgres://` as well as `postgresql://`; so must the migrations."""
+    assert DATABASE_URL
+    short_scheme = DATABASE_URL.replace("postgresql://", "postgres://", 1)
+
+    downgrade_database(short_scheme, "0007")
+    upgrade_database(short_scheme)
+
+    repository.ping()
+
+
+def test_stores_a_failure_reason_made_storable_from_text_postgres_refuses(repository):
+    """NUL and a lone surrogate: PostgreSQL refuses both; `storable` leaves neither."""
+    run = make_run([CityFailure("Lisbon", storable("upstream said \x00 and \ud800"))])
+
+    repository.save_run(run, [])
+
+    stored = repository.get_run(run.id)
+    assert stored is not None
+    assert stored.failures[0].reason == "upstream said \ufffd and \ufffd"
+
+
+def test_the_server_ends_a_transaction_left_idle_and_frees_its_locks(monkeypatch):
+    """A client cut off mid-transaction leaves its locks with the server: 15 s, not 2 hours."""
+    assert DATABASE_URL
+    monkeypatch.setattr(repository_module, "IDLE_IN_TRANSACTION_TIMEOUT_MS", 300)
+    with create_pool(DATABASE_URL) as pool, pool.connection() as abandoned:
+        abandoned.execute("SELECT pg_advisory_xact_lock(42)")  # then never heard from again
+        time.sleep(1)
+
+        with connect(DATABASE_URL) as other:
+            (free,) = other.execute("SELECT pg_try_advisory_xact_lock(42)").fetchone()
+        assert free is True
+        with pytest.raises(psycopg.errors.IdleInTransactionSessionTimeout):
+            abandoned.execute("SELECT 1")
+
+
+def test_the_server_watches_for_a_vanished_client_as_the_client_does():
+    assert DATABASE_URL
+    with create_pool(DATABASE_URL) as pool, pool.connection() as connection:
+        settings = {
+            name: connection.execute(f"SHOW {name}").fetchone()[name]  # type: ignore[index]
+            for name in (
+                "idle_in_transaction_session_timeout",
+                "tcp_keepalives_idle",
+                "tcp_keepalives_interval",
+                "tcp_keepalives_count",
+                "tcp_user_timeout",
+            )
+        }
+
+    assert settings == {
+        "idle_in_transaction_session_timeout": "15s",
+        "tcp_keepalives_idle": "10",
+        "tcp_keepalives_interval": "5",
+        "tcp_keepalives_count": "3",
+        "tcp_user_timeout": "10000",
+    }
+
+
+def test_moving_a_legacy_city_waits_for_a_run_storing_it_meanwhile(repository):
+    """Run B (its geocoder down) stores a reading under the legacy id while run A moves that
+    city to its GeoNames id. A waits for B, then moves B's reading too: nothing fails, nothing
+    is left behind under the legacy id."""
+    assert DATABASE_URL
+    legacy = City("legacy:lisbon", "Lisbon", 38.7, -9.1, "PT")
+    earlier = OBSERVED_AT - timedelta(hours=2)
+    repository.save_run(make_run(), [reading(legacy, 14, 70, 3, earlier)])
+    run_b = make_run()
+    with connect(DATABASE_URL) as b:  # run B, mid-transaction, as `save_run` writes
+        b.execute(
+            repository_module._INSERT_RUN,
+            {
+                "id": run_b.id,
+                "requested_cities": [],
+                "readings_collected": 1,
+                "failures": Jsonb([]),
+                "resolutions": Jsonb([]),
+                "started_at": run_b.started_at,
+                "finished_at": run_b.finished_at,
+            },
+        )
+        b.execute(repository_module._UPSERT_CITY, {**asdict(legacy)})
+        b_reading = reading(legacy, 16, 70, 3, OBSERVED_AT - timedelta(hours=1))
+        b.execute(
+            repository_module._UPSERT_READING,
+            repository_module._reading_params(b_reading, run_b.id),
+        )
+        with ThreadPoolExecutor(1) as pool:
+            run_a = pool.submit(
+                repository.save_run,
+                make_run(),
+                [reading(LISBON, 15, 70, 3)],
+                {LISBON.id: legacy.id},
+            )
+            time.sleep(0.5)  # A is waiting for B's lock on the legacy city
+            assert not run_a.done()
+            b.commit()
+            run_a.result(timeout=5)
+
+    assert repository.known_cities() == [LISBON]
+    history = repository.list_readings(city_ids=[LISBON.id], limit=10, offset=0)
+    assert [r.temperature_c for r in history.items] == [15, 16, 14]

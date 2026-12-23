@@ -2,13 +2,15 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from uuid import UUID
 
 from connector_sdk import ConnectorError, UpstreamUnavailableError
 
-from weather.collect.cities import US_STATES
+from weather.collect.cities import US_STATES, normalize
 from weather.errors import DatabaseUnavailableError
 from weather.models import City, CityFailure, Collection, CollectionRun, Page, WeatherReading
+from weather.storage.repository import END_OF_TIME
 
 
 class InMemoryRepository:
@@ -59,12 +61,17 @@ class InMemoryRepository:
         return Page(runs[offset : offset + limit], len(runs))
 
     def latest_readings(
-        self, cities: Sequence[str] = (), city_ids: Sequence[str] = ()
+        self,
+        cities: Sequence[str] = (),
+        city_ids: Sequence[str] = (),
+        *,
+        not_after: datetime = END_OF_TIME,
     ) -> list[WeatherReading]:
         self._reachable()
         latest: dict[str, WeatherReading] = {}
         for reading in sorted(self.readings.values(), key=lambda r: r.observed_at):
-            latest[reading.city.id] = reading
+            if reading.observed_at <= not_after:
+                latest[reading.city.id] = reading
         return [r for _, r in sorted(latest.items()) if _matches(r.city, cities, city_ids)]
 
     def list_readings(
@@ -116,8 +123,9 @@ class FakeProvider:
 
 
 class FakeGeocoder:
-    """Open-Meteo's geocoding, as far as the collector relies on it: a name, a region or country
-    that must match exactly (a US state code reads as the state), and a country code."""
+    """Open-Meteo's geocoding, as far as the collector relies on it: a name (two characters match
+    an exact name, three or more a name starting with them, case and accents aside), a region or
+    country that must match exactly (a US state code reads as the state), and a country code."""
 
     def __init__(self, *places: City, down: bool = False) -> None:
         self._places = places
@@ -144,10 +152,18 @@ class FakeGeocoder:
         return [
             place
             for place in self._places
-            if place.name.casefold() == name.casefold()
+            if _name_matches(name, place)
             and (country_code is None or place.country_code == country_code)
             and (qualifier is None or _fits(qualifier, place))
         ][:limit]
+
+
+def _name_matches(name: str, place: City) -> bool:
+    """ "Two characters match an exact name. Three or more use normalized prefix matching"
+    (open-meteo.com/en/docs/geocoding-api)."""
+    if len(name.strip()) < 3:
+        return normalize(place.name) == normalize(name)
+    return normalize(place.name).startswith(normalize(name))
 
 
 def _fits(qualifier: str, place: City) -> bool:

@@ -161,7 +161,6 @@ source = { editable = "." }
 dependencies = [
     { name = "connector-sdk" },
     { name = "pydantic" },
-    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -176,7 +175,6 @@ dev = [
 requires-dist = [
     { name = "connector-sdk", editable = "../connector-sdk" },
     { name = "pydantic", specifier = "==2.14.4" },
-    { name = "requests", specifier = "==2.34.2" },
 ]
 
 [package.metadata.requires-dev]
@@ -193,10 +191,14 @@ version = "1.0.0"
 source = { editable = "../connector-sdk" }
 dependencies = [
     { name = "requests" },
+    { name = "urllib3" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "requests", specifier = "==2.34.2" }]
+requires-dist = [
+    { name = "requests", specifier = "==2.34.2" },
+    { name = "urllib3", specifier = "==2.8.1" },
+]
 
 [package.metadata.requires-dev]
 dev = [

@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 // Validates every environment variable when the app builds; src/instrumentation.ts does it again
 // when the server starts (see src/env.ts).
@@ -37,6 +38,10 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // The monorepo's root, set rather than detected: the standalone server must land at
+  // `.next/standalone/apps/web/server.js`, where the Dockerfile runs it (node_modules/next/dist/
+  // docs/app/api-reference/config/next-config-js/output.md, "Caveats").
+  outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   // T3 Env with standalone output must be transpiled, or the server bundle misses it
   // (env.t3.gg/docs/nextjs).
   transpilePackages: ["@t3-oss/env-nextjs", "@t3-oss/env-core"],
@@ -48,6 +53,7 @@ const nextConfig: NextConfig = {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
   turbopack: {
+    root: path.join(import.meta.dirname, "../.."),
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

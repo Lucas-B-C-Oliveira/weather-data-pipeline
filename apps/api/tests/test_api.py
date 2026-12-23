@@ -346,6 +346,20 @@ class TestNamesakes:
         assert resolution["city"]["region"] == "Missouri"
         assert [a["region"] for a in resolution["alternatives"]] == ["Illinois"]
 
+    def test_a_place_found_by_a_prefix_says_so_and_is_never_named_bare(self, client):
+        """Open-Meteo matches "Spri" by prefix; the place is Springfield, not a "Spri"."""
+        prefix = client.post("/v1/collection-runs", json={"cities": ["Spri"]}).json()
+        searched = client.get("/v1/locations", params={"name": "Spri"}).json()
+
+        (resolution,) = prefix["resolutions"]
+        assert resolution["name_matches_query"] is False
+        assert resolution["city"]["display_name"] == "Springfield (Missouri, United States)"
+        assert searched[0]["display_name"] == "Springfield (Missouri, United States)"
+        # Once "springfield" itself found it, its name alone does.
+        exact = client.post("/v1/collection-runs", json={"cities": ["springfield"]}).json()
+        assert exact["resolutions"][0]["name_matches_query"] is True
+        assert exact["resolutions"][0]["city"]["display_name"] == "Springfield"
+
     def test_a_qualifier_collects_the_other_namesake(self, client):
         for qualified in ("Springfield, Illinois", "Springfield, IL"):
             run = client.post("/v1/collection-runs", json={"cities": [qualified]}).json()
@@ -633,10 +647,22 @@ def test_dependencies_that_do_no_io_skip_the_thread_pool():
 @pytest.mark.usefixtures("collected")
 @pytest.mark.parametrize(
     "path",
-    ["/v1/weather", "/v1/weather.csv", "/v1/weather/charts/temperature.svg", "/v1/readings"],
+    [
+        "/v1/weather",
+        "/v1/weather.csv",
+        "/v1/weather/charts/temperature.svg",
+        "/v1/readings",
+        "/v1/locations?name=Lisbon",
+        "/v1/cities",
+        "/v1/predefined-cities",
+        "/v1/collection-runs",
+        "HEAD /v1/locations?name=Lisbon",
+        "POST /v1/collection-runs",
+    ],
 )
 def test_every_answer_carrying_the_data_credits_it_and_links_its_licence(client, path):
-    response = client.get(path)
+    method, _, url = path.rpartition(" ")
+    response = client.request(method or "GET", url)
 
     link = response.headers["link"]
     assert '<https://creativecommons.org/licenses/by/4.0/>; rel="license"' in link
@@ -659,3 +685,80 @@ def test_the_reference_credits_the_data():
 
     assert DATA_CREDIT in description
     assert "{credit}" not in description
+
+
+@pytest.mark.parametrize(
+    "text", ["ab\x00cd", "Lis\nbon", "Tab\tby", "ab\x7fcd", "Lisbon\n", "\tParis"]
+)
+def test_a_control_character_in_a_name_is_refused_before_anything_is_done(
+    client, geocoder, repository, text
+):
+    run = client.post("/v1/collection-runs", json={"cities": [text]})
+    search = client.get("/v1/locations", params={"name": text})
+    weather = client.get("/v1/weather", params={"city": text})
+    readings = client.get("/v1/readings", params={"city_id": text})
+
+    for response in (run, search, weather, readings):
+        assert_problem(response, 422)
+    assert geocoder.searches == 0
+    assert repository.runs == {}
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        ("/v1/readings", {"offset": 2**63}),
+        ("/v1/collection-runs", {"offset": 2**63}),
+        ("/v1/weather", {"max_age_minutes": 1_500_000_000}),
+        ("/v1/weather.csv", {"max_age_minutes": 1_500_000_000}),
+        ("/v1/weather/charts/temperature.png", {"max_age_minutes": 1_500_000_000}),
+    ],
+)
+def test_a_number_past_what_the_api_can_use_is_refused(client, path, params):
+    """Not a 500 from the database (OFFSET is a bigint) or from Python (timedelta overflows)."""
+    assert_problem(client.get(path, params=params), 422)
+
+
+def test_a_reading_stamped_in_the_far_future_never_hides_the_current_one(client, repository):
+    """A source's bad clock stamped one reading in 2100. It is kept and flagged, as any doubtful
+    value is, but the correct reading after it is the one served as the latest."""
+    far_future = replace(
+        reading(TOKYO, 40, 10, 9, observed_at=OBSERVED_AT.replace(year=2100)),
+        issues=("Valid at 2100-12-22 12:00 UTC: in the future",),
+    )
+    run = CollectionRun(uuid7(), ["Tokyo"], 1, [], OBSERVED_AT, OBSERVED_AT)
+    repository.save_run(run, [far_future])
+    repository.save_run(run, [reading(TOKYO, 15, 60, 3)])
+
+    (latest,) = client.get("/v1/weather").json()
+    history = client.get("/v1/readings", params={"city": "Tokyo"}).json()["items"]
+
+    assert latest["temperature_celsius"] == 15
+    assert history[0]["temperature_celsius"] == 40
+    assert history[0]["quality"]["status"] == "suspect"
+    assert history[0]["freshness"]["status"] == "stale"
+
+
+def test_a_lone_surrogate_in_a_name_is_refused(client, geocoder):
+    # Escaped in the JSON, as a client would send it: Python cannot encode it in UTF-8 itself.
+    body = b'{"cities": ["Lis\\ud800bon"]}'
+    response = client.post(
+        "/v1/collection-runs", content=body, headers={"Content-Type": "application/json"}
+    )
+
+    assert_problem(response, 422)
+    assert geocoder.searches == 0
+
+
+def test_a_search_lists_first_what_a_run_would_collect_whatever_the_limit(repository):
+    """ "Spring": Open-Meteo lists Springs (South Africa) first, a run collects Spring (Texas)."""
+    from tests.test_collector import SPRING_TX, SPRINGS_ZA  # noqa: PLC0415 - live-shaped places
+
+    geocoder = FakeGeocoder(SPRINGS_ZA, SPRING_TX)
+    app = create_app()
+    app.dependency_overrides[get_repository] = lambda: repository
+    app.dependency_overrides[get_geocoder] = lambda: geocoder
+
+    (only,) = TestClient(app).get("/v1/locations", params={"name": "Spring", "limit": 1}).json()
+
+    assert only["id"] == SPRING_TX.id

@@ -1,5 +1,6 @@
 """The repository speaks the project's errors: nothing above it depends on the database driver."""
 
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import uuid7
@@ -15,7 +16,7 @@ from weather.errors import DatabaseUnavailableError
 from weather.models import CollectionRun
 from weather.storage import cli as storage_cli
 from weather.storage import repository as repository_module
-from weather.storage.repository import PostgresWeatherRepository, open_pool
+from weather.storage.repository import MAX_CONNECTIONS, PostgresWeatherRepository, open_pool
 
 
 class FailingPool:
@@ -26,7 +27,7 @@ class FailingPool:
         self._on_query = on_query
 
     @contextmanager
-    def connection(self):
+    def connection(self, timeout: float | None = None):
         if self._on_connect:
             raise self._on_connect
         yield FailingConnection(self._on_query)
@@ -49,6 +50,13 @@ class FailingConnection:
         yield self
 
     executemany = execute
+
+    def commit(self) -> None:
+        pass
+
+    def rollback(self) -> None:
+        if self.broken:
+            raise OperationalError("the connection is lost")
 
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
@@ -114,3 +122,76 @@ def test_the_database_commands_fail_in_one_line(monkeypatch, caplog):
 
     assert storage_cli.main(["setup"]) == 1
     assert "Could not connect to the database" in caplog.text
+
+
+class SlowDeadPool:
+    """Every connection takes the whole wait it is allowed to arrive, then is found dead (or,
+    with `lose_commit`, dies at COMMIT): the worst a restarting database can do to a step."""
+
+    def __init__(self, *, lose_commit: bool = False) -> None:
+        self.lose_commit = lose_commit
+        self.checkouts = 0
+
+    @contextmanager
+    def connection(self, timeout: float):
+        self.checkouts += 1
+        time.sleep(timeout)
+        yield DeadConnection(self.lose_commit)
+
+
+class DeadConnection(FailingConnection):
+    def __init__(self, lose_commit: bool) -> None:
+        super().__init__(None if lose_commit else OperationalError("server closed the connection"))
+        self.lose_commit = lose_commit
+        self.broken = not lose_commit
+
+    def execute(self, *args, **kwargs):
+        if self._error:
+            raise self._error
+        return self
+
+    def executemany(self, *args, **kwargs):
+        return self.execute()
+
+    def fetchone(self):
+        # Any row asked for: a transaction id, or the status of one still committing.
+        return {"xid": "1", "status": "in progress"}
+
+    def fileno(self) -> int:
+        return -1
+
+    def commit(self) -> None:
+        if self.lose_commit:
+            self.broken = True
+            raise OperationalError("consuming input failed: server closed the connection")
+
+
+@pytest.fixture
+def short_steps(monkeypatch):
+    """A step of 0.3 s for a connection plus 0.5 s for the transaction: 0.8 s in all."""
+    monkeypatch.setattr(repository_module, "CONNECTION_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(repository_module, "TRANSACTION_DEADLINE_SECONDS", 0.5)
+
+
+@pytest.mark.usefixtures("short_steps")
+def test_a_read_meeting_only_dead_connections_never_outlasts_its_step():
+    pool = SlowDeadPool()
+    started = time.monotonic()
+
+    with pytest.raises(DatabaseUnavailableError):
+        PostgresWeatherRepository(pool).known_cities()  # type: ignore[arg-type]
+
+    assert time.monotonic() - started < 1.0  # the 0.8 s step, not 11 tries of 0.3 s each
+    assert pool.checkouts < MAX_CONNECTIONS
+
+
+@pytest.mark.usefixtures("short_steps")
+def test_a_save_lost_at_commit_and_its_look_up_share_one_step():
+    pool = SlowDeadPool(lose_commit=True)
+    run = CollectionRun(uuid7(), [], 0, [], NOW, NOW)
+    started = time.monotonic()
+
+    with pytest.raises(DatabaseUnavailableError):
+        PostgresWeatherRepository(pool).save_run(run, [])  # type: ignore[arg-type]
+
+    assert time.monotonic() - started < 1.0  # the save and the look-up after it: 0.8 s

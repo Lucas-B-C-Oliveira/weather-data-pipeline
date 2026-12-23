@@ -1,5 +1,11 @@
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
+
 import pytest
+import requests
 import responses
+from requests.auth import AuthBase
 
 from connector_sdk import (
     CursorPaginator,
@@ -11,6 +17,7 @@ from connector_sdk import (
     PageNumberPaginator,
     RetryPolicy,
 )
+from connector_sdk.http import same_origin
 
 URL = "https://api.example.com/items"
 
@@ -287,3 +294,123 @@ def test_rejects_a_page_size_that_is_not_positive():
         OffsetPaginator(client(), URL, items="items", limit=0)
     with pytest.raises(ValueError, match="page_size must be positive"):
         PageNumberPaginator(client(), URL, items="items", page_size=0)
+
+
+@pytest.mark.parametrize(
+    "paginator",
+    [
+        pytest.param(lambda: OffsetPaginator(client(), URL, items="items", limit=2), id="offset"),
+        pytest.param(
+            lambda: PageNumberPaginator(client(), URL, items="items", page_size=2), id="page"
+        ),
+    ],
+)
+@responses.activate
+def test_an_api_that_ignores_the_position_raises_instead_of_asking_forever(paginator):
+    responses.get(URL, json={"items": [1, 2]})  # the same full page, whatever is asked
+
+    with pytest.raises(InvalidResponseError, match="answered the same page twice"):
+        list(paginator())
+
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_max_pages_ends_a_run_early_and_says_where_to_go_on():
+    responses.get(URL, json={"data": [1], "next": "c2"})
+    responses.get(URL, json={"data": [2], "next": "c3"})
+
+    pages = list(
+        CursorPaginator(client(), URL, items="data", next_cursor="next", max_pages=2).pages()
+    )
+
+    assert pages == [Page([1], "c2", "c2"), Page([2], "c3", "c3")]
+    assert len(responses.calls) == 2  # the third page is never asked for
+
+
+def test_max_pages_must_be_at_least_one():
+    with pytest.raises(ValueError, match="max_pages must be at least 1"):
+        LinkHeaderPaginator(client(), URL, items="data", max_pages=0)
+
+
+class _Recorder(BaseHTTPRequestHandler):
+    """Answers a page and remembers the Authorization header each request carried."""
+
+    received: ClassVar[list[str | None]]
+    link: ClassVar[str | None]
+
+    def do_GET(self) -> None:
+        self.received.append(self.headers.get("Authorization"))
+        body = b'{"items": [1]}'
+        self.send_response(200)
+        if self.link:
+            self.send_header("Link", f'<{self.link}>; rel="next"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+def start_server(link: str | None) -> tuple[str, list[str | None]]:
+    received: list[str | None] = []
+    handler = type("Handler", (_Recorder,), {"received": received, "link": link})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}/list", received
+
+
+class Bearer(AuthBase):
+    def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
+        request.headers["Authorization"] = "Bearer SECRET"
+        return request
+
+
+def authed_client() -> HttpClient:
+    return HttpClient(timeout_seconds=1, retry=RetryPolicy(0), auth=Bearer())
+
+
+def test_a_next_link_to_another_host_is_refused_and_never_contacted():
+    other, other_received = start_server(link=None)
+    api, _ = start_server(link=other)
+
+    with pytest.raises(InvalidResponseError, match="links as next to another host"):
+        list(LinkHeaderPaginator(authed_client(), api, items="items"))
+
+    assert other_received == []
+
+
+def test_another_host_allowed_gets_no_credentials():
+    other, other_received = start_server(link=None)
+    api, api_received = start_server(link=other)
+
+    pages = LinkHeaderPaginator(authed_client(), api, items="items", allow_other_hosts=True)
+
+    assert list(pages) == [1, 1]
+    assert api_received == ["Bearer SECRET"]
+    assert other_received == [None]
+
+
+def test_a_saved_link_to_another_host_is_judged_against_the_callers_url():
+    other, other_received = start_server(link=None)
+
+    with pytest.raises(InvalidResponseError, match="another host"):
+        list(LinkHeaderPaginator(authed_client(), URL, items="items", start=other))
+
+    assert other_received == []
+
+
+@pytest.mark.parametrize(
+    ("first", "other", "same"),
+    [
+        ("https://api.example.com/a", "https://api.example.com:443/b?page=2", True),
+        ("http://api.example.com/a", "https://api.example.com/b", True),  # upgraded, as requests
+        ("https://api.example.com/a", "http://api.example.com/b", False),  # downgraded
+        ("https://api.example.com/a", "https://api.example.com:8443/b", False),
+        ("https://api.example.com/a", "https://evil.example.com/b", False),
+    ],
+)
+def test_same_origin_follows_requests_rule_for_credentials(first, other, same):
+    assert same_origin(first, other) is same

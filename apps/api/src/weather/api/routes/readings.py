@@ -27,7 +27,8 @@ def list_readings(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP inte
     limit: Annotated[int, Query(ge=1, le=500, description="Page size.")] = 100,
     offset: OffsetQuery = 0,
 ) -> ReadingPage:
-    """Every reading ever stored, one per city and 15-minute interval. Paginate with `offset`.
+    """Every reading ever stored, one per city and time it is valid for (in practice, one per
+    15-minute step). Paginate with `offset`.
 
     `city` matches every namesake; `city_id` picks one city.
     """

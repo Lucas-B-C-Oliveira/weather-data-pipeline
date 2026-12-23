@@ -26,8 +26,9 @@ const WEATHER_CACHE = { stale: 30, revalidate: 60, expire: 600 };
  * Reads the API, or throws: `error.tsx` shows the failure. A plain `Error`, never a class of our
  * own: an error thrown inside `"use cache"` reaches the caller rebuilt, without its class or extra
  * properties (node_modules/next/dist/docs/app/api-reference/directives/use-cache.md, "Thrown
- * errors"). A failure is thrown rather than returned, so it is never cached: the next request, or
- * "Try again", asks the API afresh.
+ * errors"). A failure is thrown rather than returned, so the default (in-memory) cache handler
+ * stores nothing for it: the next request, or "Try again", asks the API afresh. A custom
+ * `cacheHandlers` could behave otherwise; this app sets none.
  */
 export async function request<T>(call: () => Promise<{ data?: T; error?: unknown }>): Promise<T> {
   let answer: { data?: T; error?: unknown };

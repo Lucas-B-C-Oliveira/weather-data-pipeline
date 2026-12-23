@@ -70,8 +70,17 @@ jobs:
           context: .
           file: apps/web/Dockerfile
           target: runtime
+          load: true
+          tags: weather-web:ci
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
+      # The image must start, not only build: the standalone server's path is where the Dockerfile
+      # runs it, and the server answers. No API is needed to serve a static file.
+      - name: The web image starts and serves
+        run: |
+          docker run --detach --name web -p 3000:3000 -e API_URL=http://127.0.0.1:9 weather-web:ci
+          for i in $(seq 1 30); do curl --fail --silent localhost:3000/icon.svg >/dev/null && exit 0; sleep 1; done
+          docker logs web; exit 1
 
   # Known vulnerabilities in any dependency fail the build. Dependabot proposes the fixes.
   audit:

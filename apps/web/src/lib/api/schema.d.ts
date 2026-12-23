@@ -21,15 +21,25 @@ export interface paths {
          *     Answers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo
          *     outage, is part of the run's outcome (`status` and `failures`), not an error of this request.
          *     The request itself can still be refused: an invalid body (`422`), too many collections
-         *     (`429`), or a database that cannot be reached (`503`, checked before Open-Meteo is called).
+         *     (`429`), a database that cannot be reached (`503`, checked before Open-Meteo is called), or a
+         *     server too busy to start it within 5 s, or shutting down (`503`, with `Retry-After`). If the
+         *     database stops answering while it confirms the save, and still cannot say afterwards whether
+         *     the run was stored, the answer is a `503` with `Location` naming the run: `GET` it before
+         *     collecting again.
          *
-         *     Collecting twice within the same 15-minute interval updates the readings instead of
-         *     duplicating them: Open-Meteo's current values are stamped with the interval's start.
+         *     Collecting twice within the same 15-minute step updates the readings instead of duplicating
+         *     them: Open-Meteo stamps its current values with the latest step at or before the request
+         *     (observed; its docs say only "the moment at which the data is valid"). A retried POST
+         *     collects again: it is not idempotent.
          *
          *     Collections are limited per minute, across every caller
          *     (`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.
-         *     Past the limit the answer is `429`, with `Retry-After`. Only a request that reaches Open-Meteo
-         *     counts: one refused with `422` or `503` does not.
+         *     Past the limit the answer is `429`, with `Retry-After`, at once: the slot is taken before the
+         *     request waits for a thread. Only a request that reaches Open-Meteo counts: one refused with
+         *     `422`, or with `503` before collecting, gives its slot back.
+         *
+         *     A collection starts no call to Open-Meteo once `WEATHER_COLLECTION_TIME_LIMIT_SECONDS` are
+         *     spent; the cities not reached by then fail, saying so.
          */
         post: operations["create_collection_run"];
         delete?: never;
@@ -113,10 +123,14 @@ export interface paths {
         };
         /**
          * Chart one metric across cities
-         * @description A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.
+         * @description A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON: the first
+         *     50 cities of the ranking unless `limit` asks for another number (up to 100), since a bar per
+         *     city ever collected would be unreadable and slow to draw.
          *
          *     Drawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):
-         *     `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.
+         *     `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`. Drawn in threads of
+         *     their own (`api/bulkhead.py`): a burst of charts never delays `/health` or the other reads.
+         *     A chart that cannot start drawing within 5 s is refused (`503`, with `Retry-After`).
          */
         get: operations["render_weather_chart"];
         put?: never;
@@ -136,7 +150,8 @@ export interface paths {
         };
         /**
          * List the reading history, newest first
-         * @description Every reading ever stored, one per city and 15-minute interval. Paginate with `offset`.
+         * @description Every reading ever stored, one per city and time it is valid for (in practice, one per
+         *     15-minute step). Paginate with `offset`.
          *
          *     `city` matches every namesake; `city_id` picks one city.
          */
@@ -203,8 +218,10 @@ export interface paths {
         };
         /**
          * Find a city's coordinates by name
-         * @description Populated places with that name, in Open-Meteo's order, from its geocoding API: what a
-         *     run would collect for that name is the first one listed.
+         * @description Populated places with that name, from Open-Meteo's geocoding API, in its order except that
+         *     a place bearing exactly the name asked may go first, as in a run: what a run would collect for
+         *     that name is the first one listed. As many places are searched as a run searches, then the
+         *     first `limit` are listed.
          *
          *     Qualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,
          *     `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it
@@ -332,8 +349,14 @@ export interface components {
              * @example Springfield
              */
             query: string;
-            /** @description The place collected: a predefined city, or Open-Meteo's first populated place for `query` that fits its qualifiers. */
+            /** @description The place collected: a predefined city, or Open-Meteo's first populated place for `query` that fits its qualifiers. Open-Meteo matches three or more characters by name prefix, so that place may bear a longer name; one bearing exactly the name asked goes first unless it has under a tenth of the first's population, or none recorded. */
             city: components["schemas"]["Location"];
+            /**
+             * Name Matches Query
+             * @description Whether `city` bears the name asked, case and accents aside. False when Open-Meteo found a longer name by prefix (`Lond` gave London) or the city goes by another name (`Moskva` is Moscow); its `display_name` then names its region and country, unless it is a predefined city.
+             * @example true
+             */
+            name_matches_query: boolean;
             /**
              * Alternatives
              * @description Other places with that name, in Open-Meteo's order. To collect one, name it with its region or country: `"Springfield, Illinois"`, `"Springfield, US"`.
@@ -423,7 +446,7 @@ export interface components {
         CollectionRunRequest: {
             /**
              * Cities
-             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and its first populated place that fits is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, `"Springfield, IL"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.
+             * @description City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and its first populated place that fits is collected, or the first bearing exactly that name when not far smaller (see `resolutions` in the answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, `"Springfield, IL"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.
              * @example [
              *       "Tokyo",
              *       "Lisbon",
@@ -443,7 +466,7 @@ export interface components {
          */
         FreshnessInfo: {
             /**
-             * @description `fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute intervals: this one or the one before), `ageing` up to 3 hours, then `stale`: worth collecting again.
+             * @description `fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute steps: in practice, this one or the one before), `ageing` up to 3 hours, then `stale`: worth collecting again.
              * @example stale
              */
             status: components["schemas"]["Freshness"];
@@ -607,7 +630,7 @@ export interface components {
             /**
              * Observed At
              * Format: date-time
-             * @description The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.
+             * @description The time the values are valid for, in UTC (Open-Meteo's `current.time`, "the moment at which the data is valid"; in practice the latest 15-minute step at or before the request, which Open-Meteo does not document; its `interval` looks backwards). Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.
              * @example 2026-12-22T12:00:00Z
              */
             observed_at: string;
@@ -699,7 +722,7 @@ export interface components {
             /**
              * Observed At
              * Format: date-time
-             * @description The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.
+             * @description The time the values are valid for, in UTC (Open-Meteo's `current.time`, "the moment at which the data is valid"; in practice the latest 15-minute step at or before the request, which Open-Meteo does not document; its `interval` looks backwards). Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.
              * @example 2026-12-22T12:00:00Z
              */
             observed_at: string;
@@ -1221,6 +1244,8 @@ export interface operations {
             /** @description Service Unavailable */
             503: {
                 headers: {
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1229,7 +1254,7 @@ export interface operations {
                      *       "type": "about:blank",
                      *       "title": "Service Unavailable",
                      *       "status": 503,
-                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "detail": "Every thread for this is busy. Try again shortly.",
                      *       "instance": "/v1/…"
                      *     }
                      */

@@ -2,6 +2,9 @@
 # Build context: the repository root, because the web app belongs to a pnpm workspace.
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
+# Kept by hand at the versions of package.json (packageManager, devDependencies). Dependabot
+# updates nothing here: it ignores the Node image (dependabot.yml), which moves by hand with
+# .node-version.
 RUN npm install --global pnpm@10.34.10 turbo@2.11.17
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /repo

@@ -26,3 +26,22 @@ class RateLimitedError(WeatherError):
     def __init__(self, message: str, retry_after_seconds: int) -> None:
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
+
+
+class ServiceBusyError(WeatherError):
+    """The server cannot take this request now (busy, or shutting down): try again in
+    `retry_after_seconds`."""
+
+    def __init__(self, message: str, retry_after_seconds: int) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class RunOutcomeUnknownError(DatabaseUnavailableError):
+    """The database stopped answering while it confirmed a run's save, and asked afterwards, could
+    not say it committed or aborted (unreachable, or that COMMIT still in progress): the run
+    `run_id` may exist."""
+
+    def __init__(self, run_id: object) -> None:
+        super().__init__(f"Whether run {run_id} was stored is unknown")
+        self.run_id = run_id

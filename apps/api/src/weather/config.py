@@ -7,6 +7,7 @@ environment wins over the file.
 
 from pathlib import Path
 
+from connector_sdk.http import DEFAULT_CONNECT_TIMEOUT_SECONDS
 from pydantic import AnyHttpUrl, Field, NonNegativeInt, PositiveFloat, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -32,8 +33,12 @@ class Settings(BaseSettings):
     )
     request_timeout_seconds: PositiveFloat = Field(
         default=10,
-        description="How long to wait for Open-Meteo's answer once connected; the connection "
-        "itself has its own, shorter limit (the connector SDK's).",
+        description="How long to wait for Open-Meteo's answer once connected.",
+    )
+    connect_timeout_seconds: PositiveFloat = Field(
+        default=DEFAULT_CONNECT_TIMEOUT_SECONDS,
+        description="How long to wait for a connection to Open-Meteo: a little over a multiple "
+        "of 3 s, TCP's first retransmission, as requests advises (the connector SDK's default).",
     )
     max_retries: NonNegativeInt = 3
     collection_runs_per_minute: PositiveInt = Field(
@@ -44,7 +49,7 @@ class Settings(BaseSettings):
     location_searches_per_minute: PositiveInt = Field(
         default=30,
         description="Place searches (`GET /v1/locations`) allowed per minute, across every caller: "
-        "each one is an Open-Meteo call.",
+        "each one is one or two Open-Meteo calls.",
     )
     cors_origins: list[str] = Field(
         default=["*"],
@@ -66,10 +71,23 @@ class Settings(BaseSettings):
         'a key (open-meteo.com/en/docs/geocoding-api: "The server URL requires the prefix '
         'customer-.").',
     )
-    open_meteo_calls_per_month: PositiveInt = Field(
-        default=1_000_000,
-        description="With a key: the plan's monthly allowance, counted on this side instead of the "
-        "free tier's limits (1,000,000 is the Standard plan, open-meteo.com/en/pricing).",
+    open_meteo_deadline_seconds: PositiveFloat = Field(
+        default=10,
+        description="The most one call to Open-Meteo may take, retries and waits included: past "
+        "it, the call fails, so a hung Open-Meteo never holds a collection longer.",
+    )
+    collection_time_limit_seconds: PositiveFloat = Field(
+        default=10,
+        description="The time a collection may spend calling Open-Meteo: past it, no new call "
+        "starts, and the cities not reached fail saying so. With the per-call deadline and the "
+        "database's, it bounds a collection; with the defaults (10 s each) that fits the server's "
+        "shutdown window (see the API's Dockerfile).",
+    )
+    open_meteo_max_concurrent_requests: PositiveInt = Field(
+        default=2,
+        description="With a key: requests sent to Open-Meteo at once (2 is the API Standard "
+        "plan, github.com/open-meteo/open-meteo, docs/api-rate-limiting.md). Without one, the "
+        "free API takes one at a time.",
     )
 
     def require_database_url(self) -> str:

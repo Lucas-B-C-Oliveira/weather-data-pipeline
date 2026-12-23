@@ -20,7 +20,13 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
-from weather.errors import CollectionRunNotFoundError, DatabaseUnavailableError, RateLimitedError
+from weather.errors import (
+    CollectionRunNotFoundError,
+    DatabaseUnavailableError,
+    RateLimitedError,
+    RunOutcomeUnknownError,
+    ServiceBusyError,
+)
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 
@@ -77,7 +83,9 @@ def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(CollectionRunNotFoundError, _not_found)
     app.add_exception_handler(RateLimitedError, _rate_limited)
+    app.add_exception_handler(ServiceBusyError, _busy)
     app.add_exception_handler(DatabaseUnavailableError, _database_unavailable)
+    app.add_exception_handler(RunOutcomeUnknownError, _run_outcome_unknown)
     app.add_exception_handler(ConnectorError, _upstream_error)
     # Starlette runs this one in `ServerErrorMiddleware`, outside every other middleware: see
     # `app.py` for how its answer still gets the security headers and CORS.
@@ -153,6 +161,14 @@ async def _not_found(request: Request, error: Exception) -> JSONResponse:
     return problem_response_for(request, HTTPStatus.NOT_FOUND, str(error))
 
 
+async def _busy(request: Request, error: Exception) -> JSONResponse:
+    """503: the server cannot take it now, and says when to try again (RFC 9110, 15.6.4)."""
+    assert isinstance(error, ServiceBusyError)  # noqa: S101
+    response = problem_response_for(request, HTTPStatus.SERVICE_UNAVAILABLE, str(error))
+    response.headers["Retry-After"] = str(error.retry_after_seconds)
+    return response
+
+
 async def _rate_limited(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, RateLimitedError)  # noqa: S101
     response = problem_response_for(request, HTTPStatus.TOO_MANY_REQUESTS, str(error))
@@ -163,6 +179,22 @@ async def _rate_limited(request: Request, error: Exception) -> JSONResponse:
 DATABASE_UNAVAILABLE = "The database is unavailable. Try again shortly."
 # Every route that reads or writes the database can answer this.
 DATABASE_UNAVAILABLE_RESPONSE = problem_response(503, DATABASE_UNAVAILABLE)
+
+
+async def _run_outcome_unknown(request: Request, error: Exception) -> JSONResponse:
+    """503, but not a plain "try again": the run may be stored. `Location` names where to look
+    before collecting again (a second collection would spend Open-Meteo's quota twice)."""
+    assert isinstance(error, RunOutcomeUnknownError)  # noqa: S101
+    location = f"/v1/collection-runs/{error.run_id}"
+    logger.warning("Run %s: stored or not is unknown (COMMIT unconfirmed)", error.run_id)
+    response = problem_response_for(
+        request,
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        "The database stopped answering while it confirmed this collection: it may have been "
+        f"stored. GET {location} before collecting again.",
+    )
+    response.headers["Location"] = location
+    return response
 
 
 async def _database_unavailable(request: Request, error: Exception) -> JSONResponse:

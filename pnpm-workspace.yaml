@@ -8,6 +8,8 @@ allowBuilds:
   sharp: true
 strictDepBuilds: true
 # A version newer than one day is not installed: most malicious releases are pulled within hours.
+# An urgent security fix younger than that is let in by name, on purpose, with
+# `minimumReleaseAgeExclude` (pnpm.io/settings/dependency-resolution).
 minimumReleaseAge: 1440
 # A package whose release is less trusted than its previous one (e.g. lost its provenance) fails.
 trustPolicy: no-downgrade

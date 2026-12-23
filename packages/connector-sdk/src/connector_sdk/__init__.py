@@ -7,8 +7,15 @@ from connector_sdk.errors import (
     QuotaExhaustedError,
     UpstreamRejectedError,
     UpstreamUnavailableError,
+    printable,
 )
-from connector_sdk.http import HttpClient, JsonResponse, RenewableAuth, RetryPolicy
+from connector_sdk.http import (
+    FailedResponse,
+    HttpClient,
+    JsonResponse,
+    RenewableAuth,
+    RetryPolicy,
+)
 from connector_sdk.oauth import ClientCredentialsAuth, OAuth2Client, RefreshTokenAuth
 from connector_sdk.pagination import (
     CursorPaginator,
@@ -32,6 +39,7 @@ __all__ = [
     "ClientCredentialsAuth",
     "ConnectorError",
     "CursorPaginator",
+    "FailedResponse",
     "HttpClient",
     "InvalidRequestError",
     "InvalidResponseError",
@@ -55,4 +63,5 @@ __all__ = [
     "UpstreamRejectedError",
     "UpstreamUnavailableError",
     "Watermark",
+    "printable",
 ]

@@ -31,14 +31,18 @@ class RateLimiter:
         self._next_slot = 0.0
         self._lock = threading.Lock()
 
-    def wait(self) -> None:
-        """Block until the next request may go out."""
+    def wait(self, within: float | None = None) -> bool:
+        """Block until the next request may go out, and say True. With `within`, only if that
+        turn comes within so many seconds: otherwise False at once, the turn left to others."""
         with self._lock:
             now = self._clock()
             delay = self._next_slot - now
+            if within is not None and delay > within:
+                return False
             self._next_slot = max(now, self._next_slot) + self._interval
         if delay > 0:
             self._sleep(delay)
+        return True
 
 
 @dataclass(frozen=True, slots=True)

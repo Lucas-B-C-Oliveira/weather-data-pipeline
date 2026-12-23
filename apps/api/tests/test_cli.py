@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 import os
 from datetime import UTC, datetime
@@ -7,12 +8,13 @@ import requests
 import responses
 from open_meteo import FORECAST_URL, GEOCODING_URL
 
-from tests.conftest import SPRINGFIELD_IL, SPRINGFIELD_MO
+from tests.conftest import SPRINGFIELD_IL, SPRINGFIELD_MO, TOKYO, reading
 from tests.open_meteo_answers import forecast
 from weather.attribution import DATA_CREDIT
-from weather.cli import describe_resolution, main, summarize_failures
+from weather.cli import _parse_arguments, main, process, save
 from weather.collect.cities import DEFAULT_CITIES
-from weather.models import City, CityFailure, CityResolution
+from weather.models import City, CityFailure, CityResolution, Collection
+from weather.script_messages import describe_resolution, summarize_failures
 
 
 @responses.activate
@@ -154,6 +156,16 @@ def test_refuses_a_one_letter_city_name_before_any_call(capsys):
     assert "at least 2 characters" in capsys.readouterr().err
 
 
+@responses.activate
+def test_refuses_a_name_with_a_byte_that_is_not_utf8_before_any_call(capsys):
+    """Python hands an undecodable byte of a command line over as a lone surrogate (PEP 383)."""
+    with pytest.raises(SystemExit):
+        main(["--cities", "Lis\udcffbon"])
+
+    assert "lone surrogates are not allowed" in capsys.readouterr().err
+    assert len(responses.calls) == 0
+
+
 def test_offers_no_hint_that_would_find_the_same_place_again():
     township = City(
         "geonames:7259028", "Springfield Township", 40.7, -74.33, "US", None, "New Jersey"
@@ -162,6 +174,29 @@ def test_offers_no_hint_that_would_find_the_same_place_again():
     resolution = CityResolution("Springfield, New Jersey", township, (village,))
 
     assert describe_resolution(resolution) == (
-        "Springfield, New Jersey → Springfield Township, New Jersey, US. "
+        "Springfield, New Jersey → Springfield Township, New Jersey, US "
+        '(named "Springfield Township", not "Springfield"). '
         "Also: Springfield, New Jersey, US."
+    )
+
+
+def test_a_name_utf8_cannot_hold_never_loses_the_csv(tmp_path):
+    """Every name is checked long before; if one slipped through, the file is still written."""
+    garbled = dataclasses.replace(TOKYO, name="Tok\ud800yo")
+    arguments = _parse_arguments(["--output-dir", str(tmp_path)])
+    rows = process(Collection(readings=[reading(garbled, 15, 60, 3)]), arguments)
+
+    save(rows, arguments)
+
+    assert "Tok?yo" in (tmp_path / "weather_data.csv").read_text(encoding="utf-8")
+
+
+def test_says_plainly_when_the_place_bears_another_name_than_the_one_asked():
+    london = City("geonames:2643743", "London", 51.5, -0.13, "GB", "United Kingdom", "England")
+
+    assert describe_resolution(CityResolution("Lond", london)) == (
+        'Lond → London, England, United Kingdom (named "London", not "Lond")'
+    )
+    assert describe_resolution(CityResolution("london", london)) == (
+        "london → London, England, United Kingdom"
     )

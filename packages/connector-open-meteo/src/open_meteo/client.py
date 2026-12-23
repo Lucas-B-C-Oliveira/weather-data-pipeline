@@ -7,8 +7,15 @@ from collections.abc import Callable, Sequence
 from types import TracebackType
 from typing import Any, Self
 
-import requests
-from connector_sdk import CallBudget, HttpClient, InvalidResponseError, Quota, RetryPolicy
+from connector_sdk import (
+    CallBudget,
+    FailedResponse,
+    HttpClient,
+    InvalidResponseError,
+    Quota,
+    RetryPolicy,
+    printable,
+)
 from connector_sdk.http import DEFAULT_CONNECT_TIMEOUT_SECONDS
 from pydantic import ValidationError
 
@@ -69,26 +76,40 @@ POPULATED_PLACE_CODES = frozenset(
      "PPLL", "PPLR", "PPLS", "PPLX", "STLMT"}
 )  # fmt: skip
 
-# Open-Meteo's free API processes one request per client at a time and queues the rest; "More than
-# 5 concurrent HTTP requests per client results in HTTP 429" (github.com/open-meteo/open-meteo,
-# docs/api-rate-limiting.md, aeab72e).
-MAX_CONCURRENT_REQUESTS = 5
+# github.com/open-meteo/open-meteo, docs/api-rate-limiting.md (aeab72e): "By default, the free API
+# processes one HTTP request at a time per client and queues additional requests. More than 5
+# concurrent HTTP requests per client results in HTTP 429"; "For predictable response times, send
+# free API requests sequentially". So one at a time; a commercial plan passes its own ("API
+# Standard [...] HTTP requests processing at once: 2"). Waiting for our own slot then happens here,
+# under the call's deadline, not in Open-Meteo's queue against the read timeout.
+MAX_CONCURRENT_REQUESTS = 1
 # That doc again: on a 429 without Retry-After (a concurrency rejection) or a 503, "retry with
 # increasing delays and a small random delay"; a spent quota comes with `Retry-After`.
 RETRY_JITTER_SECONDS = 0.25
+# A call's whole time, retries included: a hung Open-Meteo must not hold the caller longer.
+DEFAULT_DEADLINE_SECONDS = 30.0
+# The largest answer accepted, decoded. Current conditions take about 400 bytes a place, so the
+# most a request can ask for (599 places, the minute's quota) is about 240 KB; 100 geocoding
+# matches about 60 KB. 2 MiB leaves room, and refuses anything that has nothing to do with them.
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+# That doc: "If customer access is restricted for exceeding the monthly allowance, the response is
+# HTTP 403 Forbidden with the reason Your API key is over quota." No Retry-After comes with it.
+OVER_QUOTA_REASON = "Your API key is over quota."
 
 
-def error_reason(response: requests.Response) -> str | None:
+def error_reason(failed: FailedResponse) -> str | None:
     """Open-Meteo's own explanation of a failure: `{"error": true, "reason": "..."}`
     (open-meteo.com/en/docs, Errors). None when the body is not that."""
-    try:
-        body = response.json()
-    except requests.JSONDecodeError:
-        return None
+    body = failed.json()
     if isinstance(body, dict) and body.get("error") is True:
         reason = body.get("reason")
         return reason if isinstance(reason, str) else None
     return None
+
+
+def over_quota(failed: FailedResponse) -> bool:
+    """Whether a commercial key's monthly allowance is spent: a 403 with Open-Meteo's reason."""
+    return failed.status == 403 and error_reason(failed) == OVER_QUOTA_REASON  # noqa: PLR2004
 
 
 def forecast_weight(locations: int, variables: int, days: float = DEFAULT_FORECAST_DAYS) -> float:
@@ -98,8 +119,8 @@ def forecast_weight(locations: int, variables: int, days: float = DEFAULT_FORECA
     return locations * per_location
 
 
-# Units are requested as °C and m/s. Another unit Open-Meteo knows is converted; an unknown unit
-# makes the answer unusable.
+# Units are requested as °C and m/s (`temperature_unit=celsius`, `wind_speed_unit=ms`). Another
+# unit Open-Meteo knows is converted; an unknown unit makes the answer unusable.
 TEMPERATURE_TO_CELSIUS: dict[str, Callable[[float], float]] = {
     "°C": lambda value: value,
     "°F": lambda value: (value - 32) * 5 / 9,
@@ -119,28 +140,44 @@ def create_http_client(  # noqa: PLR0913 - each option is its own concern
     user_agent: str = "connector-open-meteo/1.0",
     *,
     connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
     quotas: Sequence[Quota] = FREE_TIER_QUOTAS,
     max_requests_per_second: float = MAX_REQUESTS_PER_SECOND,
+    max_concurrent_requests: int = MAX_CONCURRENT_REQUESTS,
 ) -> HttpClient:
-    """An SDK client tuned to Open-Meteo: calls spaced out, weighed against `quotas`, at most 5 in
-    flight, retried with jitter, its errors carrying Open-Meteo's `reason`. The count is this
+    """An SDK client tuned to Open-Meteo: calls spaced out, weighed against `quotas`, one in flight
+    at a time, retried with jitter, its errors carrying Open-Meteo's `reason`. The count is this
     client's own: share the client to share the count.
 
     `timeout_seconds` is the wait for an answer once connected; `connect_timeout_seconds` the wait
-    for the connection. `quotas` default to the free tier's. A commercial plan has a monthly
-    allowance instead ("Standard: 1M calls/month", /en/pricing): pass it, e.g.
+    for the connection; `deadline_seconds` bounds the whole call, retries included, and
+    `max_response_bytes` (2 MiB) the decoded answer. A read timeout
+    is not retried: the first request may still be in Open-Meteo's queue, and the doc says "Avoid
+    immediately sending duplicate requests while earlier ones are still waiting". A 403 "over
+    quota" is a spent quota (`QuotaExhaustedError`). `max_concurrent_requests` is 1 for the free
+    API; a plan passes its own (2 for API Standard). `quotas` default to the free tier's. A
+    commercial plan has a monthly allowance instead ("Standard: 1M calls/month", /en/pricing):
+    pass it, e.g.
     `(Quota(1_000_000, 31 * 24 * 60 * 60, "per month"),)`, or `()` to count nothing.
     """
     return HttpClient(
         timeout_seconds=timeout_seconds,
         connect_timeout_seconds=connect_timeout_seconds,
-        retry=RetryPolicy(max_retries=max_retries, jitter_seconds=RETRY_JITTER_SECONDS),
+        deadline_seconds=deadline_seconds,
+        max_response_bytes=max_response_bytes,
+        retry=RetryPolicy(
+            max_retries=max_retries,
+            jitter_seconds=RETRY_JITTER_SECONDS,
+            retry_read_timeouts=False,
+        ),
         max_requests_per_second=max_requests_per_second,
         call_budget=CallBudget(quotas) if quotas else None,
         user_agent=user_agent,
-        pool_maxsize=MAX_CONCURRENT_REQUESTS,
-        max_concurrent_requests=MAX_CONCURRENT_REQUESTS,
+        pool_maxsize=max_concurrent_requests,
+        max_concurrent_requests=max_concurrent_requests,
         error_reason=error_reason,
+        quota_spent=over_quota,
     )
 
 
@@ -157,19 +194,20 @@ class OpenMeteoClient:
         """The free API by default, for non-commercial use only.
 
         With `api_key`, both services go to their commercial hosts (`CUSTOMER_FORECAST_URL`,
-        `CUSTOMER_GEOCODING_URL`) with the key as `apikey`; `forecast_url`, `geocoding_url` and
-        `geocoding_api_key` override each part (a self-hosted server, another key). A key reaches
-        only the request: logs mask it (`apikey` is a secret parameter) and error messages never
-        carry the query.
+        `CUSTOMER_GEOCODING_URL`) with the key in the `x-api-key` header; `forecast_url`,
+        `geocoding_url` and `geocoding_api_key` override each part (a self-hosted server, another
+        key). docs/api-rate-limiting.md: "Provide your API key using either the apikey query
+        parameter or the x-api-key HTTP header"; the header keeps it out of every URL, so out of
+        any log of one. Error messages never repeat it.
         """
         geocoding_key = geocoding_api_key or api_key
         self._http_client = http_client
         self._forecast_url = forecast_url or (CUSTOMER_FORECAST_URL if api_key else FORECAST_URL)
-        self._forecast_key = {"apikey": api_key} if api_key else {}
+        self._forecast_key = {"x-api-key": api_key} if api_key else {}
         self._geocoding_url = geocoding_url or (
             CUSTOMER_GEOCODING_URL if geocoding_key else GEOCODING_URL
         )
-        self._geocoding_key = {"apikey": geocoding_key} if geocoding_key else {}
+        self._geocoding_key = {"x-api-key": geocoding_key} if geocoding_key else {}
 
     def close(self) -> None:
         """Close the HTTP client's connections."""
@@ -204,10 +242,11 @@ class OpenMeteoClient:
                 "latitude": ",".join(str(point.latitude) for point in points),
                 "longitude": ",".join(str(point.longitude) for point in points),
                 "current": ",".join(CurrentUnits.model_fields),
+                "temperature_unit": "celsius",  # The default, asked for to make it explicit.
                 "wind_speed_unit": "ms",  # The default is km/h.
                 "timeformat": "unixtime",  # Unambiguous UTC instants, not naive local times.
-                **self._forecast_key,
             },
+            headers=self._forecast_key,
         )
         # One location gets a bare object; several get a list.
         payloads = response if isinstance(response, list) else [response]
@@ -254,7 +293,10 @@ class OpenMeteoClient:
         if country_code:
             params["countryCode"] = country_code
         response = self._http_client.get_json(
-            self._geocoding_url, params={**params, **self._geocoding_key}, weight=GEOCODING_WEIGHT
+            self._geocoding_url,
+            params=params,
+            weight=GEOCODING_WEIGHT,
+            headers=self._geocoding_key,
         )
         try:
             matches = GeocodingPayload.model_validate(response).results
@@ -271,6 +313,7 @@ class OpenMeteoClient:
                 country=match.country,
                 region=match.admin1,
                 feature_code=match.feature_code,
+                population=match.population,
             )
             for match in matches
             if not populated_only or match.feature_code in POPULATED_PLACE_CODES
@@ -330,12 +373,19 @@ def _convert(value: float, unit: str, converters: dict[str, Callable[[float], fl
     try:
         return converters[unit](value)
     except KeyError:
-        raise InvalidResponseError(f"Open-Meteo used an unknown unit: {unit}") from None
+        # The unit is Open-Meteo's text: quoted and made printable, never copied raw.
+        raise InvalidResponseError(
+            f"Open-Meteo used an unknown unit: {printable(repr(unit), 40)}"
+        ) from None
 
 
 def _describe(error: ValidationError) -> str:
-    """`current.temperature_2m: Input should be a valid number`, for each failed field."""
-    return "; ".join(
-        f"{'.'.join(str(part) for part in issue['loc'])}: {issue['msg']}"
-        for issue in error.errors()
+    """`current.temperature_2m: Input should be a valid number`, for each failed field. Made
+    printable and bounded: a location or message could carry text from the answer."""
+    return printable(
+        "; ".join(
+            f"{'.'.join(str(part) for part in issue['loc'])}: {issue['msg']}"
+            for issue in error.errors()
+        ),
+        300,
     )

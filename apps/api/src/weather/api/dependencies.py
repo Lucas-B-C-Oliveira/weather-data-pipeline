@@ -11,8 +11,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, cast
 
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Response
 
+from weather.attribution import LINK_HEADER
 from weather.collect.cities import city_names
 from weather.collect.collector import WeatherCollector
 from weather.collect.ports import Geocoder
@@ -43,6 +44,14 @@ async def get_clock() -> Callable[[], datetime]:
 
 
 Clock = Annotated[Callable[[], datetime], Depends(get_clock)]
+
+
+async def credit_the_data(response: Response) -> None:
+    """The data's credit and licence (`weather.attribution.LINK_HEADER`) on the answer of a route
+    whose answer carries weather or location data. A route that returns its own `Response` (a
+    CSV, a chart, a `HEAD`) sets the header itself: FastAPI adds a dependency's headers only to
+    the answer it builds."""
+    response.headers["Link"] = LINK_HEADER
 
 
 def known_city_names(repository: WeatherRepository) -> CityNames:

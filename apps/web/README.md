@@ -11,7 +11,7 @@ Next.js (App Router, Cache Components, React Compiler), Tailwind CSS and shadcn/
   calls `POST /v1/collection-runs` and re-renders the page with the result.
 - The ranking lives in the URL (`?sort=humidity&order=asc`), so every view can be shared.
 - `/weather.csv` and `/charts/<metric>.png` give the CSV and the matplotlib chart of the ranking on
-  screen; `/api-docs` opens the API reference (Scalar).
+  screen (the chart, its first 50 cities: the API's default); `/api-docs` opens the API reference (Scalar).
 
 | Variable | Default | Used for |
 |---|---|---|

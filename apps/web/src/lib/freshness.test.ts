@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { freshness, observedSpan, splitByAge } from "./freshness";
+import { dayTo, freshness, latestReading, observedSpan, splitByAge } from "./freshness";
 
 const OBSERVED = "2026-12-22T15:15:00Z";
 const after = (minutes: number) => Date.parse(OBSERVED) + minutes * 60_000;
@@ -44,5 +44,28 @@ describe("observedSpan", () => {
       newest: "2026-12-22T23:15:00Z",
       oldest: "2026-12-22T17:15:00Z",
     });
+  });
+});
+
+describe("a time in the future", () => {
+  it("is stale, not fresh, beyond the clock skew", () => {
+    expect(freshness(OBSERVED, after(-31))).toBe("stale");
+    expect(freshness(OBSERVED, after(-10))).toBe("fresh");
+  });
+
+  it("is never a city's latest reading", () => {
+    const future = { observed_at: "2100-01-01T00:00:00Z" };
+    const current = { observed_at: OBSERVED };
+    expect(latestReading([future, current], after(5))).toBe(current);
+  });
+});
+
+describe("dayTo", () => {
+  it("keeps the 24 hours up to the latest reading, none after it", () => {
+    const future = { observed_at: "9999-12-31T23:46:40Z" };
+    const latest = { observed_at: "2026-12-22T15:15:00Z" };
+    const earlier = { observed_at: "2026-12-22T03:00:00Z" };
+    const dayBefore = { observed_at: "2026-12-21T12:00:00Z" };
+    expect(dayTo(latest, [future, latest, earlier, dayBefore])).toEqual([latest, earlier]);
   });
 });

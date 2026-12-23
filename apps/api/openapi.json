@@ -3,7 +3,7 @@
   "info": {
     "title": "Weather API",
     "summary": "Current weather for any city, from Open-Meteo, processed with pandas.",
-    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC. Every reading carries its `freshness`, judged at the\n  moment of the request: a reading hours old is marked `stale`, never served as current.\n- **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.\n  `\"Springfield, Illinois\"` picks one when collecting; `city_id` picks one when reading.\n- **Pagination.** The two histories, readings and collection runs, take `limit` and `offset` and\n  return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`. A `503`\n  means the database cannot be reached, or Open-Meteo's call quota is spent (with `Retry-After`\n  when known); a `502`, that Open-Meteo failed.\n- **City names.** `display_name` names a city the same way in every answer, the CSV and the\n  charts: its name alone when that identifies it, otherwise with its region and country.\n- **No authentication**, by design for this exercise.\n\n## Data and licence\n\nWeather data by Open-Meteo.com (https://open-meteo.com/), locations from GeoNames (https://www.geonames.org/), both CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed here: units converted, cities ranked. Every answer that carries the data, JSON, CSV or chart, says so in a `Link` header\n(`rel=\"license\"`, `rel=\"via\"`); every chart also prints it under the bars. The CSV keeps the\nexercise's columns, so its credit is that header.\n",
+    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC. Every reading carries its `freshness`, judged at the\n  moment of the request: a reading hours old is marked `stale`, never served as current.\n- **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.\n  `\"Springfield, Illinois\"` picks one when collecting; `city_id` picks one when reading.\n- **Pagination.** The two histories, readings and collection runs, take `limit` and `offset` and\n  return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`. A `503`\n  means the database cannot be reached, Open-Meteo's call quota is spent (with `Retry-After` when\n  known), or the server is busy or shutting down (with `Retry-After`); a `502`, that Open-Meteo\n  failed.\n- **City names.** `display_name` names a city the same way in every answer, the CSV and the\n  charts: its name alone when that identifies it, otherwise with its region and country.\n- **No authentication**, by design for this exercise.\n\n## Data and licence\n\nWeather data by Open-Meteo.com (https://open-meteo.com/), locations from GeoNames (https://www.geonames.org/), both CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); for the UK and Ireland, UK Met Office models, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Changed here: units converted, cities ranked. Every answer that carries the data, JSON, CSV or chart, says so in a `Link` header\n(`rel=\"license\"`, `rel=\"via\"`); every chart also prints it under the bars. The CSV keeps the\nexercise's columns, so its credit is that header.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -13,7 +13,7 @@
           "Collection runs"
         ],
         "summary": "Collect the current weather",
-        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAnswers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo\noutage, is part of the run's outcome (`status` and `failures`), not an error of this request.\nThe request itself can still be refused: an invalid body (`422`), too many collections\n(`429`), or a database that cannot be reached (`503`, checked before Open-Meteo is called).\n\nCollecting twice within the same 15-minute interval updates the readings instead of\nduplicating them: Open-Meteo's current values are stamped with the interval's start.\n\nCollections are limited per minute, across every caller\n(`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.\nPast the limit the answer is `429`, with `Retry-After`. Only a request that reaches Open-Meteo\ncounts: one refused with `422` or `503` does not.",
+        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAnswers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo\noutage, is part of the run's outcome (`status` and `failures`), not an error of this request.\nThe request itself can still be refused: an invalid body (`422`), too many collections\n(`429`), a database that cannot be reached (`503`, checked before Open-Meteo is called), or a\nserver too busy to start it within 5 s, or shutting down (`503`, with `Retry-After`). If the\ndatabase stops answering while it confirms the save, and still cannot say afterwards whether\nthe run was stored, the answer is a `503` with `Location` naming the run: `GET` it before\ncollecting again.\n\nCollecting twice within the same 15-minute step updates the readings instead of duplicating\nthem: Open-Meteo stamps its current values with the latest step at or before the request\n(observed; its docs say only \"the moment at which the data is valid\"). A retried POST\ncollects again: it is not idempotent.\n\nCollections are limited per minute, across every caller\n(`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.\nPast the limit the answer is `429`, with `Retry-After`, at once: the slot is taken before the\nrequest waits for a thread. Only a request that reaches Open-Meteo counts: one refused with\n`422`, or with `503` before collecting, gives its slot back.\n\nA collection starts no call to Open-Meteo once `WEATHER_COLLECTION_TIME_LIMIT_SECONDS` are\nspent; the cities not reached by then fail, saying so.",
         "operationId": "create_collection_run",
         "requestBody": {
           "content": {
@@ -125,6 +125,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "description": "Items to skip, for the next page.",
               "default": 0,
@@ -340,6 +341,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 5256000,
                   "minimum": 1
                 },
                 {
@@ -486,6 +488,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 5256000,
                   "minimum": 1
                 },
                 {
@@ -565,7 +568,7 @@
           "Weather"
         ],
         "summary": "Chart one metric across cities",
-        "description": "A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.\n\nDrawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):\n`/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.",
+        "description": "A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON: the first\n50 cities of the ranking unless `limit` asks for another number (up to 100), since a bar per\ncity ever collected would be unreadable and slow to draw.\n\nDrawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):\n`/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`. Drawn in threads of\ntheir own (`api/bulkhead.py`): a burst of charts never delays `/health` or the other reads.\nA chart that cannot start drawing within 5 s is refused (`503`, with `Retry-After`).",
         "operationId": "render_weather_chart",
         "parameters": [
           {
@@ -664,6 +667,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 5256000,
                   "minimum": 1
                 },
                 {
@@ -708,6 +712,15 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 5
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -717,7 +730,7 @@
                   "type": "about:blank",
                   "title": "Service Unavailable",
                   "status": 503,
-                  "detail": "The database is unavailable. Try again shortly.",
+                  "detail": "Every thread for this is busy. Try again shortly.",
                   "instance": "/v1/…"
                 }
               }
@@ -759,7 +772,7 @@
           "Readings"
         ],
         "summary": "List the reading history, newest first",
-        "description": "Every reading ever stored, one per city and 15-minute interval. Paginate with `offset`.\n\n`city` matches every namesake; `city_id` picks one city.",
+        "description": "Every reading ever stored, one per city and time it is valid for (in practice, one per\n15-minute step). Paginate with `offset`.\n\n`city` matches every namesake; `city_id` picks one city.",
         "operationId": "list_readings",
         "parameters": [
           {
@@ -812,6 +825,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "description": "Items to skip, for the next page.",
               "default": 0,
@@ -953,7 +967,7 @@
           "Cities"
         ],
         "summary": "Find a city's coordinates by name",
-        "description": "Populated places with that name, in Open-Meteo's order, from its geocoding API: what a\nrun would collect for that name is the first one listed.\n\nQualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,\n`Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it\nfinds nothing for is tried again as a country (`Haifa, IL`). `display_name` names the places\namong themselves and the predefined cities.\n\nLimited per minute: a search is one Open-Meteo call, or two for a two-letter code. A `HEAD`\nmakes no call and takes no slot: it answers `200` (or the `422` or `429` a `GET` would get\nnow) without `Content-Length`, which only the search could tell (RFC 9110, section 9.3.2).",
+        "description": "Populated places with that name, from Open-Meteo's geocoding API, in its order except that\na place bearing exactly the name asked may go first, as in a run: what a run would collect for\nthat name is the first one listed. As many places are searched as a run searches, then the\nfirst `limit` are listed.\n\nQualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,\n`Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it\nfinds nothing for is tried again as a country (`Haifa, IL`). `display_name` names the places\namong themselves and the predefined cities.\n\nLimited per minute: a search is one Open-Meteo call, or two for a two-letter code. A `HEAD`\nmakes no call and takes no slot: it answers `200` (or the `422` or `429` a `GET` would get\nnow) without `Content-Length`, which only the search could tell (RFC 9110, section 9.3.2).",
         "operationId": "search_locations",
         "parameters": [
           {
@@ -1280,7 +1294,15 @@
           },
           "city": {
             "$ref": "#/components/schemas/Location",
-            "description": "The place collected: a predefined city, or Open-Meteo's first populated place for `query` that fits its qualifiers."
+            "description": "The place collected: a predefined city, or Open-Meteo's first populated place for `query` that fits its qualifiers. Open-Meteo matches three or more characters by name prefix, so that place may bear a longer name; one bearing exactly the name asked goes first unless it has under a tenth of the first's population, or none recorded."
+          },
+          "name_matches_query": {
+            "type": "boolean",
+            "title": "Name Matches Query",
+            "description": "Whether `city` bears the name asked, case and accents aside. False when Open-Meteo found a longer name by prefix (`Lond` gave London) or the city goes by another name (`Moskva` is Moscow); its `display_name` then names its region and country, unless it is a predefined city.",
+            "examples": [
+              true
+            ]
           },
           "alternatives": {
             "items": {
@@ -1295,6 +1317,7 @@
         "required": [
           "query",
           "city",
+          "name_matches_query",
           "alternatives"
         ],
         "title": "CityResolution",
@@ -1434,7 +1457,7 @@
             "type": "array",
             "maxItems": 25,
             "title": "Cities",
-            "description": "City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and its first populated place that fits is collected (see `resolutions` in the answer). Narrow a name down with its region or country: `\"Springfield, Illinois\"`, `\"Springfield, IL\"`, `\"Cambridge, US\"`. Leave empty to collect the 10 predefined cities.",
+            "description": "City names. Predefined cities use their known coordinates; any other name is geocoded with Open-Meteo, and its first populated place that fits is collected, or the first bearing exactly that name when not far smaller (see `resolutions` in the answer). Narrow a name down with its region or country: `\"Springfield, Illinois\"`, `\"Springfield, IL\"`, `\"Cambridge, US\"`. Leave empty to collect the 10 predefined cities.",
             "examples": [
               [
                 "Tokyo",
@@ -1460,7 +1483,7 @@
         "properties": {
           "status": {
             "$ref": "#/components/schemas/Freshness",
-            "description": "`fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute intervals: this one or the one before), `ageing` up to 3 hours, then `stale`: worth collecting again.",
+            "description": "`fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute steps: in practice, this one or the one before), `ageing` up to 3 hours, then `stale`: worth collecting again.",
             "examples": [
               "stale"
             ]
@@ -1757,7 +1780,7 @@
             "type": "string",
             "format": "date-time",
             "title": "Observed At",
-            "description": "The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.",
+            "description": "The time the values are valid for, in UTC (Open-Meteo's `current.time`, \"the moment at which the data is valid\"; in practice the latest 15-minute step at or before the request, which Open-Meteo does not document; its `interval` looks backwards). Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.",
             "examples": [
               "2026-12-22T12:00:00Z"
             ]
@@ -1911,7 +1934,7 @@
             "type": "string",
             "format": "date-time",
             "title": "Observed At",
-            "description": "The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.",
+            "description": "The time the values are valid for, in UTC (Open-Meteo's `current.time`, \"the moment at which the data is valid\"; in practice the latest 15-minute step at or before the request, which Open-Meteo does not document; its `interval` looks backwards). Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.",
             "examples": [
               "2026-12-22T12:00:00Z"
             ]

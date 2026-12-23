@@ -1,5 +1,8 @@
 {
   "$schema": "https://turborepo.com/schema.json",
+  "globalPassThroughEnv": [
+    "UV_*"
+  ],
   "tasks": {
     "transit": {
       "dependsOn": [
@@ -13,6 +16,10 @@
       "outputs": [
         ".next/**",
         "!.next/cache/**"
+      ],
+      "env": [
+        "API_URL",
+        "API_PUBLIC_URL"
       ]
     },
     "lint": {},

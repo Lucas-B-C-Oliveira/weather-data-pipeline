@@ -11,6 +11,7 @@ import { QualityFlag } from "@/components/weather/quality-flag";
 import { UnitControls } from "@/components/weather/unit-controls";
 import type { Reading } from "@/lib/api/client";
 import { flag, formatNumber, formatUtcTime } from "@/lib/format";
+import { dayTo, latestReading } from "@/lib/freshness";
 import { cityHref } from "@/lib/ranking";
 import { thermalColor } from "@/lib/thermal";
 import { temperatureParts, windParts } from "@/lib/units";
@@ -19,8 +20,6 @@ import { getCityHistory, getCityIdsNamed } from "@/lib/weather";
 
 type Props = PageProps<"/cities/[city]">;
 
-const DAY = 24 * 60 * 60 * 1000;
-
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   await connection();
   const history = await getCityHistory(decodeURIComponent((await params).city));
@@ -28,7 +27,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: `${name} · Weather Pipeline` };
 }
 
-/** One city: its latest reading, how it moved over the last day, and every reading behind it. */
+/** One city: its latest reading, how it moved over the last day, and the readings of that day behind it. */
 export default function CityPage({ params }: Props) {
   return (
     <PageShell>
@@ -58,14 +57,14 @@ async function CityHistory({ params }: Pick<Props, "params">) {
     notFound();
   }
 
-  const latest = history[0];
+  // The newest reading not stamped in the future (one beyond the clock skew stays only in the API's history, not on this page).
+  const latest = latestReading(history, Date.now());
   const fahrenheit = units.temperature === "fahrenheit";
   const mph = units.windSpeed === "mph";
   const temperature = temperatureParts(latest, units.temperature);
   const wind = windParts(latest, units.windSpeed);
   // The day up to its latest reading, not up to now: a city collected days ago still shows its day.
-  const since = Date.parse(latest.observed_at) - DAY;
-  const readings = history.filter((r) => Date.parse(r.observed_at) >= since);
+  const readings = dayTo(latest, history);
   const series = (value: (r: Reading) => number): HistoryPoint[] =>
     readings.map((r) => ({
       time: Date.parse(r.observed_at),
@@ -149,7 +148,9 @@ async function CityHistory({ params }: Pick<Props, "params">) {
           Readings
         </h2>
         <table className="w-full border-separate border-spacing-0 text-sm tabular-nums">
-          <caption className="sr-only">Every reading of {latest.city}, newest first</caption>
+          <caption className="sr-only">
+            Readings of {latest.city} in the 24 hours to the latest, newest first
+          </caption>
           <thead className="text-muted-foreground">
             <tr>
               <th scope="col" className="pb-3 text-left font-normal">

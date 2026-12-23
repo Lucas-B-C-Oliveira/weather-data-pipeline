@@ -4,21 +4,27 @@
 cursor, offset, page number or URL of the page after it (None on the last page), and `checkpoint`,
 where a later run should start once this page's items are handed off. A connector saves
 `checkpoint` (see `state.py`) and passes it back as `start`. On the last page `checkpoint` is not
-None: it is the position after the last item (offsets), or the last page itself (cursors, page
-numbers, `Link` URLs), so the next run asks only for what came after, re-reading at most that page.
+None (unless that page was also the first, fetched with no `start`): it is the position after the
+last item (offsets), or the last page itself (cursors, page numbers, `Link` URLs), so the next run
+asks only for what came after, re-reading at most that page.
 Iterating again starts over from `start`.
+
+`max_pages` stops a run after that many pages, the last one's `next` and `checkpoint` saying where
+to go on: a bounded run, nothing lost. An offset or page-number listing that answers the same full
+page twice (an API ignoring the parameter) raises instead of asking forever.
 """
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import KW_ONLY, dataclass, field
+from itertools import islice
 from typing import Any
 from urllib.parse import urljoin
 
 from requests.utils import parse_header_links
 
-from connector_sdk.errors import InvalidResponseError
-from connector_sdk.http import HttpClient, JsonResponse, location
+from connector_sdk.errors import InvalidResponseError, printable
+from connector_sdk.http import HttpClient, JsonResponse, location, same_origin
 
 # Where a value lives in a JSON body: a top-level key, or a function of the whole body.
 type Locator = str | Callable[[Any], Any]
@@ -44,9 +50,19 @@ class Paginator(ABC):
         for page in self.pages():
             yield from page.items
 
-    @abstractmethod
+    # Set by each paginator: at most this many pages per run (None: no limit).
+    max_pages: int | None
+
     def pages(self) -> Iterator[Page]:
-        """Yield each page, requesting it only once the previous one has been consumed."""
+        """Yield each page, requesting it only once the previous one has been consumed, and no
+        more than `max_pages` of them."""
+        # `islice` stops after the last page it may give, without asking for the one after.
+        pages = self._pages()
+        return pages if self.max_pages is None else islice(pages, self.max_pages)
+
+    @abstractmethod
+    def _pages(self) -> Iterator[Page]:
+        """Every page, one request each, as iteration reaches it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +77,12 @@ class CursorPaginator(Paginator):
     cursor_param: str = "cursor"
     params: Params = field(default_factory=dict)
     start: str | int | None = None
+    max_pages: int | None = None
 
-    def pages(self) -> Iterator[Page]:
+    def __post_init__(self) -> None:
+        _check_max_pages(self.max_pages)
+
+    def _pages(self) -> Iterator[Page]:
         cursor = self.start
         seen: set[str | int] = set() if cursor is None else {cursor}
         while True:
@@ -100,17 +120,21 @@ class OffsetPaginator(Paginator):
     total: Locator | None = None
     params: Params = field(default_factory=dict)
     start: int = 0
+    max_pages: int | None = None
 
     def __post_init__(self) -> None:
         if self.limit <= 0:
             raise ValueError("limit must be positive")
+        _check_max_pages(self.max_pages)
 
-    def pages(self) -> Iterator[Page]:
+    def _pages(self) -> Iterator[Page]:
         offset = self.start
+        previous: list[Any] | None = None
         while True:
             params = {**self.params, self.limit_param: self.limit, self.offset_param: offset}
             body = self.client.get_json(self.url, params)
             page_items = _items(body, self.items, self.url)
+            previous = _not_repeated(page_items, previous, self.url, self.offset_param)
             offset += len(page_items)
             # With a total, only the total (or an empty page) ends the listing: an API may return a
             # short page midway. Without one, a short page is the only sign of the end.
@@ -138,17 +162,21 @@ class PageNumberPaginator(Paginator):
     total_pages: Locator | None = None
     params: Params = field(default_factory=dict)
     start: int = 1
+    max_pages: int | None = None
 
     def __post_init__(self) -> None:
         if self.page_size <= 0:
             raise ValueError("page_size must be positive")
+        _check_max_pages(self.max_pages)
 
-    def pages(self) -> Iterator[Page]:
+    def _pages(self) -> Iterator[Page]:
         page = self.start
+        previous: list[Any] | None = None
         while True:
             params = {**self.params, self.size_param: self.page_size, self.page_param: page}
             body = self.client.get_json(self.url, params)
             page_items = _items(body, self.items, self.url)
+            previous = _not_repeated(page_items, previous, self.url, self.page_param)
             # As with offsets: with a page count, a short page midway is not the end.
             if self.total_pages is None:
                 last = len(page_items) < self.page_size
@@ -163,7 +191,13 @@ class PageNumberPaginator(Paginator):
 
 @dataclass(frozen=True, slots=True)
 class LinkHeaderPaginator(Paginator):
-    """RFC 8288 `Link: <url>; rel="next"` headers. The next URL already carries the query."""
+    """RFC 8288 `Link: <url>; rel="next"` headers. The next URL already carries the query.
+
+    A `next` link is the API's to choose, and can name any host. One on another origin (scheme,
+    host or port; an upgrade from http to https on the same host aside, as requests allows on a
+    redirect) is refused, since the client would send its credentials there. With
+    `allow_other_hosts=True` it is followed, but without the client's credentials.
+    """
 
     client: HttpClient
     url: str
@@ -171,12 +205,20 @@ class LinkHeaderPaginator(Paginator):
     items: Locator
     params: Params = field(default_factory=dict)
     start: str | None = None
+    max_pages: int | None = None
+    allow_other_hosts: bool = False
 
-    def pages(self) -> Iterator[Page]:
+    def __post_init__(self) -> None:
+        _check_max_pages(self.max_pages)
+
+    def _pages(self) -> Iterator[Page]:
         url, params = (self.start, None) if self.start else (self.url, self.params)
+        # Judged against `url`, the caller's own, never against `start`: a saved checkpoint may
+        # be a link another host gave.
+        authenticated = self._credentials_for(url, url)
         seen: set[str] = set()
         while True:
-            response = self.client.get_json_response(url, params)
+            response = self.client.get_json_response(url, params, authenticated=authenticated)
             seen.add(response.url)
             next_url = _next_link(response)
             # A `next` link back to a page already read (itself, or one before) would loop forever.
@@ -184,11 +226,42 @@ class LinkHeaderPaginator(Paginator):
                 raise InvalidResponseError(
                     f"{location(url)} links as next to a page it had already returned"
                 )
+            next_authenticated = (
+                self._credentials_for(next_url, url) if next_url is not None else True
+            )
             # `response.url` is this page's own URL, query included.
             yield Page(_items(response.body, self.items, url), next_url, next_url or response.url)
             if next_url is None:
                 return
-            url, params = next_url, None
+            url, params, authenticated = next_url, None, next_authenticated
+
+    def _credentials_for(self, target: str, linked_from: str) -> bool:
+        """Whether `target` gets the client's credentials; raises if it may not be followed."""
+        if same_origin(self.url, target):
+            return True
+        if not self.allow_other_hosts:
+            raise InvalidResponseError(
+                f"{location(linked_from)} links as next to another host "
+                f"({printable(location(target), 60)}): not followed with credentials"
+            )
+        return False
+
+
+def _check_max_pages(max_pages: int | None) -> None:
+    if max_pages is not None and max_pages < 1:
+        raise ValueError("max_pages must be at least 1")
+
+
+def _not_repeated(
+    page_items: list[Any], previous: list[Any] | None, url: str, param: str
+) -> list[Any]:
+    """The page, unless it is the same non-empty page as the one before: an API that ignores
+    `param` answers the first page forever, and asking again would never end."""
+    if page_items and page_items == previous:
+        raise InvalidResponseError(
+            f"{location(url)} answered the same page twice: it seems to ignore `{param}`"
+        )
+    return page_items
 
 
 def _locate(body: Any, locator: Locator) -> Any:

@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = "==3.14.11"
 dependencies = [
     "requests==2.34.2",
+    # Imported directly: `HTTPResponse.read1` (urllib3 2.2), `NameResolutionError` (2.0) and the
+    # connection classes the deadline watchdog hooks; requests alone would allow urllib3 1.26.
+    "urllib3==2.8.1",
 ]
 
 [dependency-groups]

@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -7,6 +8,7 @@ import requests
 import responses
 from connector_sdk import (
     CallBudget,
+    FailedResponse,
     HttpClient,
     InvalidResponseError,
     Quota,
@@ -172,6 +174,7 @@ SPRINGFIELD_IL = {
     "country": "United States",
     "admin1": "Illinois",
     "feature_code": "PPLA",
+    "population": 114394,
 }
 # What the live API answers for "Springfield, Illinois" (2026-12-23), past the city itself.
 SPRINGFIELD_PARK = {
@@ -201,6 +204,7 @@ def test_finds_places_by_name_with_what_tells_namesakes_apart(client):
             country="United States",
             region="Illinois",
             feature_code="PPLA",
+            population=114394,
         )
     ]
     # Asks for Open-Meteo's maximum, to find a populated place among parks and airports.
@@ -388,11 +392,8 @@ def test_refuses_what_open_meteo_cannot_answer(client, options, message):
 
 
 def test_error_reason_reads_open_meteos_error_object():
-    def response(body: bytes) -> requests.Response:
-        answer = requests.Response()
-        answer.status_code = 400
-        answer._content = body
-        return answer
+    def response(body: bytes) -> FailedResponse:
+        return FailedResponse(status=400, headers={}, text=body.decode())
 
     assert error_reason(response(b'{"error":true,"reason":"Latitude must be in range"}')) == (
         "Latitude must be in range"
@@ -464,9 +465,13 @@ def test_a_concurrency_rejection_is_retried_then_unavailable_not_a_spent_quota()
 def test_the_http_client_keeps_within_open_meteos_concurrency_limit():
     http = create_http_client(1, 0)
 
+    # One at a time on the free API, as its docs advise; a plan passes its own.
     assert http._in_flight is not None
-    assert http._in_flight._value == 5
-    assert http._session.get_adapter(FORECAST_URL)._pool_maxsize == 5
+    assert http._in_flight._value == 1
+    assert http._sessions._keep == 1
+    plan = create_http_client(1, 0, max_concurrent_requests=2)
+    assert plan._in_flight is not None
+    assert plan._in_flight._value == 2
 
 
 def test_closes_its_connections(monkeypatch):
@@ -543,11 +548,12 @@ def test_an_api_key_goes_to_the_commercial_host_and_never_into_logs_or_errors(ca
     )
     client = OpenMeteoClient(create_http_client(1, 0), api_key="k3y-s3cr3t")
 
-    with caplog.at_level(logging.INFO), pytest.raises(UpstreamRejectedError) as raised:
+    with caplog.at_level(logging.DEBUG), pytest.raises(UpstreamRejectedError) as raised:
         client.current_conditions([TOKYO])
 
-    assert responses.calls[0].request.params["apikey"] == "k3y-s3cr3t"
-    assert "apikey=***" in caplog.text
+    request = responses.calls[0].request
+    assert request.headers["x-api-key"] == "k3y-s3cr3t"
+    assert "k3y-s3cr3t" not in request.url
     assert "k3y-s3cr3t" not in caplog.text
     assert "k3y-s3cr3t" not in str(raised.value)
     assert str(raised.value) == "customer-api.open-meteo.com/v1/forecast answered 400 (Bad Request)"
@@ -566,8 +572,8 @@ def test_a_key_sends_geocoding_to_its_customer_host_too_unless_told_otherwise():
 
     first, second = (call.request for call in responses.calls)
     assert first.url.startswith(CUSTOMER_GEOCODING_URL)
-    assert first.params["apikey"] == "k"
-    assert second.params["apikey"] == "g"
+    assert (first.headers["x-api-key"], second.headers["x-api-key"]) == ("k", "g")
+    assert "apikey" not in first.params
 
 
 @responses.activate
@@ -577,6 +583,7 @@ def test_without_a_key_geocoding_uses_the_free_host_and_sends_no_key():
     OpenMeteoClient(create_http_client(1, 0)).search_places("Springfield", limit=1)
 
     assert "apikey" not in responses.calls[0].request.params
+    assert "x-api-key" not in responses.calls[0].request.headers
 
 
 @responses.activate
@@ -606,3 +613,142 @@ def test_quotas_are_the_free_tiers_unless_the_caller_passes_its_plans():
 def test_sends_a_connect_and_a_read_timeout():
     assert create_http_client(10, 0)._timeout == (3.05, 10)
     assert create_http_client(10, 0, connect_timeout_seconds=5)._timeout == (5, 10)
+
+
+@responses.activate
+def test_asks_for_celsius_explicitly(client):
+    responses.get(FORECAST_URL, json=answer())
+
+    client.current_conditions([TOKYO])
+
+    assert responses.calls[0].request.params["temperature_unit"] == "celsius"
+
+
+@responses.activate
+def test_a_commercial_key_over_its_monthly_allowance_is_a_spent_quota():
+    # docs/api-rate-limiting.md: HTTP 403 with the reason "Your API key is over quota.", no wait.
+    responses.get(
+        CUSTOMER_FORECAST_URL,
+        status=403,
+        json={"error": True, "reason": "Your API key is over quota."},
+    )
+    client = OpenMeteoClient(create_http_client(1, 3), api_key="k3y")
+
+    with pytest.raises(QuotaExhaustedError) as raised:
+        client.current_conditions([TOKYO])
+
+    assert (raised.value.status, raised.value.retry_after_seconds) == (403, None)
+    assert str(raised.value).endswith(": Your API key is over quota.")
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_another_403_is_still_a_rejection():
+    responses.get(CUSTOMER_FORECAST_URL, status=403, json={"error": True, "reason": "Forbidden"})
+
+    with pytest.raises(UpstreamRejectedError):
+        OpenMeteoClient(create_http_client(1, 0), api_key="k3y").current_conditions([TOKYO])
+
+
+@responses.activate
+def test_a_read_timeout_is_not_retried_while_the_first_request_may_still_be_queued():
+    responses.get(FORECAST_URL, body=requests.ReadTimeout("slow"))
+    http = create_http_client(1, 3)
+    http._sleep = pytest.fail
+
+    with pytest.raises(UpstreamUnavailableError, match=r"timed out waiting for the answer$"):
+        OpenMeteoClient(http).current_conditions([TOKYO])
+
+    assert len(responses.calls) == 1
+
+
+def test_every_call_has_a_deadline_the_caller_can_set():
+    assert create_http_client(10, 3)._deadline_seconds == 30
+    assert create_http_client(10, 3, deadline_seconds=5)._deadline_seconds == 5
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+@responses.activate
+def test_nan_or_infinity_makes_that_point_unusable(client, literal):
+    good = json.dumps(answer(LONDON) | {"location_id": 1})
+    bad = json.dumps(answer(TOKYO)).replace(
+        '"temperature_2m": 15.0', f'"temperature_2m": {literal}'
+    )
+    responses.get(FORECAST_URL, body=f"[{bad}, {good}]", content_type="application/json")
+
+    bad_point, good_point = client.current_conditions([TOKYO, LONDON])
+
+    assert isinstance(bad_point, InvalidResponseError)
+    assert "current.temperature_2m" in str(bad_point)
+    assert isinstance(good_point, CurrentConditions)
+
+
+@pytest.mark.parametrize("time", [-1, 99999999999999999])
+@responses.activate
+def test_a_time_no_datetime_can_hold_makes_that_point_unusable(client, time):
+    responses.get(FORECAST_URL, json=numbered(answer(TOKYO, time=time), answer(LONDON)))
+
+    bad_point, good_point = client.current_conditions([TOKYO, LONDON])
+
+    assert isinstance(bad_point, InvalidResponseError)
+    assert "current.time" in str(bad_point)
+    assert isinstance(good_point, CurrentConditions)
+
+
+def test_caps_an_answer_at_two_mebibytes_unless_told_otherwise():
+    assert create_http_client(10, 3)._max_response_bytes == 2 * 1024 * 1024
+    assert create_http_client(10, 3, max_response_bytes=4096)._max_response_bytes == 4096
+
+
+@pytest.mark.parametrize("unit", ["\u0000", "\ud800", "x" * 500])
+@responses.activate
+def test_an_unknown_unit_is_never_copied_raw_into_the_error(client, unit):
+    # JSON allows "\u0000" and a lone surrogate; PostgreSQL refuses both in text and jsonb.
+    body = json.dumps(answer(wind_unit=unit))
+    responses.get(FORECAST_URL, body=body, content_type="application/json")
+
+    (conditions,) = client.current_conditions([TOKYO])
+
+    assert isinstance(conditions, InvalidResponseError)
+    message = str(conditions)
+    assert message.startswith("Open-Meteo used an unknown unit: ")
+    assert message.isprintable()
+    assert message.encode("utf-8")  # no lone surrogate: it would raise
+    assert len(message) < 100
+
+
+@responses.activate
+def test_a_place_without_a_known_population_has_none(client):
+    """Open-Meteo leaves out empty fields (/en/docs/geocoding-api)."""
+    unknown = {key: value for key, value in SPRINGFIELD_IL.items() if key != "population"}
+    responses.get(GEOCODING_URL, json={"results": [unknown]})
+
+    (place,) = client.search_places("Springfield", limit=1)
+
+    assert place.population is None
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [(180 - TOKYO.latitude, TOKYO.longitude), (TOKYO.latitude, TOKYO.longitude + 180)],
+)
+@responses.activate
+def test_an_answer_for_a_point_off_the_globe_is_unusable(client, latitude, longitude):
+    payload = answer(TOKYO) | {"latitude": latitude, "longitude": longitude}
+    responses.get(FORECAST_URL, json=numbered(payload, answer(LONDON)))
+
+    bad, good = client.current_conditions([TOKYO, LONDON])
+
+    assert isinstance(bad, InvalidResponseError)
+    assert isinstance(good, CurrentConditions)
+
+
+@pytest.mark.parametrize("population", [10**310, -5, 10**10 + 1])
+@responses.activate
+def test_a_population_no_place_has_reads_as_unknown_and_keeps_the_match(client, population):
+    responses.get(GEOCODING_URL, json={"results": [{**SPRINGFIELD_IL, "population": population}]})
+
+    (place,) = client.search_places("Springfield", limit=1)
+
+    assert place.population is None
+    assert place.geonames_id == SPRINGFIELD_IL["id"]

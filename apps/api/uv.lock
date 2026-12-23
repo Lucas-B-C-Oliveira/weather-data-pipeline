@@ -229,14 +229,12 @@ source = { editable = "../../packages/connector-open-meteo" }
 dependencies = [
     { name = "connector-sdk" },
     { name = "pydantic" },
-    { name = "requests" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "connector-sdk", editable = "../../packages/connector-sdk" },
     { name = "pydantic", specifier = "==2.14.4" },
-    { name = "requests", specifier = "==2.34.2" },
 ]
 
 [package.metadata.requires-dev]
@@ -253,10 +251,14 @@ version = "1.0.0"
 source = { editable = "../../packages/connector-sdk" }
 dependencies = [
     { name = "requests" },
+    { name = "urllib3" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "requests", specifier = "==2.34.2" }]
+requires-dist = [
+    { name = "requests", specifier = "==2.34.2" },
+    { name = "urllib3", specifier = "==2.8.1" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -831,6 +833,9 @@ wheels = [
 binary = [
     { name = "psycopg-binary", marker = "implementation_name != 'pypy'" },
 ]
+c = [
+    { name = "psycopg-c", marker = "implementation_name != 'pypy'" },
+]
 pool = [
     { name = "psycopg-pool" },
 ]
@@ -852,6 +857,12 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/bd/f5/9a11c6c35ca43fee5e75df7c949d70fe19e4a6ae38afc422b9a1b1340f0a/psycopg_binary-3.3.10-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:23ee851a9f325c58ea96732446eace1b4e86f26009d69894ce5304b1986d39b4", size = 3632510, upload-time = "2026-12-08T10:25:58.935Z" },
     { url = "https://files.pythonhosted.org/packages/d6/f1/8f885335595c1b876057dc68753a2050d563b37974da82cfd0507b483e28/psycopg_binary-3.3.10-cp314-cp314-win_amd64.whl", hash = "sha256:9440af15b23eda26c93a1f0021c8a4c0cb3f79e0163080ec2453bb4b9622958f", size = 3010762, upload-time = "2026-12-08T10:26:02.319Z" },
 ]
+
+[[package]]
+name = "psycopg-c"
+version = "3.3.10"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fe/00/4f16c92d5f4779a39a8dbae36f07f152f5429f74a931e42ea5791d7ec6fc/psycopg_c-3.3.10.tar.gz", hash = "sha256:6591572660e5e7d34bfc8eacad1886414feed3d11ba6e5fb9a6278e1ffc4ee3c", size = 712800, upload-time = "2026-12-08T10:27:07.868Z" }
 
 [[package]]
 name = "psycopg-pool"
@@ -969,6 +980,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/79/42/bb4641652e58dedeac2ec51abc1f8cae4fee4ec63899a0999016229a0f2a/pytest-9.2.0.tar.gz", hash = "sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b", size = 1797555, upload-time = "2026-10-27T21:30:20.728Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl", hash = "sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588", size = 411776, upload-time = "2026-10-27T21:30:19.131Z" },
+]
+
+[[package]]
+name = "pytest-timeout"
+version = "2.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ac/82/4c9ecabab13363e72d880f2fb504c5f750433b2b6f16e99f4ec21ada284c/pytest_timeout-2.4.0.tar.gz", hash = "sha256:7e68e90b01f9eff71332b25001f85c75495fc4e3a836701876183c4bcfd0540a", size = 17973, upload-time = "2025-05-05T19:44:34.99Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fa/b6/3127540ecdf1464a00e5a01ee60a1b09175f6913f0644ac748494d9c4b21/pytest_timeout-2.4.0-py3-none-any.whl", hash = "sha256:c42667e5cdadb151aeb5b26d114aff6bdf5a907f176a007a30b940d3d865b5c2", size = 14382, upload-time = "2025-05-05T19:44:33.502Z" },
 ]
 
 [[package]]
@@ -1272,7 +1295,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "file-naming" },
     { name = "pandas" },
-    { name = "psycopg", extra = ["binary", "pool"] },
+    { name = "psycopg", extra = ["pool"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
@@ -1286,9 +1309,14 @@ dev = [
     { name = "httpx2" },
     { name = "mypy" },
     { name = "pandas-stubs" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pytest" },
+    { name = "pytest-timeout" },
     { name = "responses" },
     { name = "ruff" },
+]
+production = [
+    { name = "psycopg", extra = ["c"] },
 ]
 
 [package.metadata]
@@ -1300,7 +1328,7 @@ requires-dist = [
     { name = "fastapi", specifier = "==0.168.4" },
     { name = "file-naming", editable = "../../packages/file-naming" },
     { name = "pandas", specifier = "==3.1.2" },
-    { name = "psycopg", extras = ["binary", "pool"], specifier = "==3.3.10" },
+    { name = "psycopg", extras = ["pool"], specifier = "==3.3.10" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pydantic-settings", specifier = "==2.16.4" },
     { name = "python-dotenv", specifier = "==1.2.4" },
@@ -1314,10 +1342,13 @@ dev = [
     { name = "httpx2", specifier = "==2.18.1" },
     { name = "mypy", specifier = "==2.5.0" },
     { name = "pandas-stubs", specifier = "==3.1.2.261202" },
+    { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
     { name = "pytest", specifier = "==9.2.0" },
+    { name = "pytest-timeout", specifier = "==2.4.0" },
     { name = "responses", specifier = "==0.26.3" },
     { name = "ruff", specifier = "==0.17.8" },
 ]
+production = [{ name = "psycopg", extras = ["c"], specifier = "==3.3.10" }]
 
 [[package]]
 name = "websockets"

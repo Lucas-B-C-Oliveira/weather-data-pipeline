@@ -16,13 +16,15 @@ the sink): a failure then repeats work instead of losing it (at-least-once), as 
 """
 
 import json
+import math
 import os
 import tempfile
+import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 
-from connector_sdk.errors import InvalidResponseError
+from connector_sdk.errors import InvalidResponseError, printable
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 
@@ -52,19 +54,24 @@ class MemoryStateStore:
 
 class JsonFileStateStore:
     """One JSON file, replaced atomically on every save: a crash leaves the old or the new state,
-    never half of one. Meant for one writer at a time."""
+    never half of one. Threads sharing one store save one at a time, so none loses another's
+    stream; separate processes writing one file are not coordinated: one writer process."""
 
     def __init__(self, path: Path | str) -> None:
         self._path = Path(path)
         self._state = self._load()
+        self._lock = threading.Lock()
 
     def get(self, stream: str) -> JsonValue:
         return self._state.get(stream)
 
     def set(self, stream: str, checkpoint: JsonValue) -> None:
-        state = {**self._state, stream: checkpoint}
-        self._write(state)
-        self._state = state
+        # Read, change and write as one step: two threads saving at once would otherwise each
+        # write the state they read, without the other's stream.
+        with self._lock:
+            state = {**self._state, stream: checkpoint}
+            self._write(state)
+            self._state = state
 
     def _load(self) -> dict[str, JsonValue]:
         if not self._path.exists():
@@ -143,12 +150,16 @@ class Watermark:
             self._delivered: set[str | int] = set()
         else:
             self._current, self._delivered = _parse_watermark(saved, stream)
-        # The highest value seen in this run, to check the API sends items in ascending order.
+        # The highest value seen since the query began, to check the API sends items in order.
         self._last_seen: Ordered | None = None
 
     @property
     def start(self) -> Ordered | None:
-        """Ask the API for items whose value is at or after this one; None: from the beginning."""
+        """Ask the API for items whose value is at or after this one; None: from the beginning.
+
+        Reading it begins a query: the ascending-order check starts over, so asking again from
+        here after a failed write (the same items, from the top) is not taken for disorder."""
+        self._last_seen = None
         return self._current
 
     def new_items(self, items: Iterable[Any]) -> list[Any]:
@@ -159,9 +170,10 @@ class Watermark:
         for item in items:
             value = self._value_of(item)
             if self._last_seen is not None and self._compare(value, self._last_seen) < 0:
+                seen, before = printable(repr(value), 40), printable(repr(self._last_seen), 40)
                 raise InvalidResponseError(
                     f"Stream {self._stream!r} is not in ascending order of its watermark: "
-                    f"{value!r} came after {self._last_seen!r}"
+                    f"{seen} came after {before}"
                 )
             self._last_seen = value
             if self._current is not None:
@@ -197,17 +209,27 @@ class Watermark:
 
     def _value_of(self, item: Any) -> Ordered:
         value = self._value(item)
-        if not isinstance(value, str | int | float) or isinstance(value, bool):
+        if not _orderable(value):
             raise InvalidResponseError(f"Stream {self._stream!r} has an item without a watermark")
         return value
+
+
+def _orderable(value: Any) -> TypeGuard[Ordered]:
+    """Text, or a finite number. Not a bool, and not NaN or infinity: JSON parsers accept `NaN`,
+    and NaN compares neither below nor above anything, so a watermark at NaN would never move and
+    the order check would never fire."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return isinstance(value, str | int)
 
 
 def _parse_watermark(saved: JsonValue, stream: str) -> tuple[Ordered | None, set[str | int]]:
     if isinstance(saved, dict):
         value, keys = saved.get("value"), saved.get("keys")
         if (
-            isinstance(value, str | int | float)
-            and not isinstance(value, bool)
+            _orderable(value)
             and isinstance(keys, list)
             and all(isinstance(k, str | int) and not isinstance(k, bool) for k in keys)
         ):

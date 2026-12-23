@@ -7,9 +7,11 @@ collection) stays as it was. So every consumer gets its age at the moment it ask
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-# Open-Meteo's current values are model data for a 15-minute interval, stamped with its start
-# (see `collect/quality.py`). Up to 30 minutes old, a reading is from the interval now running or
-# the one before it: fresh.
+from weather.models import MAX_CLOCK_SKEW
+
+# Open-Meteo's current values are model data, stamped (observed, not documented: see
+# `collect/quality.py`) with the latest 15-minute step at or before the request. Up to 30 minutes
+# old, a reading is from that step or the one before it: fresh.
 FRESH_FOR = timedelta(minutes=30)
 # Past this, the weather has likely changed, and the models behind it have been re-run (every 1
 # to 6 hours): worth collecting again. The same limit as the collection-time check in
@@ -29,7 +31,11 @@ def age_minutes(observed_at: datetime, now: datetime) -> int:
 
 
 def freshness(observed_at: datetime, now: datetime) -> Freshness:
+    """`stale` too for a time further ahead of now than clocks disagree (`MAX_CLOCK_SKEW`): a
+    reading stamped in the future is not current, whatever its age reads as."""
     age = now - observed_at
+    if age < -MAX_CLOCK_SKEW:
+        return Freshness.STALE
     if age <= FRESH_FOR:
         return Freshness.FRESH
     if age <= AGEING_FOR:

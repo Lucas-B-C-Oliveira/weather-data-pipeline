@@ -1,6 +1,11 @@
 # ruff: noqa: S105, S106  (fake credentials for a fake token endpoint)
 import base64
+import contextlib
+import gzip
 import logging
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -349,3 +354,108 @@ def test_the_token_request_has_a_connect_and_a_read_timeout():
     client(ClientCredentialsAuth(oauth)).get_json(URL)
 
     assert calls_to(TOKEN_URL)[0].req_kwargs["timeout"] == (2, 7)
+
+
+class SlowTokenHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        time.sleep(4)  # an authorization server that stalls
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture
+def slow_token_url():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowTokenHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/token"
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_stalling_token_endpoint_is_cut_at_the_calls_deadline(slow_token_url):
+    auth = ClientCredentialsAuth(OAuth2Client(slow_token_url, "my-client", SECRET))
+    http = HttpClient(timeout_seconds=10, deadline_seconds=1, retry=RetryPolicy(0), auth=auth)
+    started = time.monotonic()
+
+    with pytest.raises(UpstreamUnavailableError):
+        http.get_json(URL)
+
+    assert time.monotonic() - started < 2  # not the token endpoint's 4 s
+
+
+def test_waiting_for_another_threads_token_ends_at_the_calls_deadline():
+    auth = ClientCredentialsAuth(OAUTH)
+    auth._lock.acquire()  # another thread is renewing, and taking its time
+    http = HttpClient(timeout_seconds=10, deadline_seconds=0.5, retry=RetryPolicy(0), auth=auth)
+    started = time.monotonic()
+    try:
+        with pytest.raises(UpstreamUnavailableError):
+            http.get_json(URL)
+    finally:
+        auth._lock.release()
+
+    assert time.monotonic() - started < 1.5
+
+
+# Nested past Python's recursion limit (60,000 levels raise RecursionError on CPython 3.14), and
+# under the 64 KiB a token answer may hold, so the parser is what refuses it.
+DEEP = "[" * 60_000
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "message"),
+    [
+        (200, InvalidResponseError, "did not answer with JSON"),
+        (400, UpstreamRejectedError, "answered 400: no error code"),
+    ],
+)
+@responses.activate
+def test_a_token_answer_nested_too_deeply_is_a_typed_error_not_a_crash(status, error, message):
+    responses.post(TOKEN_URL, status=status, body=DEEP, content_type="application/json")
+
+    with pytest.raises(error, match=message):
+        client(ClientCredentialsAuth(OAUTH)).get_json(URL)
+
+
+class GzipBombTokenHandler(BaseHTTPRequestHandler):
+    body = gzip.compress(b'{"access_token": "' + b"a" * (5 * 1024 * 1024) + b'"}', 9)
+
+    def do_POST(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(self.body)))
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            self.wfile.write(self.body)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+def test_a_token_answer_larger_than_allowed_once_decoded_is_refused():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), GzipBombTokenHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    token_url = f"http://127.0.0.1:{server.server_address[1]}/token"
+    try:
+        with pytest.raises(InvalidResponseError, match="answered more than 65,536 bytes"):
+            client(ClientCredentialsAuth(OAuth2Client(token_url, "id", SECRET))).get_json(URL)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@responses.activate
+def test_a_token_endpoint_that_redirects_is_not_followed():
+    responses.post(TOKEN_URL, status=307, headers={"Location": "https://evil.example.com/token"})
+    responses.post("https://evil.example.com/token", json={"access_token": "t"})
+
+    with pytest.raises(UpstreamRejectedError, match="a redirect, not followed"):
+        client(ClientCredentialsAuth(OAUTH)).get_json(URL)
+
+    assert not calls_to("https://evil.example.com")

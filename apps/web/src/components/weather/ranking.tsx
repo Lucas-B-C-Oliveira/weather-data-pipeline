@@ -112,7 +112,7 @@ export async function RankingTable({
                     <div className="flex flex-wrap items-center gap-x-2 font-medium">
                       <Link
                         href={cityHref(reading.city_id)}
-                        className="whitespace-nowrap underline-offset-4 hover:underline focus-visible:underline"
+                        className="underline-offset-4 hover:underline focus-visible:underline"
                       >
                         <span aria-hidden className="mr-2">
                           {flag(reading.country_code)}

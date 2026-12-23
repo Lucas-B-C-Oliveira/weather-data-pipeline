@@ -15,4 +15,8 @@ describe("Attribution", () => {
     expect(html).toMatch(/converted to °F and mph and ranked/);
     expect(html).toContain('href="https://www.geonames.org/"');
   });
+
+  it("credits the UK Met Office's share-alike licence for the UK and Ireland", () => {
+    expect(html).toContain('href="https://creativecommons.org/licenses/by-sa/4.0/"');
+  });
 });

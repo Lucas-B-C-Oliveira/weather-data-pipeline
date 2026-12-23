@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { env } from "@/env";
+import { withCredit } from "@/lib/api/credit";
 import { resilientFetch } from "@/lib/api/resilient-fetch";
 import { upstreamFailure } from "@/lib/api/upstream-failure";
 
@@ -27,9 +28,9 @@ export async function GET(request: NextRequest) {
   if (!upstream?.ok) return upstreamFailure(upstream);
   // The API names the file (see packages/file-naming); pass its name through unchanged.
   return new Response(upstream.body, {
-    headers: {
+    headers: withCredit(upstream, {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": upstream.headers.get("Content-Disposition") ?? "attachment",
-    },
+    }),
   });
 }

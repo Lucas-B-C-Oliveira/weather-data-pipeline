@@ -1,6 +1,6 @@
 """The latest weather of each city: as JSON, as the exercise's CSV, and as charts."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Annotated
 
@@ -8,6 +8,7 @@ from charts import ImageFormat
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from file_naming import generate_file_name
 
+from weather.api.bulkhead import QUEUE_SECONDS, ChartThreads, run_in
 from weather.api.dependencies import Clock, Names, Repository
 from weather.api.parameters import CitiesQuery, CityIdsQuery
 from weather.api.problems import DATABASE_UNAVAILABLE_RESPONSE, problem_response
@@ -15,6 +16,7 @@ from weather.api.schemas import Order, RankedReading
 from weather.attribution import LINK_HEADER
 from weather.export import charts as weather_charts
 from weather.export.csv import to_csv
+from weather.models import MAX_CLOCK_SKEW
 from weather.process.report import (
     Metric,
     ReportRow,
@@ -23,6 +25,10 @@ from weather.process.report import (
     WindSpeedUnit,
     rank_cities,
 )
+
+# A chart's bars when the request sets no `limit`: the first of the ranking. Every city ever
+# collected (a thousand) would draw for seconds under matplotlib's lock, and no one reads it.
+CHART_BARS = 50
 
 router = APIRouter(prefix="/v1", tags=["Weather"], responses={503: DATABASE_UNAVAILABLE_RESPONSE})
 
@@ -37,10 +43,13 @@ OrderQuery = Annotated[
 LimitQuery = Annotated[
     int | None, Query(ge=1, le=100, description="Keep only the first N cities after ranking.")
 ]
+# Ten years: far past any reading worth ranking, and well inside what a timedelta can hold.
+MAX_AGE_MINUTES = 10 * 365 * 24 * 60
 MaxAgeQuery = Annotated[
     int | None,
     Query(
         ge=1,
+        le=MAX_AGE_MINUTES,
         description="Only readings whose `observed_at` is at most this many minutes ago: `180` "
         "leaves out the stale ones, so cities collected hours apart are not ranked as if "
         "together.",
@@ -96,7 +105,12 @@ Filter = Annotated[RankingFilter, Depends(ranking_filter)]
 def _ranked_rows(
     repository: Repository, names: Names, metric: Metric, ranking: RankingFilter
 ) -> list[ReportRow]:
-    readings = repository.latest_readings(ranking.cities, ranking.city_ids)
+    # A reading stamped further ahead than clocks disagree (a source's bad clock) never becomes
+    # a city's latest: it would hide every correct reading after it. It stays in the history,
+    # flagged by its quality check.
+    readings = repository.latest_readings(
+        ranking.cities, ranking.city_ids, not_after=ranking.now + MAX_CLOCK_SKEW
+    )
     if ranking.max_age is not None:
         oldest = ranking.now - ranking.max_age
         readings = [reading for reading in readings if reading.observed_at >= oldest]
@@ -187,11 +201,22 @@ def download_weather_csv(
             "content": {"image/png": {}, "image/svg+xml": {}},
         },
         404: problem_response(404, NO_READINGS),
+        503: problem_response(
+            503,
+            "Every thread for this is busy. Try again shortly.",
+            headers={
+                "Retry-After": {
+                    "description": "Seconds to wait before asking again.",
+                    "schema": {"type": "integer", "example": 5},
+                }
+            },
+        ),
     },
 )
-def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
+async def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
     repository: Repository,
     names: Names,
+    chart_threads: ChartThreads,
     metric: Metric,
     chart_format: ImageFormat,
     ranking: Filter,
@@ -201,25 +226,34 @@ def render_weather_chart(  # noqa: PLR0913, PLR0917 - each one is part of the HT
         Query(description="The page the chart sits on: `dark` or `light` colours around the bars."),
     ] = weather_charts.ChartTheme.DARK,
 ) -> Response:
-    """A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON.
+    """A bar chart of `temperature`, `humidity` or `wind_speed`, ranked like the JSON: the first
+    50 cities of the ranking unless `limit` asks for another number (up to 100), since a bar per
+    city ever collected would be unreadable and slow to draw.
 
     Drawn by the `charts` package (matplotlib today). Ask for `.png` (image) or `.svg` (plot):
-    `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`.
+    `/v1/weather/charts/temperature.png`, `/v1/weather/charts/humidity.svg`. Drawn in threads of
+    their own (`api/bulkhead.py`): a burst of charts never delays `/health` or the other reads.
+    A chart that cannot start drawing within 5 s is refused (`503`, with `Retry-After`).
     """
-    rows = _ranked_rows(repository, names, metric, ranking)
-    if not rows:
+    bars = replace(ranking, limit=ranking.limit or CHART_BARS)
+
+    def draw() -> bytes | None:
+        rows = _ranked_rows(repository, names, metric, bars)
+        if not rows:
+            return None
+        renderer = weather_charts.RENDERERS[theme]
+        return weather_charts.render_weather_chart(
+            rows, metric, chart_format, renderer=renderer, units=units
+        )
+
+    image = await run_in(chart_threads, draw, queue_seconds=QUEUE_SECONDS)
+    if image is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_READINGS)
     file_name = generate_file_name(
         "weather-chart", f"{metric}-ranked-{ranking.order}", chart_format
     )
     return Response(
-        weather_charts.render_weather_chart(
-            rows,
-            metric,
-            chart_format,
-            renderer=weather_charts.RENDERERS[theme],
-            units=units,
-        ),
+        image,
         media_type=chart_format.media_type,
         # `inline` shows the chart; the name is what a browser saves it as.
         headers={"Content-Disposition": f'inline; filename="{file_name}"', "Link": LINK_HEADER},

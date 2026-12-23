@@ -3,7 +3,7 @@
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
@@ -12,10 +12,12 @@ from uuid import UUID
 class City:
     """A place weather is collected for. `id` is its identity: many places share a name."""
 
-    # `geonames:<id>`, the GeoNames id Open-Meteo's geocoding gives. Cities stored before ids
-    # existed have `legacy:<name>` (migration 0004) until a run resolves a place of that name
-    # within 25 km and stores its weather (`collect/cities.py`). While the geocoder cannot be
-    # reached, it is collected under its legacy id: only the geocoder knows its GeoNames id.
+    # `geonames:<id>`, the id Open-Meteo's geocoding gives, which is the GeoNames id as observed
+    # (New York is 5128581 in both); Open-Meteo documents it only as a "Unique ID for this
+    # location". Cities stored before ids existed have `legacy:<name>` (migration 0004) until a
+    # run resolves a place of that name within 25 km and stores its weather (`collect/cities.py`).
+    # While the geocoder cannot be reached, it is collected under its legacy id: only the geocoder
+    # knows its GeoNames id.
     id: str
     name: str
     latitude: float
@@ -25,10 +27,16 @@ class City:
     # The first-level division: a state, province or region, such as "Illinois".
     region: str | None = None
     # Whether its name alone, unqualified, finds this city: a predefined city, or one a run
-    # resolved from its bare name ("Springfield" -> the geocoder's first match). Not one found only
-    # through a qualifier ("Paris, US" is Paris, Texas: "Paris" alone is Paris, France). A fact
-    # about how the city is named, not part of what it is, so it takes no part in equality.
+    # resolved from its bare name, that name being the city's ("Springfield" -> Springfield,
+    # Missouri). Not one found only through a qualifier ("Paris, US" is Paris, Texas: "Paris" alone
+    # is Paris, France), nor one bearing another name than the one asked ("Spri" -> Springfield):
+    # such a city is named bare only if its own name already finds it (a predefined city, or one
+    # collected by its own name). A fact about how the city is named, not part of what it is, so
+    # it takes no part in equality.
     resolves_by_name: bool = field(default=False, compare=False)
+    # Its number of inhabitants, from the geocoder (None when unknown): it ranks namesakes when a
+    # place is resolved (`collect/collector.py`), and is not stored.
+    population: int | None = field(default=None, compare=False)
 
     @property
     def place(self) -> str:
@@ -94,6 +102,11 @@ class CityNames:
 
 def _place_key(city: City) -> tuple[str, str]:
     return _plain(city.name), _plain(city.place)
+
+
+# How far ahead of our clock a reading's time may be and still be current: clocks disagree a
+# little. Further ahead, it is a doubtful value: kept, flagged, never shown as the latest.
+MAX_CLOCK_SKEW = timedelta(minutes=30)
 
 
 @dataclass(frozen=True, slots=True)

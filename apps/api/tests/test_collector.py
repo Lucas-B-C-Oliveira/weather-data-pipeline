@@ -1,3 +1,9 @@
+import logging
+from dataclasses import replace
+
+import pytest
+from connector_sdk import UpstreamRejectedError
+
 from tests.conftest import (
     LISBON,
     SPRINGFIELD_IL,
@@ -7,9 +13,9 @@ from tests.conftest import (
     reading,
 )
 from tests.fakes import FakeGeocoder, FakeProvider
-from weather.collect.cities import DEFAULT_CITIES
-from weather.collect.collector import WeatherCollector
-from weather.models import City, CityFailure, CityResolution
+from weather.collect.cities import DEFAULT_CITIES, CityQuery
+from weather.collect.collector import TimeLimit, WeatherCollector, exact_name_first
+from weather.models import City, CityFailure, CityNames, CityResolution
 
 # In the geocoder's order: the best match first.
 SPRINGFIELDS = FakeGeocoder(SPRINGFIELD_MO, SPRINGFIELD_IL, SPRINGFIELD_MA)
@@ -293,3 +299,176 @@ def test_marks_the_cities_their_name_alone_found():
     # Tokyo is predefined; "Springfield" alone found Missouri; Illinois took a qualifier.
     assert found_alone == {TOKYO.id: True, SPRINGFIELD_MO.id: True, SPRINGFIELD_IL.id: False}
     assert [r.city.resolves_by_name for r in collection.resolutions] == [True, True, False]
+
+
+def test_logs_what_open_meteo_answered_when_it_fails(caplog):
+    class Rejecting:
+        def fetch_current(self, cities):
+            raise UpstreamRejectedError(
+                "api.open-meteo.com/v1/forecast answered 400 (Bad Request)",
+                status=400,
+                body_excerpt='{"reason":"Cannot initialize WeatherVariable"}',
+            )
+
+    with caplog.at_level(logging.WARNING, logger="weather.collect.collector"):
+        collection = WeatherCollector(Rejecting(), FakeGeocoder()).collect(["Tokyo"])
+
+    assert (
+        collection.failures[0].reason == "api.open-meteo.com/v1/forecast answered 400 (Bad Request)"
+    )
+    assert "status 400" in caplog.text
+    assert "Cannot initialize WeatherVariable" in caplog.text
+
+
+def test_logs_a_geocoding_failure_once_whatever_the_names_it_sinks(caplog):
+    with caplog.at_level(logging.WARNING, logger="weather.collect.collector"):
+        WeatherCollector(FakeProvider(), FakeGeocoder(down=True)).collect(["Lisbon", "Quito"])
+
+    assert caplog.text.count("Open-Meteo geocoding failed") == 1
+
+
+class SlowGeocoder(FakeGeocoder):
+    """Each search takes 4 s of the clock the collection's time limit reads."""
+
+    def __init__(self, clock: list[float], *places: City) -> None:
+        super().__init__(*places)
+        self._clock = clock
+
+    def search(self, name, limit, country_code=None, *, qualifier=None):
+        self._clock[0] += 4
+        return super().search(name, limit, country_code, qualifier=qualifier)
+
+
+def test_a_spent_time_limit_starts_no_new_call_and_says_so():
+    now = [0.0]
+    provider = FakeProvider([reading(LISBON, 18, 70, 4)])
+    geocoder = SlowGeocoder(now, LISBON, SPRINGFIELD_MO)
+    limit = TimeLimit(5, clock=lambda: now[0])
+
+    collection = WeatherCollector(provider, geocoder).collect(
+        ["Lisbon", "Springfield", "Quito"], time_limit=limit
+    )
+
+    # Lisbon (4 s) and Springfield (8 s) were searched; then the 5 s were spent.
+    assert geocoder.searches == 2
+    reason = "Not collected: the run's 5 s were spent"
+    assert collection.failures[0] == CityFailure("Quito", reason)
+    # Nor is the forecast fetched once the time is spent.
+    assert provider.calls == 0
+    assert {failure.reason for failure in collection.failures} == {reason}
+
+
+def test_without_a_time_limit_every_name_is_tried():
+    now = [0.0]
+    geocoder = SlowGeocoder(now, LISBON)
+
+    WeatherCollector(FakeProvider(), geocoder).collect(["Lisbon", "Quito", "Nairobi"])
+
+    assert geocoder.searches == 3
+
+
+def test_an_upstream_reason_is_stored_without_characters_the_database_refuses():
+    class Garbled:
+        def fetch_current(self, cities):
+            raise UpstreamRejectedError("api.open-meteo.com said \x00 bad \ud800 thing")
+
+    collection = WeatherCollector(Garbled(), FakeGeocoder()).collect(["Tokyo"])
+
+    (failure,) = collection.failures
+    assert failure.reason == "api.open-meteo.com said \ufffd bad \ufffd thing"
+
+
+def _place(geonames: int, name: str, region: str, code: str, population: int | None) -> City:
+    country = {
+        "US": "United States",
+        "ZA": "South Africa",
+        "RO": "Romania",
+        "DE": "Germany",
+        "GB": "United Kingdom",
+        "CA": "Canada",
+        "BR": "Brazil",
+        "PK": "Pakistan",
+    }[code]
+    return City(f"geonames:{geonames}", name, 0, 0, code, country, region, population=population)
+
+
+# What Open-Meteo's geocoding answered live (2026-12-23), populated places in its order. It matches
+# three or more characters by name prefix, as the fake does.
+SPRINGS_ZA = _place(1018725, "Springs", "Gauteng", "ZA", 186394)
+SPRINGFIELD_MO_LIVE = _place(4409896, "Springfield", "Missouri", "US", 170188)
+SPRING_TX = _place(4733624, "Spring", "Texas", "US", 54298)
+SPRING_RO = _place(667935, "Şpring", "Alba County", "RO", 2492)
+LONDON_GB = _place(2643743, "London", "England", "GB", 8961989)
+LONDON_CA = _place(6058560, "London", "Ontario", "CA", 422324)
+LONDRINA = _place(3458449, "Londrina", "Paraná", "BR", 581382)
+LOND_PK = _place(1370290, "Lond", "Khyber Pakhtunkhwa", "PK", None)
+FRANKFURT_AM_MAIN = _place(2925533, "Frankfurt am Main", "Hesse", "DE", 650000)
+FRANKFURT_BAVARIA = _place(2925536, "Frankfurt", "Bavaria", "DE", None)
+FRANKFURT_ODER = _place(2925535, "Frankfurt (Oder)", "Brandenburg", "DE", 57107)
+WASHINGTON_DC = _place(4140963, "Washington D.C.", "District of Columbia", "US", 689545)
+WASHINGTON_PA = _place(5218069, "Washington", "Pennsylvania", "US", 13497)
+WASHINGTON_IN = _place(4266586, "Washington", "Indiana", "US", 12078)
+SPRINGFIELD_TOWNSHIP_NJ = _place(7259028, "Springfield Township", "New Jersey", "US", 16846)
+SPRINGFIELD_NJ = _place(5104951, "Springfield", "New Jersey", "US", None)
+SPRINGFIELD_DOWNTOWN_NJ = _place(5104952, "Springfield Downtown", "New Jersey", "US", 1520)
+LIVE = FakeGeocoder(
+    SPRINGS_ZA, SPRINGFIELD_MO_LIVE, SPRING_TX, SPRING_RO,
+    LONDON_GB, LONDON_CA, LONDRINA, LOND_PK,
+    FRANKFURT_AM_MAIN, FRANKFURT_BAVARIA, FRANKFURT_ODER,
+    WASHINGTON_DC, WASHINGTON_PA, WASHINGTON_IN,
+    SPRINGFIELD_TOWNSHIP_NJ, SPRINGFIELD_NJ, SPRINGFIELD_DOWNTOWN_NJ,
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("asked", "collected", "by_name_alone"),
+    [
+        # The exact name, with 29 % of the prefix match's population: preferred.
+        ("Spring", SPRING_TX, True),
+        ("Spring, US", SPRING_TX, False),
+        # The exact names have no population recorded, or 2 %: the first result stays.
+        ("Frankfurt", FRANKFURT_AM_MAIN, False),
+        ("Frankfurt, Germany", FRANKFURT_AM_MAIN, False),
+        ("Washington", WASHINGTON_DC, False),
+        ("Washington, US", WASHINGTON_DC, False),
+        ("Springfield, New Jersey", SPRINGFIELD_TOWNSHIP_NJ, False),
+        # A prefix of the predefined London: that city, which "London" alone finds.
+        ("Lond", LONDON_GB, True),
+    ],
+)
+def test_prefers_the_exact_name_unless_it_is_a_far_smaller_place(asked, collected, by_name_alone):
+    collection = WeatherCollector(FakeProvider(), LIVE).collect([asked])
+
+    (resolution,) = collection.resolutions
+    assert resolution.city.id == collected.id
+    assert resolution.city.resolves_by_name is by_name_alone
+
+
+def test_a_place_bearing_another_name_is_never_named_bare():
+    """Found from "Frankfurt", it is not what "Frankfurt am Main" alone was asked for."""
+    collection = WeatherCollector(FakeProvider(), LIVE).collect(["Frankfurt"])
+
+    (resolution,) = collection.resolutions
+    assert CityNames([resolution.city])(resolution.city) == "Frankfurt am Main (Hesse, Germany)"
+
+
+@pytest.mark.parametrize(
+    ("first", "exact", "preferred"),
+    [
+        (100_000, 10_000, True),  # exactly the share
+        (100_000, 9_999, False),
+        (None, 1, True),  # the first's size unknown: any known size is evidence
+        (100_000, None, False),
+        (100_000, 0, False),
+        (100_000, -50_000, False),
+        (-1, 1, True),
+        # Populations of any size compare exactly: a float product overflows past about 1e308.
+        (10**400, 10**399, True),
+        (10**400, 10**399 - 1, False),
+    ],
+)
+def test_exact_name_first_needs_a_known_population_of_a_tenth(first, exact, preferred):
+    query = CityQuery.parse("Spring")
+    places = [replace(SPRINGS_ZA, population=first), replace(SPRING_TX, population=exact)]
+
+    assert (exact_name_first(query, places)[0].name == "Spring") is preferred

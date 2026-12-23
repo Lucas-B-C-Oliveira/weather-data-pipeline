@@ -1,5 +1,6 @@
 """Database commands. In Docker, run them through pnpm: `pnpm db:<command>`.
 
+weather-db setup       migrate, then seed while there is no data (Compose runs it at start)
 weather-db migrate     apply every pending migration
 weather-db rollback    undo the last migration
 weather-db status      show the migration the database is at
@@ -79,7 +80,7 @@ def _seed(settings: Settings) -> int:
         open_pool(settings.require_database_url()) as pool,
     ):
         collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
-        run = execute_run(collector, PostgresWeatherRepository(pool))
+        run = execute_run(collector, PostgresWeatherRepository(pool)).run
     logger.info(
         "Seeded %d of %d cities (run %s).",
         run.readings_collected,

@@ -6,8 +6,10 @@ ini option: options go through configparser, which reads a `%` in a password as 
 Run from the shell (`alembic upgrade head`), the URL comes from WEATHER_DATABASE_URL.
 """
 
+from logging.config import fileConfig
+
 from alembic import context
-from sqlalchemy import create_engine
+from sqlalchemy import URL, create_engine, make_url
 from sqlalchemy.pool import NullPool
 
 from weather.config import Settings
@@ -15,9 +17,19 @@ from weather.config import Settings
 DATABASE_URL = "database_url"
 
 
-def sqlalchemy_url(database_url: str) -> str:
-    """The same database, through the psycopg 3 driver the API already uses."""
-    return database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+def sqlalchemy_url(database_url: str) -> URL:
+    """The same database, through the psycopg 3 driver the API already uses, whichever scheme
+    the URL has: libpq takes `postgresql://` and `postgres://` alike
+    (postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING-URIS), and so does the API."""
+    return make_url(database_url).set(drivername="postgresql+psycopg")
+
+
+def configure_logging() -> None:
+    """Alembic's logging sections of alembic.ini, when it runs from that file (`alembic ...`), as
+    the env.py of Alembic's own templates does. `weather.storage.migrate` builds its config in
+    code, with no file: the caller's logging stays."""
+    if context.config.config_file_name is not None:
+        fileConfig(context.config.config_file_name)
 
 
 def run_migrations() -> None:
@@ -34,4 +46,5 @@ def run_migrations() -> None:
         engine.dispose()
 
 
+configure_logging()
 run_migrations()

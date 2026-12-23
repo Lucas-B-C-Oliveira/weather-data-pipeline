@@ -7,5 +7,8 @@
 **/.pytest_cache
 **/.ruff_cache
 .git
-.env
+# Every .env, at any depth (apps/api/.env holds a developer's secrets), never the examples.
+**/.env
+**/.env.*
+!**/.env.example
 **/output

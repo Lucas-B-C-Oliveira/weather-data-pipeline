@@ -11,9 +11,10 @@ from math import asin, cos, radians, sin, sqrt
 
 from weather.models import City, CityNames
 
-# The coordinates attached to the exercise, with the GeoNames ids Open-Meteo's geocoding gives
-# these cities, so a geocoded "Moskva" or "London, GB" is recognised as the same city. Their names
-# alone find them: a request for "Paris" collects Paris, France, without geocoding.
+# The coordinates attached to the exercise, with the ids Open-Meteo's geocoding gives these
+# cities (their GeoNames ids, as observed: Open-Meteo documents only a "Unique ID"), so a geocoded
+# "Moskva" or "London, GB" is recognised as the same city. Their names alone find them: a request
+# for "Paris" collects Paris, France, without geocoding.
 DEFAULT_CITIES = tuple(
     City(*city, resolves_by_name=True)
     for city in (
@@ -72,8 +73,43 @@ EARTH_RADIUS_KM = 6371
 MIN_NAME_LENGTH = 2
 
 
+# Control characters (Cc: NUL, tab, newline, DEL, the C1 range) and lone surrogates (Cs, half of
+# a UTF-16 pair, not a character at all). None belongs in a name, and PostgreSQL stores neither:
+# "the character with code zero (sometimes called NUL) cannot be stored", jsonb "rejects \u0000"
+# (postgresql.org/docs/current/datatype-character.html, datatype-json.html), and a surrogate has
+# no UTF-8 encoding to store.
+UNSTORABLE_CATEGORIES = frozenset({"Cc", "Cs"})
+
+
+def has_unstorable_characters(text: str | None) -> bool:
+    """Whether the text holds a control character or a lone surrogate (`UNSTORABLE_CATEGORIES`)."""
+    return text is not None and any(
+        unicodedata.category(char) in UNSTORABLE_CATEGORIES for char in text
+    )
+
+
+def storable(text: str) -> str:
+    """The text with each control character or lone surrogate replaced by U+FFFD (the Unicode
+    replacement character): for text this project writes down but did not choose, such as an
+    upstream error's message in a failure reason."""
+    return "".join(
+        "\ufffd" if unicodedata.category(char) in UNSTORABLE_CATEGORIES else char for char in text
+    )
+
+
+def checked_text(text: str) -> str:
+    """The text, if it holds no control character or lone surrogate."""
+    if has_unstorable_characters(text):
+        raise ValueError(
+            "Control characters (such as NUL or a line break) and lone surrogates are not allowed."
+        )
+    return text
+
+
 def checked_city_name(text: str) -> str:
-    """The text, if its name (before any comma) has at least `MIN_NAME_LENGTH` characters."""
+    """The text, if `checked_text` accepts it and its name (before any comma) has at least
+    `MIN_NAME_LENGTH` characters."""
+    checked_text(text)
     if len(CityQuery.parse(text).name) < MIN_NAME_LENGTH:
         raise ValueError(
             f"A city name needs at least {MIN_NAME_LENGTH} characters before any comma: "
@@ -113,6 +149,16 @@ class CityQuery:
     def parse(cls, text: str) -> CityQuery:
         name, *qualifiers = (part.strip() for part in text.split(","))
         return cls(text.strip(), name, tuple(q for q in qualifiers if q))
+
+    def names(self, city: City) -> bool:
+        """Whether the city bears the name asked, case and accents aside: "spring" names Spring,
+        Texas, not Springs, which Open-Meteo's prefix matching also finds."""
+        return normalize(city.name) == normalize(self.name)
+
+    def found_by_name_alone(self, city: City) -> bool:
+        """Whether this query, a bare name that is the city's own, found the city: what
+        `City.resolves_by_name` records."""
+        return not self.qualifiers and self.names(city)
 
     def searches(self) -> list[GeocoderSearch]:
         """The geocoder searches for this query, in order, until one finds a place that fits.
@@ -212,4 +258,7 @@ def distance_km(a: City, b: City) -> float:
     half_dlat = (lat_b - lat_a) / 2
     half_dlon = radians(b.longitude - a.longitude) / 2
     h = sin(half_dlat) ** 2 + cos(lat_a) * cos(lat_b) * sin(half_dlon) ** 2
+    # In [0, 1] exactly, as rounding may leave it a hair outside (-1.1e-16 for a point and its
+    # antipode), where sqrt or asin would raise "math domain error".
+    h = min(max(h, 0.0), 1.0)
     return 2 * EARTH_RADIUS_KM * asin(sqrt(h))

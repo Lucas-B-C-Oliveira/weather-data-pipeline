@@ -1,6 +1,6 @@
 # Every version in this repository is pinned. Dependabot proposes the updates as pull requests,
-# so they are reviewed and tested by CI before they land. A release is proposed only once it is a
-# week old (`cooldown`, docs.github.com: dependabot-options-reference#cooldown-): a compromised
+# so they are reviewed and tested by CI before they land. A release is proposed only once it is at
+# least a week old (two weeks for a major version of a package) (`cooldown`, docs.github.com: dependabot-options-reference#cooldown-): a compromised
 # release is usually caught and pulled sooner. Security updates are not delayed.
 version: 2
 updates:
@@ -12,12 +12,22 @@ updates:
   - package-ecosystem: uv
     directories: [/apps/api, /packages/connector-sdk, /packages/connector-open-meteo, /packages/file-naming, /packages/charts]
     schedule: { interval: weekly }
-    groups: { python: { patterns: ["*"] } }
+    # The packages pin exact versions and apps/api's lockfile records them: a library bumped in
+    # one directory alone fails `uv lock --check` in the others. One pull request per library,
+    # across every directory listed (group-by: dependency-name), keeps them in step. GitHub groups
+    # this way for version updates only: a security update to a shared library still arrives as one
+    # pull request per directory, to be merged together by hand.
+    groups: { python: { patterns: ["*"], group-by: dependency-name } }
     cooldown: { default-days: 7, semver-major-days: 14 }
   - package-ecosystem: docker
     directories: [/apps/api, /apps/web]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    # The Python and Node.js images match .python-version, .node-version and the packages' pins:
+    # those runtimes move by hand, all together, never one file at a time.
+    ignore:
+      - dependency-name: python
+      - dependency-name: node
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }

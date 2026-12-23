@@ -3,7 +3,7 @@ from charts import Bar, BarChart, ImageFormat
 from tests.conftest import LONDON, TOKYO, reading
 from weather.attribution import CHART_CREDIT
 from weather.collect.cities import city_names
-from weather.export.charts import render_weather_chart, weather_chart
+from weather.export.charts import COLOR_SCALES, render_weather_chart, weather_chart
 from weather.process.report import Metric, rank_cities
 
 
@@ -46,3 +46,10 @@ def test_every_chart_credits_the_data():
     rows = rank_cities([reading(TOKYO, 15, 60, 3)], Metric.TEMPERATURE, name_of=city_names())
 
     assert weather_chart(rows, Metric.TEMPERATURE).footnote == CHART_CREDIT
+
+
+def test_a_temperature_has_the_web_app_s_colour():
+    # The web app's thermal stops (apps/web/src/lib/thermal.ts): 5 °C rgb(121 211 230), 15 °C
+    # rgb(168 230 181), 25 °C rgb(255 199 102).
+    scale = COLOR_SCALES[Metric.TEMPERATURE]
+    assert [scale.color_for(c) for c in (5, 15, 25)] == ["#79d3e6", "#a8e6b5", "#ffc766"]

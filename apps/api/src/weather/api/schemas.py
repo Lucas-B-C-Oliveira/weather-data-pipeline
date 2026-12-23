@@ -6,19 +6,29 @@ from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
 
 from weather import models
-from weather.collect.cities import MIN_NAME_LENGTH, checked_city_name
+from weather.collect.cities import MIN_NAME_LENGTH, CityQuery, checked_city_name, checked_text
 from weather.models import RunStatus
 from weather.process.freshness import Freshness, age_minutes, freshness
 from weather.process.report import ReportRow
 
 MAX_CITIES_PER_RUN = 25
 
-# The name before any comma needs 2 characters: Open-Meteo finds nothing for fewer.
+# The name before any comma needs 2 characters: Open-Meteo finds nothing for fewer. Control
+# characters are refused before surrounding spaces are stripped, so a trailing tab or line break
+# is refused too, not silently dropped.
 CityName = Annotated[
     str,
+    BeforeValidator(lambda value: checked_text(value) if isinstance(value, str) else value),
     StringConstraints(strip_whitespace=True, min_length=MIN_NAME_LENGTH, max_length=100),
     AfterValidator(checked_city_name),
 ]
@@ -113,8 +123,8 @@ class FreshnessInfo(Schema):
 
     status: Freshness = Field(
         description="`fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute "
-        "intervals: this one or the one before), `ageing` up to 3 hours, then `stale`: worth "
-        "collecting again.",
+        "steps: in practice, this one or the one before), `ageing` up to 3 hours, then `stale`: "
+        "worth collecting again.",
         examples=["stale"],
     )
     age_minutes: int = Field(ge=0, description="Minutes since `observed_at`.", examples=[312])
@@ -137,10 +147,12 @@ class Reading(Schema):
     latitude: float = Field(examples=[35.6895])
     longitude: float = Field(examples=[139.6917])
     observed_at: datetime = Field(
-        description="The time the values are valid for, in UTC: the start of a 15-minute "
-        "interval. Open-Meteo's current conditions are weather-model values, not a station's "
-        "observation: 15-minutely model data in Central Europe and North America, hourly data "
-        "interpolated elsewhere.",
+        description="The time the values are valid for, in UTC (Open-Meteo's `current.time`, "
+        '"the moment at which the data is valid"; in practice the latest 15-minute step at or '
+        "before the request, which Open-Meteo does not document; its `interval` looks "
+        "backwards). Open-Meteo's current conditions are weather-model "
+        "values, not a station's observation: 15-minutely model data in Central Europe and North "
+        "America, hourly data interpolated elsewhere.",
         examples=["2026-12-22T12:00:00Z"],
     )
     temperature_celsius: float = Field(description="Air temperature 2 m above ground.")
@@ -178,7 +190,16 @@ class CityResolution(Schema):
     query: str = Field(description="The name as requested.", examples=["Springfield"])
     city: Location = Field(
         description="The place collected: a predefined city, or Open-Meteo's first populated "
-        "place for `query` that fits its qualifiers."
+        "place for `query` that fits its qualifiers. Open-Meteo matches three or more characters "
+        "by name prefix, so that place may bear a longer name; one bearing exactly the name asked "
+        "goes first unless it has under a tenth of the first's population, or none recorded."
+    )
+    name_matches_query: bool = Field(
+        description="Whether `city` bears the name asked, case and accents aside. False when "
+        "Open-Meteo found a longer name by prefix (`Lond` gave London) or the city goes by another "
+        "name (`Moskva` is Moscow); its `display_name` then names its region and country, unless "
+        "it is a predefined city.",
+        examples=[True],
     )
     alternatives: list[Location] = Field(
         description="Other places with that name, in Open-Meteo's order. To collect one, name it "
@@ -193,6 +214,7 @@ class CityResolution(Schema):
         return cls(
             query=resolution.query,
             city=Location.from_domain(resolution.city, names),
+            name_matches_query=CityQuery.parse(resolution.query).names(resolution.city),
             alternatives=[Location.from_domain(city, among) for city in resolution.alternatives],
         )
 
@@ -239,7 +261,8 @@ class CollectionRunRequest(Schema):
         default_factory=list,
         max_length=MAX_CITIES_PER_RUN,
         description="City names. Predefined cities use their known coordinates; any other name is "
-        "geocoded with Open-Meteo, and its first populated place that fits is collected (see "
+        "geocoded with Open-Meteo, and its first populated place that fits is collected, or "
+        "the first bearing exactly that name when not far smaller (see "
         "`resolutions` in the "
         'answer). Narrow a name down with its region or country: `"Springfield, Illinois"`, '
         '`"Springfield, IL"`, `"Cambridge, US"`. Leave empty to collect the 10 predefined cities.',

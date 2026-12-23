@@ -1,13 +1,15 @@
 """Where the weather is collected: the cities known to the API, and the lookup of any other."""
 
 from dataclasses import replace
+from functools import partial
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator
 
 from weather import models
-from weather.api.dependencies import GeocoderDep, Names, Repository
+from weather.api.bulkhead import QUEUE_SECONDS, OpenMeteoThreads, run_in
+from weather.api.dependencies import GeocoderDep, Names, Repository, credit_the_data
 from weather.api.http_semantics import is_head
 from weather.api.problems import (
     DATABASE_UNAVAILABLE_RESPONSE,
@@ -16,15 +18,18 @@ from weather.api.problems import (
 )
 from weather.api.rate_limit import LocationSearchLimiter
 from weather.api.schemas import City, Location
+from weather.attribution import LINK_HEADER
 from weather.collect.cities import (
     DEFAULT_CITIES,
     MIN_NAME_LENGTH,
     CityQuery,
+    GeocoderSearch,
     checked_city_name,
 )
 from weather.collect.collector import CANDIDATES, search_fitting
+from weather.errors import ServiceBusyError
 
-router = APIRouter(prefix="/v1", tags=["Cities"])
+router = APIRouter(prefix="/v1", tags=["Cities"], dependencies=[Depends(credit_the_data)])
 
 PREDEFINED_IDS = frozenset(city.id for city in DEFAULT_CITIES)
 
@@ -90,10 +95,11 @@ def list_predefined_cities(names: Names) -> list[Location]:
         ),
     },
 )
-def search_locations(
+async def search_locations(  # noqa: PLR0913, PLR0917 - each one is part of the HTTP interface
     request: Request,
     geocoder: GeocoderDep,
     limiter: LocationSearchLimiter,
+    open_meteo_threads: OpenMeteoThreads,
     name: Annotated[
         str,
         Query(min_length=MIN_NAME_LENGTH, max_length=100, examples=["Lisbon"]),
@@ -101,8 +107,10 @@ def search_locations(
     ],
     limit: Annotated[int, Query(ge=1, le=10, description="At most this many places.")] = 5,
 ) -> list[Location] | Response:
-    """Populated places with that name, in Open-Meteo's order, from its geocoding API: what a
-    run would collect for that name is the first one listed.
+    """Populated places with that name, from Open-Meteo's geocoding API, in its order except that
+    a place bearing exactly the name asked may go first, as in a run: what a run would collect for
+    that name is the first one listed. As many places are searched as a run searches, then the
+    first `limit` are listed.
 
     Qualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,
     `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it
@@ -115,20 +123,27 @@ def search_locations(
     """
     if is_head(request):
         limiter.check()
-        head = Response(media_type="application/json")
+        head = Response(media_type="application/json", headers={"Link": LINK_HEADER})
         del head.headers["content-length"]
         return head
-    limiter.acquire()
+    slot = limiter.acquire()
     query = CityQuery.parse(name)
-    count = CANDIDATES if query.qualifiers else limit
-    _, fitting = search_fitting(
-        query,
-        lambda search: geocoder.search(
-            search.name, count, search.country_code, qualifier=search.qualifier
-        ),
-    )
+    # As many as a run asks for, whatever `limit`: the place a run would choose may not be among
+    # Open-Meteo's first few (an exact name behind prefix matches).
+    count = CANDIDATES
+
+    def search(each: GeocoderSearch) -> list[models.City]:
+        return geocoder.search(each.name, count, each.country_code, qualifier=each.qualifier)
+
+    try:
+        _, fitting = await run_in(
+            open_meteo_threads, partial(search_fitting, query, search), queue_seconds=QUEUE_SECONDS
+        )
+    except ServiceBusyError:
+        limiter.release(slot)  # it never reached Open-Meteo
+        raise
     fitting = fitting[:limit]
-    if fitting and not query.qualifiers:
+    if fitting and query.found_by_name_alone(fitting[0]):
         # What a run would collect for this name alone.
         fitting[0] = replace(fitting[0], resolves_by_name=True)
     names = models.CityNames([*DEFAULT_CITIES, *fitting])

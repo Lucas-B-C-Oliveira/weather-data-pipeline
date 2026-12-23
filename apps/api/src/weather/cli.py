@@ -1,6 +1,17 @@
 """The exercise's script: collect the current weather, display it and save it as CSV and PNG.
 
-No database needed: it calls Open-Meteo and writes files.
+No database needed: it calls Open-Meteo and writes files. `main` runs four steps, in order:
+
+1. Input: which cities, from the command line (`--cities`; by default the exercise's 10), and
+   how to rank them. Settings (timeouts, retries) come from the environment or `apps/api/.env`,
+   read by python-dotenv (`config.py`).
+2. Retrieve: a name that is not predefined is located with Open-Meteo's geocoding API (the
+   bonus); then the current weather of every city comes from Open-Meteo's forecast API, in one
+   HTTP request made with `requests` (through the connector SDK, `packages/connector-sdk`).
+3. Process and display: pandas builds a DataFrame, converts °C to °F and m/s to mph, ranks the
+   cities by one metric (`--sort-by`, `--order`) and keeps the first N (`--limit`). The table is
+   printed.
+4. Save: `weather_data.csv`, the exercise's file, and a bar chart drawn with matplotlib.
 
     weather                                       # the 10 predefined cities, hottest first
     weather --cities Lisbon "New York" Nairobi    # any city, located by name
@@ -10,8 +21,6 @@ No database needed: it calls Open-Meteo and writes files.
 
 import argparse
 import logging
-from collections import Counter
-from collections.abc import Sequence
 from pathlib import Path
 
 from file_naming import generate_file_name
@@ -22,60 +31,84 @@ from weather.collect.adapters.open_meteo import (
     OpenMeteoWeatherProvider,
     open_meteo_client,
 )
-from weather.collect.cities import checked_city_name, city_names, normalize
+from weather.collect.cities import checked_city_name, city_names
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.export.charts import render_weather_chart
 from weather.export.csv import CSV_FILENAME, to_csv, to_text_table
-from weather.models import City, CityFailure, CityResolution
-from weather.process.report import Metric, rank_cities
+from weather.models import Collection
+from weather.process.report import Metric, ReportRow, rank_cities
+from weather.script_messages import describe_resolution, summarize_failures
 
 logger = logging.getLogger("weather")
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the script and return the process exit code: 1 when no city could be collected."""
-    arguments = _parse_arguments(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    # The script reports outcomes, not HTTP calls: what failed becomes one line per reason below.
-    # The SDK's line per call (the API logs it) and urllib3's line per retry would repeat it.
-    logging.getLogger("connector_sdk").setLevel(logging.WARNING)
-    logging.getLogger("urllib3").setLevel(logging.ERROR)
-
-    settings = Settings()
-    # Exercise steps a and b: the user's cities (or the predefined 10) and their weather. A city
-    # that fails is reported and skipped, so one bad name never loses the others.
-    with open_meteo_client(settings) as client:
-        collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
-        collection = collector.collect(arguments.cities or [])
-    # Which place each name became: a namesake is never picked silently.
-    for resolution in collection.resolutions if arguments.cities else []:
-        logger.info("%s", describe_resolution(resolution))
-    for line in summarize_failures(collection.failures):
-        logger.warning("%s", line)
+    arguments = read_input(argv)  # 1. Input
+    collection = retrieve(arguments.cities or [], Settings())  # 2. Retrieve
     if not collection.readings:
         logger.error("No city could be collected.")
         return 1
+    rows = process(collection, arguments)  # 3. Process...
+    print(to_text_table(rows))  # ...and display
+    save(rows, arguments)  # 4. Save
+    return 0
 
-    # Step c: pandas adds °F and mph and ranks the cities. Each is named as the API names it,
-    # among the cities this run knows: the predefined ones and those it collected. "Paris, US"
-    # alone is still "Paris (Texas, United States)": the name alone would be Paris, France.
-    metric: Metric = arguments.sort_by
-    rows = rank_cities(
+
+def read_input(argv: list[str] | None) -> argparse.Namespace:
+    """Step 1: the cities and the ranking the user asked for, and the script's logging."""
+    arguments = _parse_arguments(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    # The script reports outcomes, not HTTP calls: what failed becomes one line per reason. The
+    # SDK's line per call and the collector's line per failure (both for the API's log), and
+    # urllib3's line per retry, would repeat it.
+    logging.getLogger("connector_sdk").setLevel(logging.WARNING)
+    logging.getLogger("weather.collect").setLevel(logging.ERROR)
+    logging.getLogger("urllib3").setLevel(logging.ERROR)
+    return arguments
+
+
+def retrieve(city_names_asked: list[str], settings: Settings) -> Collection:
+    """Step 2: each name located (geocoding, unless predefined), then every city's weather.
+
+    A city that fails is reported and skipped, so one bad name never loses the others.
+    """
+    with open_meteo_client(settings) as client:
+        collector = WeatherCollector(OpenMeteoWeatherProvider(client), OpenMeteoGeocoder(client))
+        collection = collector.collect(city_names_asked)
+    # Which place each name became: a namesake ("Springfield") is never picked silently.
+    for resolution in collection.resolutions if city_names_asked else []:
+        logger.info("%s", describe_resolution(resolution))
+    for line in summarize_failures(collection.failures):
+        logger.warning("%s", line)
+    return collection
+
+
+def process(collection: Collection, arguments: argparse.Namespace) -> list[ReportRow]:
+    """Step 3: pandas adds °F and mph, ranks the cities by the metric asked for, keeps the top.
+
+    Each city is named as the API names it, among the cities this run knows (the predefined ones
+    and those it collected): "Paris, US" alone is still "Paris (Texas, United States)".
+    """
+    return rank_cities(
         collection.readings,
-        metric,
+        arguments.sort_by,
         name_of=city_names(reading.city for reading in collection.readings),
         ascending=arguments.order == "asc",
         limit=arguments.limit,
     )
-    print(to_text_table(rows))
 
-    # Step d: `weather_data.csv`, the name the exercise sets, plus the bonus chart.
+
+def save(rows: list[ReportRow], arguments: argparse.Namespace) -> None:
+    """Step 4: `weather_data.csv` (the name the exercise sets) and the bonus bar chart."""
+    metric: Metric = arguments.sort_by
     output_dir: Path = arguments.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = output_dir / CSV_FILENAME
-    # Bytes, not text: text mode would turn each "\n" into "\r\n" on Windows.
-    csv_path.write_bytes(to_csv(rows).encode("utf-8"))
+    # Bytes, not text: text mode would turn each "\n" into "\r\n" on Windows. Every name was
+    # checked for characters UTF-8 cannot hold; "replace" keeps a missed one from losing the file.
+    csv_path.write_bytes(to_csv(rows).encode("utf-8", errors="replace"))
     chart_path = output_dir / generate_file_name(
         "weather-chart", f"{metric}-ranked-{arguments.order}", "png"
     )
@@ -83,63 +116,6 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("Saved %s and %s", csv_path, chart_path)
     # The CSV keeps the exercise's columns, so the credit its licence asks for is said here.
     logger.info("%s", DATA_CREDIT)
-    return 0
-
-
-def summarize_failures(failures: Sequence[CityFailure]) -> list[str]:
-    """One line per reason: an outage that sinks every city is one line saying how many, not one
-    identical line per city."""
-    by_reason: dict[str, list[str]] = {}
-    for failure in failures:
-        by_reason.setdefault(failure.reason, []).append(failure.city)
-    lines = []
-    for reason, cities in by_reason.items():
-        if len(cities) == 1:
-            lines.append(f"Skipped {cities[0]}: {reason}")
-        else:
-            shown = ", ".join(city.split(",")[0] for city in cities[:3])
-            more = f" and {len(cities) - 3} more" if len(cities) > 3 else ""  # noqa: PLR2004
-            lines.append(f"Skipped {len(cities)} cities ({shown}{more}): {reason}")
-    return lines
-
-
-def describe_resolution(resolution: CityResolution) -> str:
-    """`Springfield → Springfield, Missouri, United States. Also: Illinois, US; Ohio, US. Name one
-    as "Springfield, Illinois".`, so a namesake is never picked silently.
-
-    The hint names an alternative in another region: one in the same region ("Springfield,
-    New Jersey" found Springfield Township, then Springfield) would be found by the same request.
-    """
-    city = resolution.city
-    text = f"{resolution.query} → {city.label}"
-    if not resolution.alternatives:
-        return text
-    others = "; ".join(_alternative(other, city) for other in resolution.alternatives)
-    areas = Counter(_area(other) for other in resolution.alternatives)
-    example = next(
-        (
-            other
-            for other in resolution.alternatives
-            if _area(other) and _area(other) != _area(city) and areas[_area(other)] == 1
-        ),
-        None,
-    )
-    if example is None:
-        return f"{text}. Also: {others}."
-    return f'{text}. Also: {others}. Name one as "{example.name}, {_area(example)}".'
-
-
-def _area(city: City) -> str | None:
-    """What a qualifier names: the region, or the country when the region is unknown."""
-    return city.region or city.country_code
-
-
-def _alternative(other: City, chosen: City) -> str:
-    """`Illinois, US`, or `Springfield Downtown, New Jersey, US` when its name differs too."""
-    name = other.name if normalize(other.name) != normalize(chosen.name) else None
-    return (
-        ", ".join(part for part in (name, other.region, other.country_code) if part) or other.label
-    )
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:

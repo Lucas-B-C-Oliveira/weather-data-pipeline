@@ -50,6 +50,9 @@ async function choosePort(service, taken) {
 
 assertDockerIsRunning();
 ensureEnvFile();
+// A port set in `.env` forces it, as `.env.example` says; one set in the shell wins over `.env`
+// (process.loadEnvFile never overrides a variable already set).
+process.loadEnvFile(`${ROOT}/.env`);
 
 const taken = new Set();
 const ports = {};

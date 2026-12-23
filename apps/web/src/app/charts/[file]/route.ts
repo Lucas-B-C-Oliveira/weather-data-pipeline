@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { env } from "@/env";
+import { withCredit } from "@/lib/api/credit";
 import { resilientFetch } from "@/lib/api/resilient-fetch";
 import { upstreamFailure } from "@/lib/api/upstream-failure";
 import { METRICS } from "@/lib/ranking";
@@ -38,11 +39,11 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/charts/[file
   const upstream = await resilientFetch(url).catch(() => null);
   if (!upstream?.ok) return upstreamFailure(upstream);
   return new Response(upstream.body, {
-    headers: {
+    headers: withCredit(upstream, {
       "Content-Type": FORMATS[format as keyof typeof FORMATS],
       "Cache-Control": "no-store",
       // The API names the file (see packages/file-naming); pass its name through unchanged.
       "Content-Disposition": upstream.headers.get("Content-Disposition") ?? "inline",
-    },
+    }),
   });
 }

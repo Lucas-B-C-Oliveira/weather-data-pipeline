@@ -19,10 +19,14 @@ from weather.attribution import CHART_CREDIT
 from weather.process.report import Metric, ReportRow, Units, metric_label
 
 # Each bar takes the colour of its own value on a fixed scale per metric, so a colour means the
-# same value in every chart. Temperature uses the web app's thermal scale, ice blue to ember.
+# same value in every chart. Temperature uses the web app's thermal scale, ice blue to ember, its
+# stops at the same temperatures (apps/web/src/lib/thermal.ts): one colour per city everywhere.
 COLOR_SCALES = {
     Metric.TEMPERATURE: ColorScale(
-        -10, 35, ["#5aa9ff", "#79d3e6", "#a8e6b5", "#ffc766", "#ff7a59"]
+        -10,
+        35,
+        ["#5aa9ff", "#79d3e6", "#a8e6b5", "#ffc766", "#ff7a59"],
+        at=[-10, 5, 15, 25, 35],
     ),
     Metric.HUMIDITY: ColorScale(0, 100, ["#d6ecff", "#7cb8ff", "#3d6dff"]),
     Metric.WIND_SPEED: ColorScale(0, 15, ["#e3dbff", "#a98bff", "#7b4dff"]),
