@@ -184,7 +184,7 @@ class TestWeather:
         assert response.text.splitlines()[:2] == [
             "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
             "Valid At (UTC)",
-            "New York,10.0,50.0,80.0,5.0,11.2,2026-12-22T12:00:00Z",
+            "New York,10.0,50.0,80,5.0,11.2,2026-12-22T12:00:00Z",
         ]
 
     @pytest.mark.parametrize("metric", ["temperature", "humidity", "wind_speed"])
@@ -329,8 +329,8 @@ class TestFreshness:
 
         assert rows[0].endswith(",Valid At (UTC)")
         assert rows[1:] == [
-            "Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z",
-            "Lisbon,14.0,57.2,75.0,3.0,6.7,2026-12-22T07:10:00Z",
+            "Tokyo,15.0,59.0,60,3.0,6.7,2026-12-22T12:00:00Z",
+            "Lisbon,14.0,57.2,75,3.0,6.7,2026-12-22T07:10:00Z",
         ]
 
 
@@ -465,6 +465,17 @@ def test_a_name_shorter_than_open_meteo_searches_is_refused_before_any_call(clie
 
     assert_problem(search, 422)
     assert_problem(run, 422)
+    assert geocoder.searches == 0
+
+
+def test_a_collection_with_a_field_it_does_not_have_is_refused_not_run(
+    client, repository, geocoder
+):
+    # `city` for `cities`: collecting the 10 predefined cities instead would hide the mistake.
+    problem = assert_problem(client.post("/v1/collection-runs", json={"city": ["Lisbon"]}), 422)
+
+    assert [param["location"] for param in problem["invalid_params"]] == ["body.city"]
+    assert client.get("/v1/collection-runs").json()["total"] == 0
     assert geocoder.searches == 0
 
 

@@ -528,7 +528,7 @@
             "description": "The exercise's CSV columns, plus the time each row's values are valid for (`Valid At (UTC)`). Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
             "content": {
               "text/csv": {
-                "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Valid At (UTC)\nTokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z\n"
+                "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Valid At (UTC)\nTokyo,15.0,59.0,60,3.0,6.7,2026-12-22T12:00:00Z\n"
               }
             }
           },
@@ -1467,6 +1467,7 @@
             ]
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "title": "CollectionRunRequest"
       },

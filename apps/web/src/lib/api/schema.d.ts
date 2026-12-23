@@ -1141,7 +1141,7 @@ export interface operations {
                 content: {
                     /**
                      * @example City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Valid At (UTC)
-                     *     Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z
+                     *     Tokyo,15.0,59.0,60,3.0,6.7,2026-12-22T12:00:00Z
                      */
                     "text/csv": unknown;
                 };

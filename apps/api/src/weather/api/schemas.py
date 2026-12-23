@@ -257,6 +257,10 @@ class CollectionRun(Schema):
 
 
 class CollectionRunRequest(Schema):
+    # A field this body does not have (`{"city": [...]}` for `cities`) is a mistake to report
+    # (`422`), not a request to collect the 10 predefined cities.
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     cities: list[CityName] = Field(
         default_factory=list,
         max_length=MAX_CITIES_PER_RUN,

@@ -96,10 +96,16 @@ def test_breaks_ties_by_city_name(readings):
 def test_exports_the_exercise_csv_format(readings):
     assert to_csv(rank_cities(readings, Metric.TEMPERATURE, name_of=NAMES)).splitlines() == [
         CSV_HEADER,
-        "Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z",
-        "London,12.0,53.6,70.0,4.0,8.9,2026-12-22T12:00:00Z",
-        "New York,10.0,50.0,80.0,5.0,11.2,2026-12-22T12:00:00Z",
+        "Tokyo,15.0,59.0,60,3.0,6.7,2026-12-22T12:00:00Z",
+        "London,12.0,53.6,70,4.0,8.9,2026-12-22T12:00:00Z",
+        "New York,10.0,50.0,80,5.0,11.2,2026-12-22T12:00:00Z",
     ]
+
+
+def test_the_csv_writes_every_measurement_with_one_decimal_and_humidity_as_an_integer():
+    (row,) = rank_cities([reading(TOKYO, 21.456, 61.4, 2.56)], Metric.TEMPERATURE, name_of=NAMES)
+
+    assert to_csv([row]).splitlines()[1].split(",")[1:6] == ["21.5", "70.6", "61", "2.6", "5.7"]
 
 
 def test_csv_of_an_empty_report_has_only_the_header():
@@ -113,7 +119,7 @@ def test_prints_the_same_table_for_a_terminal(readings):
         "Tokyo",
         "15.0",
         "59.0",
-        "60.0",
+        "60",
         "3.0",
         "6.7",
         "2026-12-22T12:00:00Z",

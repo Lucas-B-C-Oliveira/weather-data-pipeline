@@ -23,6 +23,13 @@ CSV_HEADERS = {
     "observed_at": "Valid At (UTC)",
 }
 
+# Measurements written with one decimal (humidity is written as a whole percent).
+DECIMAL_COLUMNS = [
+    "temperature_celsius",
+    "temperature_fahrenheit",
+    "wind_speed_mps",
+    "wind_speed_mph",
+]
 
 # The columns each unit choice leaves out. `both`, the default, keeps every column.
 _DROPPED_FOR = {
@@ -60,4 +67,9 @@ def _exercise_table(rows: Sequence[ReportRow]) -> pd.DataFrame:
     # not say which city it is (`weather.models.CityNames`), so no row is ambiguous.
     table["city"] = [row.display_name for row in rows]
     table["observed_at"] = [f"{row.observed_at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}" for row in rows]
+    # One precision for every measurement: one decimal, and humidity, a whole percent, as an
+    # integer. The values themselves are kept as Open-Meteo sent them everywhere else.
+    for column in DECIMAL_COLUMNS:
+        table[column] = table[column].astype(float).round(1)
+    table["humidity_percent"] = table["humidity_percent"].astype(float).round().astype("int64")
     return table.rename(columns=CSV_HEADERS)
