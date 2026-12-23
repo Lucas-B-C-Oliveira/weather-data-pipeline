@@ -345,7 +345,7 @@ From the repository's root.
 | A port must be fixed | `WEB_PORT=4000 pnpm start` (also `API_PORT`, `POSTGRES_PORT`) |
 | Windows | Use PowerShell; run one command per line, as above; Docker Desktop needs WSL 2 |
 | Windows (cmd, not PowerShell): `cat` not found | `type output\weather_data.csv` |
-| Windows: `npm` says "running scripts is disabled" | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then run the command again |
+| Windows: `npm` or `pnpm` says running scripts is disabled | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force`, then run the command again |
 | Windows: `node` or `npm` not found | Close the terminal and open a new one after installing Node |
 | Apple Silicon | Nothing to do: every image runs natively on arm64 |
 | The script says `Invalid setting` | Fix or remove that `WEATHER_*` variable, in the shell or `apps/api/.env` |
@@ -476,7 +476,12 @@ Windows (PowerShell; accept the permission prompt):
 winget install -e --id OpenJS.NodeJS.LTS --version 26.15.1
 ```
 
-Close the terminal, open a new one, then:
+Close the terminal, open a new one, then let PowerShell run npm's and pnpm's scripts (it blocks
+them by default; this applies to your user only):
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force
+```
 
 ```powershell
 npm install --global pnpm@10.34.10
