@@ -1,7 +1,8 @@
 """HTTP semantics (RFC 9110) that FastAPI leaves to the application.
 
 - `HEAD` works wherever `GET` does: it is answered as a `GET`, and the server sends the headers
-  without the body.
+  without the body. A route whose `GET` would spend something (an Open-Meteo call) checks
+  `is_head` and answers without doing it (see `routes/cities.py`).
 - A request body must be JSON: any other declared type is refused with `415 Unsupported Media
   Type`, instead of a confusing validation error about its content.
 """
@@ -14,6 +15,12 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from weather.api.problems import problem_response_for
 
 JSON_MEDIA_TYPES = ("application/json", "application/problem+json")
+HEAD = "head_request"
+
+
+def is_head(request: Request) -> bool:
+    """Whether the request was a `HEAD`, answered by a `GET` route."""
+    return bool(getattr(request.state, HEAD, False))
 
 
 class HttpSemanticsMiddleware:
@@ -26,7 +33,8 @@ class HttpSemanticsMiddleware:
             return
 
         if scope["method"] == "HEAD":
-            scope = {**scope, "method": "GET"}
+            # The route sees a GET; `request.state` keeps what it really was.
+            scope = {**scope, "method": "GET", "state": {**scope.get("state", {}), HEAD: True}}
 
         request = Request(scope)
         media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()

@@ -2,12 +2,13 @@
 
 from connector_sdk.errors import (
     ConnectorError,
+    InvalidRequestError,
     InvalidResponseError,
     QuotaExhaustedError,
     UpstreamRejectedError,
     UpstreamUnavailableError,
 )
-from connector_sdk.http import HttpClient, JsonResponse, RetryPolicy
+from connector_sdk.http import HttpClient, JsonResponse, RenewableAuth, RetryPolicy
 from connector_sdk.oauth import ClientCredentialsAuth, OAuth2Client, RefreshTokenAuth
 from connector_sdk.pagination import (
     CursorPaginator,
@@ -18,7 +19,13 @@ from connector_sdk.pagination import (
     Paginator,
 )
 from connector_sdk.rate_limit import CallBudget, Quota, RateLimiter
-from connector_sdk.state import JsonFileStateStore, JsonValue, MemoryStateStore, StateStore
+from connector_sdk.state import (
+    JsonFileStateStore,
+    JsonValue,
+    MemoryStateStore,
+    StateStore,
+    Watermark,
+)
 
 __all__ = [
     "CallBudget",
@@ -26,6 +33,7 @@ __all__ = [
     "ConnectorError",
     "CursorPaginator",
     "HttpClient",
+    "InvalidRequestError",
     "InvalidResponseError",
     "JsonFileStateStore",
     "JsonResponse",
@@ -41,8 +49,10 @@ __all__ = [
     "QuotaExhaustedError",
     "RateLimiter",
     "RefreshTokenAuth",
+    "RenewableAuth",
     "RetryPolicy",
     "StateStore",
     "UpstreamRejectedError",
     "UpstreamUnavailableError",
+    "Watermark",
 ]

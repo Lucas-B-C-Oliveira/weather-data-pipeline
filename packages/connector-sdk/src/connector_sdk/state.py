@@ -1,19 +1,28 @@
-"""Sync state: where each stream stopped, so the next run fetches only what is new.
+"""Sync state: where each stream stopped, so the next run asks the API only for what is new.
 
-A checkpoint is any JSON value per stream: the highest `updated_at` seen, the next cursor...
-Advance it only after the items it covers were handed off (written by the sink): a failure then
-repeats at most the uncommitted page on the next run, and never skips one (at-least-once).
+Two kinds of checkpoint, both saved only after the items they cover were handed off (written by
+the sink): a failure then repeats work instead of losing it (at-least-once), as Singer and dlt do.
 
-That holds for a checkpoint that names a position the API keeps stable: a cursor, a `Link` URL,
-an `updated_at` watermark. An offset or page number is a position in a list that may have changed
-between runs: resuming from one can skip or repeat items.
+- A position: a paginator's `Page.checkpoint` (a cursor, a `Link` URL, an offset, a page number).
+  It survives the end of a run: the next one starts after the last item, re-reading at most the
+  last page. A cursor or `Link` URL names a position the API keeps stable. An offset or page number
+  is a place in a list that may have changed since: resuming from one can skip or repeat items.
+- A watermark (`Watermark`): the highest value of a field such as `updated_at` already handed off.
+  The next run asks for items at or after it (an inclusive filter, `>=`) and drops the ones it
+  already delivered at that exact value, by their key. It never skips an item only when the API
+  filters inclusively and returns items in ascending order of that field, which `Watermark`
+  checks; paging by offset while items change can still skip one, so page by cursor, or re-query
+  from the watermark for each page.
 """
 
 import json
 import os
 import tempfile
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
+
+from connector_sdk.errors import InvalidResponseError
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 
@@ -95,3 +104,112 @@ def _sync_directory(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+type Ordered = str | int | float
+
+
+class Watermark:
+    """Incremental sync on a field that grows with every change, such as `updated_at`.
+
+    ```
+    watermark = Watermark(store, "tickets", value=lambda t: t["updated_at"], key=lambda t: t["id"])
+    for page in api_pages(updated_since=watermark.start):  # inclusive: updated_at >= start
+        new = watermark.new_items(page)
+        sink.write(new)
+        watermark.commit(new)  # saved only once the sink has them
+    ```
+
+    `value` must compare in the API's own order: numbers, or timestamps in one fixed format (same
+    zone and precision) so that comparing the strings compares the instants.
+    """
+
+    def __init__(
+        self,
+        store: StateStore,
+        stream: str,
+        *,
+        value: Callable[[Any], Ordered],
+        key: Callable[[Any], str | int],
+        initial: Ordered | None = None,
+    ) -> None:
+        self._store = store
+        self._stream = stream
+        self._value = value
+        self._key = key
+        saved = store.get(stream)
+        if saved is None:
+            self._current: Ordered | None = initial
+            self._delivered: set[str | int] = set()
+        else:
+            self._current, self._delivered = _parse_watermark(saved, stream)
+        # The highest value seen in this run, to check the API sends items in ascending order.
+        self._last_seen: Ordered | None = None
+
+    @property
+    def start(self) -> Ordered | None:
+        """Ask the API for items whose value is at or after this one; None: from the beginning."""
+        return self._current
+
+    def new_items(self, items: Iterable[Any]) -> list[Any]:
+        """The items not yet delivered: drops those before the watermark, and those at it already
+        handed off. Raises `InvalidResponseError` if they come out of ascending order, since
+        committing past an item that is still to come would skip it."""
+        new = []
+        for item in items:
+            value = self._value_of(item)
+            if self._last_seen is not None and self._compare(value, self._last_seen) < 0:
+                raise InvalidResponseError(
+                    f"Stream {self._stream!r} is not in ascending order of its watermark: "
+                    f"{value!r} came after {self._last_seen!r}"
+                )
+            self._last_seen = value
+            if self._current is not None:
+                order = self._compare(value, self._current)
+                if order < 0 or (order == 0 and self._key(item) in self._delivered):
+                    continue
+            new.append(item)
+        return new
+
+    def commit(self, delivered: Iterable[Any]) -> None:
+        """Advance past items the sink has written, and save. Durable when this returns."""
+        current, keys = self._current, set(self._delivered)
+        for item in delivered:
+            value = self._value_of(item)
+            order = 1 if current is None else self._compare(value, current)
+            if order > 0:
+                current, keys = value, set()
+            if order >= 0:
+                keys.add(self._key(item))
+        if current == self._current and keys == self._delivered:
+            return
+        self._store.set(self._stream, {"value": current, "keys": sorted(keys, key=str)})
+        self._current, self._delivered = current, keys
+
+    def _compare(self, a: Ordered, b: Ordered) -> int:
+        """-1, 0 or 1. Numbers compare with numbers, strings with strings; a mix is a broken
+        contract, not an order."""
+        if isinstance(a, str) and isinstance(b, str):
+            return (a > b) - (a < b)
+        if not isinstance(a, str) and not isinstance(b, str):
+            return (a > b) - (a < b)
+        raise InvalidResponseError(f"Stream {self._stream!r} mixes text and numbers as watermark")
+
+    def _value_of(self, item: Any) -> Ordered:
+        value = self._value(item)
+        if not isinstance(value, str | int | float) or isinstance(value, bool):
+            raise InvalidResponseError(f"Stream {self._stream!r} has an item without a watermark")
+        return value
+
+
+def _parse_watermark(saved: JsonValue, stream: str) -> tuple[Ordered | None, set[str | int]]:
+    if isinstance(saved, dict):
+        value, keys = saved.get("value"), saved.get("keys")
+        if (
+            isinstance(value, str | int | float)
+            and not isinstance(value, bool)
+            and isinstance(keys, list)
+            and all(isinstance(k, str | int) and not isinstance(k, bool) for k in keys)
+        ):
+            return value, {k for k in keys if isinstance(k, str | int)}
+    raise ValueError(f"The saved state of {stream!r} is not a watermark")

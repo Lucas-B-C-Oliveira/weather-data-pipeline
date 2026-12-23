@@ -15,11 +15,21 @@ class Coordinates:
 
 @dataclass(frozen=True, slots=True)
 class CurrentConditions:
-    """The current weather at one point, in °C, % and m/s, observed at a UTC instant."""
+    """The current weather at one point, in °C, % and m/s: weather-model values, not a station's
+    measurements.
+
+    Open-Meteo: "Current conditions are based on 15-minutely weather model data"
+    (open-meteo.com/en/docs). Such data exists for Central Europe and North America; elsewhere it
+    is "interpolated from hourly model output", and the models themselves run every 1 to 3 hours
+    (regional) or 6 hours (global) (open-meteo.com/en/features).
+    """
 
     requested: Coordinates
     # Open-Meteo answers for the centre of its model's grid cell, a few kilometres away.
     answered: Coordinates
+    # The UTC instant the values are valid for: Open-Meteo's `current.time`, the start of the
+    # 15-minute step the request fell in (12:00 for a request at 12:07). A model's valid time, not
+    # an observation's; the name is kept because projects already map it.
     observed_at: datetime
     temperature_c: float
     relative_humidity_percent: float

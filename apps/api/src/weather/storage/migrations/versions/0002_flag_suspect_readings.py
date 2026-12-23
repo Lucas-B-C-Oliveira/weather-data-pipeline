@@ -1,5 +1,9 @@
 """Keep suspect readings, with the reasons to doubt them.
 
+Downgrade: the old schema rejects implausible humidity and negative wind speed, so every reading
+flagged suspect (`issues` not empty) is deleted, whatever its values; the `issues` of the others are
+dropped with the column.
+
 Revision: 0002
 Revises: 0001
 """

@@ -1,6 +1,7 @@
 /**
- * A name does not say which city it is: there are many Springfields. These helpers add what does
- * (region and country) wherever a name alone would be ambiguous.
+ * Which city a run's failure is about. How a city is *named* is not decided here: the API sends
+ * every city's `display_name` (its name alone when that identifies it, otherwise with its region
+ * and country), the same in its JSON, its CSV and its charts, and the app shows it as is.
  */
 
 type Place = {
@@ -15,44 +16,19 @@ function plain(text: string): string {
   return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
-/** "Missouri, United States": what tells a city from its namesakes. The region is left out when it
- * only repeats the name ("Tokyo, Tokyo"). */
-export function qualifier(place: Place): string {
+/** "Springfield, Missouri, United States": how the API names a city whose weather could not be
+ * fetched, in `failures` (the region is left out when it only repeats the name). */
+export function fullName(place: Place): string {
   const parts = [
+    place.name,
     place.region && plain(place.region) !== plain(place.name) ? place.region : null,
     place.country ?? place.country_code,
   ];
   return parts.filter(Boolean).join(", ");
 }
 
-/** "Springfield, Missouri, United States". The API names failed cities the same way. */
-export function fullName(place: Place): string {
-  return [place.name, qualifier(place)].filter(Boolean).join(", ");
-}
-
-/** The name with its region and country: "Springfield (Missouri, United States)". */
-export function placeName(place: Place): string {
-  const extra = qualifier(place);
-  return extra ? `${place.name} (${extra})` : place.name;
-}
-
-/** A reading names its city `city`; as a place, that is its `name`. */
-export function placeOf(reading: {
-  city: string;
-  region?: string | null;
-  country?: string | null;
-  country_code?: string | null;
-}): Place {
-  return {
-    name: reading.city,
-    region: reading.region,
-    country: reading.country,
-    country_code: reading.country_code,
-  };
-}
-
 type Run = {
-  resolutions: { query: string; city: Place & { id: string } }[];
+  resolutions: { query: string; city: Place & { id: string; display_name: string } }[];
   failures: { city: string; reason: string }[];
 };
 

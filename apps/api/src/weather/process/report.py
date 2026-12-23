@@ -5,8 +5,7 @@ that uses pandas is `export/csv.py`, which writes the exercise's CSV from a Data
 """
 
 import math
-from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime
 from enum import StrEnum
@@ -14,7 +13,10 @@ from typing import Any
 
 import pandas as pd
 
-from weather.models import WeatherReading
+from weather.models import City, WeatherReading
+
+# How a city is shown: `weather.models.CityNames`, built over the cities the caller knows.
+type NameOf = Callable[[City], str]
 
 MPH_PER_MPS = 2.236936
 
@@ -88,6 +90,8 @@ class ReportRow:
 
     city_id: str
     city: str
+    # The city as shown in every view (`weather.models.CityNames`): "Paris (Texas, United States)".
+    display_name: str
     country_code: str | None
     country: str | None
     region: str | None
@@ -124,30 +128,17 @@ def metric_label(metric: Metric, units: Units) -> str:
     return metric.label
 
 
-def display_names(rows: Sequence[ReportRow]) -> list[str]:
-    """Each row's city name, with its region and country when another row has the same name:
-    "Springfield (Missouri, US)" next to "Springfield (Illinois, US)", but plain "Tokyo"."""
-    counts = Counter(row.city.casefold() for row in rows)
-    return [
-        f"{row.city} ({_qualifier(row)})" if counts[row.city.casefold()] > 1 else row.city
-        for row in rows
-    ]
-
-
-def _qualifier(row: ReportRow) -> str:
-    parts = [part for part in (row.region, row.country_code) if part]
-    return ", ".join(parts) or row.city_id
-
-
-def build_report(readings: Sequence[WeatherReading]) -> list[ReportRow]:
-    """One row per reading, in the given order, with °F and mph calculated from °C and m/s."""
-    return _to_rows(_frame(readings))
+def build_report(readings: Sequence[WeatherReading], *, name_of: NameOf) -> list[ReportRow]:
+    """One row per reading, in the given order, with °F and mph calculated from °C and m/s, and
+    each city named by `name_of`."""
+    return _to_rows(_frame(readings, name_of))
 
 
 def rank_cities(
     readings: Sequence[WeatherReading],
     metric: Metric,
     *,
+    name_of: NameOf,
     ascending: bool = False,
     limit: int | None = None,
 ) -> list[ReportRow]:
@@ -155,7 +146,7 @@ def rank_cities(
 
     Ties are broken by city name, then id, so the order is the same on every call.
     """
-    ranked = _frame(readings).sort_values(
+    ranked = _frame(readings, name_of).sort_values(
         [metric.field, "city", "city_id"], ascending=[ascending, True, True], ignore_index=True
     )
     if limit is not None:
@@ -164,11 +155,12 @@ def rank_cities(
     return _to_rows(ranked)
 
 
-def _frame(readings: Sequence[WeatherReading]) -> pd.DataFrame:
+def _frame(readings: Sequence[WeatherReading], name_of: NameOf) -> pd.DataFrame:
     frame = pd.DataFrame(
         {
             "city_id": [r.city.id for r in readings],
             "city": [r.city.name for r in readings],
+            "display_name": [name_of(r.city) for r in readings],
             "country_code": [r.city.country_code for r in readings],
             "country": [r.city.country for r in readings],
             "region": [r.city.region for r in readings],

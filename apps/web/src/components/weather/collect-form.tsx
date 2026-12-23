@@ -132,7 +132,7 @@ function announce(state: CollectState) {
       toast.error("Collected no city.", { description: failures });
       return;
     }
-    const names = collectedPlaces(run).map((place) => place.name);
+    const names = collectedPlaces(run).map((place) => place.display_name);
     const summary = `Collected ${listCities(names)}. Highlighted in the ranking.`;
     if (run.status === "succeeded") toast.success(summary);
     else toast.warning(summary, { description: failures });

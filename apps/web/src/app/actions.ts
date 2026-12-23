@@ -4,6 +4,7 @@ import { refresh, updateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { api, type CollectionRun } from "@/lib/api/client";
+import { collectionFailureMessage } from "@/lib/collection-error";
 import { parseTemperatureUnit, parseWindSpeedUnit, UNIT_COOKIES } from "@/lib/units";
 import { WEATHER_TAG } from "@/lib/weather";
 
@@ -45,11 +46,8 @@ export async function collectWeather(
     }
     updateTag(WEATHER_TAG);
     return { status: "collected", run: data };
-  } catch {
-    return {
-      status: "error",
-      message: "The Weather API is not answering. Is it running?",
-    };
+  } catch (error) {
+    return { status: "error", message: collectionFailureMessage(error) };
   }
 }
 

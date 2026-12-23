@@ -38,11 +38,19 @@ REGION = Field(
     "`country`, it tells namesakes apart.",
     examples=["Illinois"],
 )
+DISPLAY_NAME = Field(
+    description="How to show the city, the same in every answer, the CSV and the charts: its "
+    "name alone when that identifies it (its bare name finds it, and no other known city has the "
+    "name); otherwise with its region and country, `Paris (Texas, United States)`, and its id "
+    "when even those are shared.",
+    examples=["Springfield (Illinois, United States)"],
+)
 
 
 class Location(Schema):
     id: str = CITY_ID
     name: str = Field(examples=["Springfield"])
+    display_name: str = DISPLAY_NAME
     region: str | None = REGION
     country: str | None = Field(description="Country name, when known.", examples=["United States"])
     country_code: str | None = Field(
@@ -52,10 +60,11 @@ class Location(Schema):
     longitude: float = Field(ge=-180, le=180, examples=[-89.64371])
 
     @classmethod
-    def from_domain(cls, city: models.City) -> Self:
+    def from_domain(cls, city: models.City, names: models.CityNames) -> Self:
         return cls(
             id=city.id,
             name=city.name,
+            display_name=names(city),
             region=city.region,
             country=city.country,
             country_code=city.country_code,
@@ -97,8 +106,9 @@ class FreshnessInfo(Schema):
     """How current the reading is at the moment of this request."""
 
     status: Freshness = Field(
-        description="`fresh` up to 30 minutes old (two Open-Meteo refreshes), `ageing` up to "
-        "3 hours, then `stale`: worth collecting again.",
+        description="`fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute "
+        "intervals: this one or the one before), `ageing` up to 3 hours, then `stale`: worth "
+        "collecting again.",
         examples=["stale"],
     )
     age_minutes: int = Field(ge=0, description="Minutes since `observed_at`.", examples=[312])
@@ -109,17 +119,22 @@ class FreshnessInfo(Schema):
 
 
 class Reading(Schema):
-    """One observation of one city. Fahrenheit and mph are calculated from the metric values."""
+    """The weather of one city at one time. Fahrenheit and mph are calculated from the metric
+    values."""
 
     city_id: str = CITY_ID
     city: str = Field(description="The city's name. Not unique: see `city_id`.", examples=["Tokyo"])
+    display_name: str = DISPLAY_NAME
     region: str | None = REGION
     country: str | None = Field(description="Country name, when known.", examples=["Japan"])
     country_code: str | None = Field(description="ISO 3166-1 alpha-2 code.", examples=["JP"])
     latitude: float = Field(examples=[35.6895])
     longitude: float = Field(examples=[139.6917])
     observed_at: datetime = Field(
-        description="When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.",
+        description="The time the values are valid for, in UTC: the start of a 15-minute "
+        "interval. Open-Meteo's current conditions are weather-model values, not a station's "
+        "observation: 15-minutely model data in Central Europe and North America, hourly data "
+        "interpolated elsewhere.",
         examples=["2026-12-22T12:00:00Z"],
     )
     temperature_celsius: float = Field(description="Air temperature 2 m above ground.")
@@ -162,11 +177,14 @@ class CityResolution(Schema):
     )
 
     @classmethod
-    def from_domain(cls, resolution: models.CityResolution) -> Self:
+    def from_domain(cls, resolution: models.CityResolution, names: models.CityNames) -> Self:
+        """`names` knows the stored cities; the alternatives, which share a name with the city,
+        are named among themselves too."""
+        among = names.including([resolution.city, *resolution.alternatives])
         return cls(
             query=resolution.query,
-            city=Location.from_domain(resolution.city),
-            alternatives=[Location.from_domain(city) for city in resolution.alternatives],
+            city=Location.from_domain(resolution.city, names),
+            alternatives=[Location.from_domain(city, among) for city in resolution.alternatives],
         )
 
 
@@ -193,14 +211,14 @@ class CollectionRun(Schema):
     duration_ms: int = Field(ge=0, examples=[412])
 
     @classmethod
-    def from_domain(cls, run: models.CollectionRun) -> CollectionRun:
+    def from_domain(cls, run: models.CollectionRun, names: models.CityNames) -> CollectionRun:
         return cls(
             id=run.id,
             status=run.status,
             requested_cities=run.requested_cities,
             readings_collected=run.readings_collected,
             failures=[CityFailure(city=f.city, reason=f.reason) for f in run.failures],
-            resolutions=[CityResolution.from_domain(r) for r in run.resolutions],
+            resolutions=[CityResolution.from_domain(r, names) for r in run.resolutions],
             started_at=run.started_at,
             finished_at=run.finished_at,
             duration_ms=round((run.finished_at - run.started_at).total_seconds() * 1000),

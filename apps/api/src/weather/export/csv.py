@@ -6,18 +6,13 @@ from datetime import UTC
 
 import pandas as pd
 
-from weather.process.report import (
-    ReportRow,
-    TemperatureUnit,
-    Units,
-    WindSpeedUnit,
-    display_names,
-)
+from weather.process.report import ReportRow, TemperatureUnit, Units, WindSpeedUnit
 
 CSV_FILENAME = "weather_data.csv"
 
-# Exactly the columns and headers of the exercise's example output, in its order, then when each
-# row was observed: cities collected at different times must not read as one moment.
+# Exactly the columns and headers of the exercise's example output, in its order, then the time
+# each row's values are valid for: cities collected at different times must not read as one
+# moment. "Valid", not "observed": Open-Meteo's current conditions are weather-model values.
 CSV_HEADERS = {
     "city": "City",
     "temperature_celsius": "Temperature (C)",
@@ -25,7 +20,7 @@ CSV_HEADERS = {
     "humidity_percent": "Humidity (%)",
     "wind_speed_mps": "Wind Speed (m/s)",
     "wind_speed_mph": "Wind Speed (mph)",
-    "observed_at": "Observed At (UTC)",
+    "observed_at": "Valid At (UTC)",
 }
 
 
@@ -56,7 +51,8 @@ def to_text_table(rows: Sequence[ReportRow]) -> str:
 
 def _exercise_table(rows: Sequence[ReportRow]) -> pd.DataFrame:
     table = pd.DataFrame([asdict(row) for row in rows], columns=list(CSV_HEADERS))
-    # Namesakes get their region and country, so two Springfields never read as one.
-    table["city"] = display_names(rows)
+    # The city as every view names it: with its region and country whenever the name alone does
+    # not say which city it is (`weather.models.CityNames`), so no row is ambiguous.
+    table["city"] = [row.display_name for row in rows]
     table["observed_at"] = [f"{row.observed_at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}" for row in rows]
     return table.rename(columns=CSV_HEADERS)

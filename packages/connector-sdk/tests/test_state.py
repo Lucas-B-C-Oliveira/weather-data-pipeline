@@ -7,12 +7,13 @@ import responses
 from connector_sdk import (
     CursorPaginator,
     HttpClient,
+    InvalidResponseError,
     JsonFileStateStore,
     MemoryStateStore,
-    OffsetPaginator,
     RetryPolicy,
     StateStore,
     UpstreamUnavailableError,
+    Watermark,
 )
 
 URL = "https://api.example.com/tickets"
@@ -90,7 +91,7 @@ def sync_tickets(store: StateStore, sink: list[str]) -> None:
     )
     for page in pages.pages():
         sink.extend(ticket["id"] for ticket in page.items)
-        store.set("tickets", page.next)
+        store.set("tickets", page.checkpoint)
 
 
 @responses.activate
@@ -106,35 +107,153 @@ def test_a_sync_that_fails_midway_resumes_from_the_last_committed_page(tmp_path)
 
     responses.reset()
     responses.get(URL, json={"tickets": [{"id": "t4"}], "next": None})
-    store = JsonFileStateStore(tmp_path / "state.json")
-    sync_tickets(store, sink)
+    sync_tickets(JsonFileStateStore(tmp_path / "state.json"), sink)
 
     assert [call.request.params for call in responses.calls] == [{"cursor": "c3"}]
     assert sink == ["t1", "t2", "t3", "t4"]
-    assert store.get("tickets") is None
 
 
 @responses.activate
-def test_an_incremental_sync_asks_only_for_what_changed_since_the_highest_updated_at():
-    store = MemoryStateStore()
-
-    def sync() -> list[str]:
-        since = store.get("tickets") or "1970-01-01T00:00:00Z"
-        pages = OffsetPaginator(
-            client(), URL, items="tickets", limit=2, params={"updated_since": str(since)}
-        )
-        seen = []
-        for page in pages.pages():
-            seen.extend(ticket["id"] for ticket in page.items)
-            if page.items:
-                store.set("tickets", max(ticket["updated_at"] for ticket in page.items))
-        return seen
-
-    responses.get(URL, json={"tickets": [{"id": "t1", "updated_at": "2026-12-01T10:00:00Z"}]})
-    assert sync() == ["t1"]
+def test_a_finished_sync_leaves_a_checkpoint_so_the_next_run_does_not_start_over(tmp_path):
+    responses.get(URL, json={"tickets": [{"id": "t1"}], "next": "c2"})
+    responses.get(URL, json={"tickets": [{"id": "t2"}], "next": None})
+    sink: list[str] = []
+    sync_tickets(JsonFileStateStore(tmp_path / "state.json"), sink)
 
     responses.reset()
-    responses.get(URL, json={"tickets": [{"id": "t2", "updated_at": "2026-12-02T09:00:00Z"}]})
-    assert sync() == ["t2"]
+    responses.get(URL, json={"tickets": [{"id": "t2"}, {"id": "t3"}], "next": None})
+    sync_tickets(JsonFileStateStore(tmp_path / "state.json"), sink)
+
+    # Not from the first page: from the last one, which is where new tickets appeared.
+    assert [call.request.params for call in responses.calls] == [{"cursor": "c2"}]
+    assert sink == ["t1", "t2", "t2", "t3"]  # at least once: the last page is read again
+
+
+def ticket(ticket_id: str, updated_at: str) -> dict[str, str]:
+    return {"id": ticket_id, "updated_at": updated_at}
+
+
+def watermark(store: StateStore) -> Watermark:
+    return Watermark(store, "tickets", value=lambda t: t["updated_at"], key=lambda t: t["id"])
+
+
+def sync_since(store: StateStore, sink: list[str]) -> None:
+    """Asks for tickets updated at or after the watermark, oldest first, a page at a time."""
+    mark = watermark(store)
+    params = {"updated_since": mark.start or "1970-01-01T00:00:00Z", "sort": "updated_at"}
+    pages = CursorPaginator(client(), URL, items="tickets", next_cursor="next", params=params)
+    for page in pages.pages():
+        new = mark.new_items(page.items)
+        sink.extend(t["id"] for t in new)
+        mark.commit(new)
+
+
+@responses.activate
+def test_a_watermark_asks_only_for_what_changed_and_never_delivers_an_item_twice():
+    store = MemoryStateStore()
+    sink: list[str] = []
+    responses.get(
+        URL,
+        json={
+            "tickets": [ticket("t1", "2026-12-01T10:00:00Z"), ticket("t2", "2026-12-01T10:00:00Z")]
+        },
+    )
+    sync_since(store, sink)
+
+    # The filter is inclusive: t2 comes again, and t3 shares its updated_at without being lost.
+    responses.reset()
+    responses.get(
+        URL,
+        json={
+            "tickets": [
+                ticket("t2", "2026-12-01T10:00:00Z"),
+                ticket("t3", "2026-12-01T10:00:00Z"),
+                ticket("t4", "2026-12-02T09:00:00Z"),
+            ]
+        },
+    )
+    sync_since(store, sink)
+
     assert responses.calls[0].request.params["updated_since"] == "2026-12-01T10:00:00Z"
-    assert store.get("tickets") == "2026-12-02T09:00:00Z"
+    assert sink == ["t1", "t2", "t3", "t4"]
+    assert store.get("tickets") == {"value": "2026-12-02T09:00:00Z", "keys": ["t4"]}
+
+
+@responses.activate
+def test_a_watermark_saves_only_what_the_sink_has_and_resumes_there_after_a_failure(tmp_path):
+    path = tmp_path / "state.json"
+    sink: list[str] = []
+    responses.get(URL, json={"tickets": [ticket("t1", "2026-12-01T10:00:00Z")], "next": "c2"})
+    responses.get(URL, status=503)
+
+    with pytest.raises(UpstreamUnavailableError):
+        sync_since(JsonFileStateStore(path), sink)
+
+    assert JsonFileStateStore(path).get("tickets") == {
+        "value": "2026-12-01T10:00:00Z",
+        "keys": ["t1"],
+    }
+    responses.reset()
+    responses.get(
+        URL,
+        json={
+            "tickets": [ticket("t1", "2026-12-01T10:00:00Z"), ticket("t2", "2026-12-01T11:00:00Z")]
+        },
+    )
+    sync_since(JsonFileStateStore(path), sink)
+    assert sink == ["t1", "t2"]
+
+
+def test_new_items_alone_saves_nothing():
+    store = MemoryStateStore()
+
+    watermark(store).new_items([ticket("t1", "2026-12-01T10:00:00Z")])
+
+    assert store.get("tickets") is None
+
+
+def test_a_watermark_refuses_items_out_of_ascending_order():
+    store = MemoryStateStore()
+    mark = watermark(store)
+    mark.commit(mark.new_items([ticket("t1", "2026-12-01T10:00:00Z")]))
+
+    with pytest.raises(InvalidResponseError, match="not in ascending order"):
+        mark.new_items([ticket("t3", "2026-12-01T12:00:00Z"), ticket("t2", "2026-12-01T11:00:00Z")])
+
+    # Nothing past the first page was committed: t2 and t3 come again next run.
+    assert store.get("tickets") == {"value": "2026-12-01T10:00:00Z", "keys": ["t1"]}
+
+
+def test_a_watermark_drops_items_from_before_it():
+    store = MemoryStateStore()
+    store.set("tickets", {"value": 10, "keys": [1]})
+    mark = Watermark(store, "tickets", value=lambda t: t["v"], key=lambda t: t["id"])
+
+    assert mark.start == 10
+    assert mark.new_items([{"id": 0, "v": 9}, {"id": 1, "v": 10}, {"id": 2, "v": 10}]) == [
+        {"id": 2, "v": 10}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("items", "message"),
+    [
+        ([{"id": 1}], "without a watermark"),
+        ([{"id": 1, "v": True}], "without a watermark"),
+        ([{"id": 1, "v": 1}, {"id": 2, "v": "2"}], "mixes text and numbers"),
+    ],
+)
+def test_a_watermark_refuses_items_it_cannot_order(items, message):
+    mark = Watermark(MemoryStateStore(), "s", value=lambda t: t.get("v"), key=lambda t: t["id"])
+
+    with pytest.raises(InvalidResponseError, match=message):
+        mark.new_items(items)
+
+
+@pytest.mark.parametrize("saved", ["c2", {"value": None, "keys": []}, {"value": 1, "keys": "x"}])
+def test_a_watermark_refuses_a_checkpoint_that_is_not_one(saved):
+    store = MemoryStateStore()
+    store.set("s", saved)
+
+    with pytest.raises(ValueError, match="not a watermark"):
+        Watermark(store, "s", value=lambda t: t, key=lambda t: t)

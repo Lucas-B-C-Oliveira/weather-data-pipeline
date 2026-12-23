@@ -1,13 +1,12 @@
 """Persistence: the port the application depends on and its PostgreSQL implementation."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from typing import Any, LiteralString, Protocol
 from uuid import UUID
 
-from psycopg import Connection
-from psycopg import Error as DatabaseError
+from psycopg import Connection, OperationalError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -24,6 +23,9 @@ from weather.models import (
 
 
 class WeatherRepository(Protocol):
+    """Every method raises `DatabaseUnavailableError` when the database cannot be reached, so
+    nothing above the repository depends on the database driver."""
+
     def save_run(
         self,
         run: CollectionRun,
@@ -73,21 +75,33 @@ VALUES (%(id)s, %(requested_cities)s, %(readings_collected)s, %(failures)s, %(re
         %(started_at)s, %(finished_at)s)
 """
 
-# A city's name, place and coordinates are those of its latest collection.
+# A city's name, place and coordinates are those of its latest collection. Once its name alone
+# has found it, it keeps that: a later qualified request ("Paris, France") does not undo it.
 _UPSERT_CITY = """
-INSERT INTO cities (id, name, country_code, country, region, latitude, longitude)
-VALUES (%(id)s, %(name)s, %(country_code)s, %(country)s, %(region)s, %(latitude)s, %(longitude)s)
+INSERT INTO cities (id, name, country_code, country, region, latitude, longitude, resolves_by_name)
+VALUES (%(id)s, %(name)s, %(country_code)s, %(country)s, %(region)s, %(latitude)s, %(longitude)s,
+        %(resolves_by_name)s)
 ON CONFLICT (id) DO UPDATE SET
-    name         = excluded.name,
-    country_code = excluded.country_code,
-    country      = excluded.country,
-    region       = excluded.region,
-    latitude     = excluded.latitude,
-    longitude    = excluded.longitude
+    name             = excluded.name,
+    country_code     = excluded.country_code,
+    country          = excluded.country,
+    region           = excluded.region,
+    latitude         = excluded.latitude,
+    longitude        = excluded.longitude,
+    resolves_by_name = cities.resolves_by_name OR excluded.resolves_by_name
 """
 
-_MOVE_READINGS = "UPDATE weather_readings SET city_id = %(new)s WHERE city_id = %(old)s"
-_DELETE_CITY = "DELETE FROM cities WHERE id = %(id)s"
+# A legacy city's readings move to the id that supersedes it. One at a time the city already has
+# (it was collected under that id before) is the same reading: the one stored under the id wins.
+_MOVE_READINGS = """
+UPDATE weather_readings r SET city_id = %(new)s
+WHERE r.city_id = %(old)s
+  AND NOT EXISTS (
+      SELECT 1 FROM weather_readings n WHERE n.city_id = %(new)s AND n.observed_at = r.observed_at
+  )
+"""
+_DELETE_READINGS = "DELETE FROM weather_readings WHERE city_id = %(old)s"
+_DELETE_CITY = "DELETE FROM cities WHERE id = %(old)s"
 
 _UPSERT_READING = """
 INSERT INTO weather_readings
@@ -118,25 +132,32 @@ LIMIT %(limit)s OFFSET %(offset)s
 _COUNT_RUNS = "SELECT COUNT(*) AS total FROM collection_runs"
 
 # The reading queries filter alike: no filter, or the cities with one of these lowercased names
-# (served by the index on `lower(name)`) or ids. DISTINCT ON keeps the first row of each city; the
-# index on `(city_id, observed_at DESC)` (migration 0005) serves the ordering.
+# (served by the index on `lower(name)`) or ids. Each city's latest reading is one row read from
+# the primary key `(city_id, observed_at)`, backwards: PostgreSQL scans a B-tree index in either
+# direction (postgresql.org/docs/current/indexes-ordering.html). It reads one row per city, however
+# long the history; only the cities are sorted.
 _SELECT_LATEST_READINGS = """
-SELECT * FROM (
-SELECT DISTINCT ON (r.city_id)
+SELECT
     c.id AS city_id, c.name, c.country_code, c.country, c.region, c.latitude, c.longitude,
+    c.resolves_by_name,
     r.observed_at, r.temperature_c, r.humidity_percent, r.wind_speed_mps, r.issues
-FROM weather_readings r JOIN cities c ON c.id = r.city_id
+FROM cities c
+CROSS JOIN LATERAL (
+    SELECT * FROM weather_readings r
+    WHERE r.city_id = c.id
+    ORDER BY r.observed_at DESC
+    LIMIT 1
+) r
 WHERE
     (cardinality(%(names)s::text[]) = 0 AND cardinality(%(ids)s::text[]) = 0)
     OR lower(c.name) = ANY(%(names)s) OR c.id = ANY(%(ids)s)
-ORDER BY r.city_id, r.observed_at DESC
-) latest
-ORDER BY name, city_id
+ORDER BY c.name, c.id
 """
 
 _SELECT_READINGS_PAGE = """
 SELECT
     c.id AS city_id, c.name, c.country_code, c.country, c.region, c.latitude, c.longitude,
+    c.resolves_by_name,
     r.observed_at, r.temperature_c, r.humidity_percent, r.wind_speed_mps, r.issues
 FROM weather_readings r JOIN cities c ON c.id = r.city_id
 WHERE
@@ -155,7 +176,7 @@ WHERE
 """
 
 _SELECT_KNOWN_CITIES = """
-SELECT id AS city_id, name, country_code, country, region, latitude, longitude
+SELECT id AS city_id, name, country_code, country, region, latitude, longitude, resolves_by_name
 FROM cities
 ORDER BY name, id
 """
@@ -190,29 +211,31 @@ class PostgresWeatherRepository:
             cursor.executemany(_UPSERT_CITY, [asdict(city) for city in cities.values()])
             for new, old in (supersedes or {}).items():
                 cursor.execute(_MOVE_READINGS, {"new": new, "old": old})
-                cursor.execute(_DELETE_CITY, {"id": old})
+                cursor.execute(_DELETE_READINGS, {"old": old})
+                cursor.execute(_DELETE_CITY, {"old": old})
             cursor.executemany(
                 _UPSERT_READING, [_reading_params(reading, run.id) for reading in readings]
             )
 
     def get_run(self, run_id: UUID) -> CollectionRun | None:
-        with self._connect() as connection:
-            row = connection.execute(_SELECT_RUN, {"id": run_id}).fetchone()
+        row = self._read(lambda c: c.execute(_SELECT_RUN, {"id": run_id}).fetchone())
         return _run_from_row(row) if row else None
 
     def list_runs(self, *, limit: int, offset: int) -> Page[CollectionRun]:
-        with self._connect() as connection:
-            params = {"limit": limit, "offset": offset}
+        params = {"limit": limit, "offset": offset}
+
+        def read(connection: DictConnection) -> tuple[list[dict[str, Any]], int]:
             rows = connection.execute(_SELECT_RUNS_PAGE, params).fetchall()
-            total = _count(connection, _COUNT_RUNS, params)
+            return rows, _count(connection, _COUNT_RUNS, params)
+
+        rows, total = self._read(read)
         return Page([_run_from_row(row) for row in rows], total)
 
     def latest_readings(
         self, cities: Sequence[str] = (), city_ids: Sequence[str] = ()
     ) -> list[WeatherReading]:
-        with self._connect() as connection:
-            params = _city_filter(cities, city_ids)
-            rows = connection.execute(_SELECT_LATEST_READINGS, params).fetchall()
+        params = _city_filter(cities, city_ids)
+        rows = self._read(lambda c: c.execute(_SELECT_LATEST_READINGS, params).fetchall())
         return [_reading_from_row(row) for row in rows]
 
     def list_readings(
@@ -223,29 +246,72 @@ class PostgresWeatherRepository:
         limit: int,
         offset: int,
     ) -> Page[WeatherReading]:
-        with self._connect() as connection:
-            params = {**_city_filter(cities, city_ids), "limit": limit, "offset": offset}
+        params = {**_city_filter(cities, city_ids), "limit": limit, "offset": offset}
+
+        def read(connection: DictConnection) -> tuple[list[dict[str, Any]], int]:
             rows = connection.execute(_SELECT_READINGS_PAGE, params).fetchall()
-            total = _count(connection, _COUNT_READINGS, params)
+            return rows, _count(connection, _COUNT_READINGS, params)
+
+        rows, total = self._read(read)
         return Page([_reading_from_row(row) for row in rows], total)
 
     def known_cities(self) -> list[City]:
-        with self._connect() as connection:
-            rows = connection.execute(_SELECT_KNOWN_CITIES).fetchall()
+        rows = self._read(lambda c: c.execute(_SELECT_KNOWN_CITIES).fetchall())
         return [_city_from_row(row) for row in rows]
 
     def ping(self) -> None:
+        self._read(lambda c: c.execute("SELECT 1"))
+
+    def _read[T](self, read: Callable[[DictConnection], T]) -> T:
+        """Run a read; once more if the pooled connection it got was dead.
+
+        The pool does not notice connections the server dropped while they sat idle (a restart
+        does that: psycopg.org/psycopg3/docs/advanced/pool.html#connection-quality). The first
+        read to meet one drops it and every other dead one (`ConnectionPool.check`), then runs
+        again on a live connection: a read is safe to repeat. Writes are not repeated; a run is
+        always preceded by `ping`, which clears the dead connections first.
+        """
         try:
             with self._connect() as connection:
-                connection.execute("SELECT 1")
-        except DatabaseError as error:
-            raise DatabaseUnavailableError(str(error)) from error
+                return read(connection)
+        except _DeadConnectionError:
+            self._pool.check()
+            with self._connect() as connection:
+                return read(connection)
 
     @contextmanager
     def _connect(self) -> Iterator[DictConnection]:
-        """A pooled connection in a transaction: commits on success, rolls back on error."""
-        with self._pool.connection() as connection:
-            yield connection
+        """A pooled connection in a transaction: commits on success, rolls back on error.
+
+        A database that cannot be reached becomes `DatabaseUnavailableError`, wherever it shows:
+        no connection from the pool in time (`PoolTimeout`), a refused or lost connection, a server
+        shutting down. psycopg raises all of them as `OperationalError` (the pool's own errors
+        subclass it: psycopg.org/psycopg3/docs/api/pool.html). Any other database error is a bug
+        here, not an outage, and stays one.
+        """
+        connection: DictConnection | None = None
+        try:
+            with self._pool.connection() as connection:
+                yield connection
+        except OperationalError as error:
+            if connection is not None and connection.broken:
+                raise _DeadConnectionError(str(error)) from error
+            raise DatabaseUnavailableError(str(error)) from error
+
+
+class _DeadConnectionError(DatabaseUnavailableError):
+    """The pool handed out a connection the server had already dropped."""
+
+
+# How long a request waits for a connection before the database counts as unavailable (`503`).
+# psycopg_pool's default, 30 s, would hold every request that long while the database is down.
+CONNECTION_WAIT_SECONDS = 5
+
+
+# A lost connection is re-made in the background, waiting twice as long after each failure; past
+# this, the pool gives up on it and the next request starts a fresh attempt at once. psycopg_pool's
+# default, 5 minutes, would leave the API waiting up to minutes after an outage ends.
+RECONNECT_GIVE_UP_SECONDS = 10
 
 
 def create_pool(database_url: str) -> ConnectionPool[DictConnection]:
@@ -253,8 +319,14 @@ def create_pool(database_url: str) -> ConnectionPool[DictConnection]:
     return ConnectionPool(
         database_url,
         connection_class=Connection[dict[str, Any]],
-        # Timestamps come back in UTC whatever the server's time zone, as the API documents them.
-        kwargs={"row_factory": dict_row, "options": "-c TimeZone=UTC"},
+        kwargs={
+            "row_factory": dict_row,
+            # Timestamps come back in UTC whatever the server's time zone, as the API documents.
+            "options": "-c TimeZone=UTC",
+            "connect_timeout": CONNECTION_WAIT_SECONDS,
+        },
+        timeout=CONNECTION_WAIT_SECONDS,
+        reconnect_timeout=RECONNECT_GIVE_UP_SECONDS,
         open=False,
     )
 
@@ -285,6 +357,7 @@ def _city_from_row(row: dict[str, Any]) -> City:
         country_code=row["country_code"],
         country=row["country"],
         region=row["region"],
+        resolves_by_name=row["resolves_by_name"],
     )
 
 

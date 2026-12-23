@@ -4,15 +4,24 @@ It knows Open-Meteo, and nothing about the project using it: answers come back a
 own models, validated and in metric units. Built on the connector SDK.
 """
 
-from open_meteo.client import FORECAST_URL, GEOCODING_URL, OpenMeteoClient, create_http_client
+from open_meteo.client import (
+    FORECAST_URL,
+    FREE_TIER_QUOTAS,
+    GEOCODING_URL,
+    OpenMeteoClient,
+    create_http_client,
+    forecast_weight,
+)
 from open_meteo.models import Coordinates, CurrentConditions, Place
 
 __all__ = [
     "FORECAST_URL",
+    "FREE_TIER_QUOTAS",
     "GEOCODING_URL",
     "Coordinates",
     "CurrentConditions",
     "OpenMeteoClient",
     "Place",
     "create_http_client",
+    "forecast_weight",
 ]

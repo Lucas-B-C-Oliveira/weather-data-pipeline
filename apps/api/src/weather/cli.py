@@ -20,6 +20,7 @@ from weather.collect.adapters.open_meteo import (
     OpenMeteoWeatherProvider,
     open_meteo_client,
 )
+from weather.collect.cities import city_names
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
 from weather.export.charts import render_weather_chart
@@ -55,10 +56,16 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("No city could be collected.")
         return 1
 
-    # Step c: pandas adds °F and mph and ranks the cities.
+    # Step c: pandas adds °F and mph and ranks the cities. Each is named as the API names it,
+    # among the cities this run knows: the predefined ones and those it collected. "Paris, US"
+    # alone is still "Paris (Texas, United States)": the name alone would be Paris, France.
     metric: Metric = arguments.sort_by
     rows = rank_cities(
-        collection.readings, metric, ascending=arguments.order == "asc", limit=arguments.limit
+        collection.readings,
+        metric,
+        name_of=city_names(reading.city for reading in collection.readings),
+        ascending=arguments.order == "asc",
+        limit=arguments.limit,
     )
     print(to_text_table(rows))
 

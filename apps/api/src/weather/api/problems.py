@@ -1,10 +1,18 @@
 """Errors as RFC 9457 problem details (`application/problem+json`), for every failure path."""
 
 import logging
+import math
 from http import HTTPStatus
 from typing import Any
 
-from connector_sdk import ConnectorError
+from connector_sdk import (
+    ConnectorError,
+    InvalidRequestError,
+    InvalidResponseError,
+    QuotaExhaustedError,
+    UpstreamRejectedError,
+    UpstreamUnavailableError,
+)
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -12,7 +20,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
-from weather.errors import CollectionRunNotFoundError, RateLimitedError
+from weather.errors import CollectionRunNotFoundError, DatabaseUnavailableError, RateLimitedError
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 
@@ -69,7 +77,10 @@ def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(CollectionRunNotFoundError, _not_found)
     app.add_exception_handler(RateLimitedError, _rate_limited)
+    app.add_exception_handler(DatabaseUnavailableError, _database_unavailable)
     app.add_exception_handler(ConnectorError, _upstream_error)
+    # Starlette runs this one in `ServerErrorMiddleware`, outside every other middleware: see
+    # `app.py` for how its answer still gets the security headers and CORS.
     app.add_exception_handler(Exception, _unexpected_error)
 
 
@@ -145,13 +156,71 @@ async def _rate_limited(request: Request, error: Exception) -> JSONResponse:
     return response
 
 
+DATABASE_UNAVAILABLE = "The database is unavailable. Try again shortly."
+# Every route that reads or writes the database can answer this.
+DATABASE_UNAVAILABLE_RESPONSE = problem_response(503, DATABASE_UNAVAILABLE)
+
+
+async def _database_unavailable(request: Request, error: Exception) -> JSONResponse:
+    # The driver's text (host, port) is for the log only.
+    logger.warning("Database unavailable on %s %s: %s", request.method, request.url.path, error)
+    return problem_response_for(request, HTTPStatus.SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)
+
+
+# What the caller is told about an upstream failure: its kind, in fixed words, never the error's
+# own text or what the upstream answered (its status and the start of its body go to the log).
+UPSTREAM_UNAVAILABLE = "Open-Meteo could not be reached, or is failing. Try again later."
+UPSTREAM_DETAILS: tuple[tuple[type[ConnectorError], str], ...] = (
+    (UpstreamUnavailableError, UPSTREAM_UNAVAILABLE),
+    (UpstreamRejectedError, "Open-Meteo refused the request."),
+    (InvalidResponseError, "Open-Meteo answered with data that breaks its contract."),
+)
+UPSTREAM_FAILED = "Open-Meteo could not be used."
+
+
 async def _upstream_error(request: Request, error: Exception) -> JSONResponse:
-    logger.warning("Upstream API failed: %s", error)
-    return problem_response_for(request, HTTPStatus.BAD_GATEWAY, f"An upstream API failed: {error}")
+    assert isinstance(error, ConnectorError)  # noqa: S101
+    if isinstance(error, InvalidRequestError):
+        # Nothing was sent: this server built a request it should not have. A bug here, so a 500.
+        logger.error(
+            "Invalid Open-Meteo request on %s %s: %s", request.method, request.url.path, error
+        )
+        return problem_response_for(
+            request, HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong on our side."
+        )
+    logger.warning(
+        "Open-Meteo failed on %s %s: %s (status %s, answer %r)",
+        request.method,
+        request.url.path,
+        error,
+        error.status,
+        error.body_excerpt,
+    )
+    if isinstance(error, QuotaExhaustedError):
+        return _quota_spent(request, error)
+    detail = next((text for kind, text in UPSTREAM_DETAILS if isinstance(error, kind)), None)
+    # 502: an upstream server failed this request (RFC 9110, section 15.6.3).
+    return problem_response_for(request, HTTPStatus.BAD_GATEWAY, detail or UPSTREAM_FAILED)
+
+
+def _quota_spent(request: Request, error: QuotaExhaustedError) -> JSONResponse:
+    """503, not 502: no upstream server answered badly; this server refused to call it until
+    Open-Meteo's quota frees, a temporary condition (RFC 9110, sections 15.6.3 and 15.6.4)."""
+    # Set by the connector SDK when it knows when the quota frees.
+    wait: float | None = getattr(error, "retry_after_seconds", None)
+    if wait is None or not math.isfinite(wait):
+        detail = "Open-Meteo's call quota for this server is spent. Try again later."
+        return problem_response_for(request, HTTPStatus.SERVICE_UNAVAILABLE, detail)
+    seconds = max(1, math.ceil(wait))
+    detail = f"Open-Meteo's call quota for this server is spent. Try again in {seconds} s."
+    response = problem_response_for(request, HTTPStatus.SERVICE_UNAVAILABLE, detail)
+    response.headers["Retry-After"] = str(seconds)
+    return response
 
 
 async def _unexpected_error(request: Request, error: Exception) -> JSONResponse:
-    logger.exception("Unexpected error on %s", request.url.path, exc_info=error)
+    # Not logged here: Starlette re-raises the error after this answer is sent, "so the server can
+    # log it" (starlette/middleware/errors.py), and uvicorn logs it with its traceback.
     return problem_response_for(
         request, HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong on our side."
     )

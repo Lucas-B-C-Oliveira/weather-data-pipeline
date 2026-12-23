@@ -4,24 +4,31 @@
 - Retries only what can recover (connection errors, timeouts, 429, 500, 502, 503, 504), with
   exponential backoff, honouring `Retry-After`. Only idempotent requests (GET) are retried.
 - Optional client-side limits: calls spaced out per second, and a budget per minute, hour or day
-  that stops calls before the API's own quota would.
+  that stops calls before the API's own quota would. A call may weigh more than one.
+- An auth that can renew its credential (`RenewableAuth`, such as OAuth) gets one more attempt
+  after a 401, made like any other: counted by both limits and logged.
 - One log line per attempt: method, URL (secrets masked), status or error, duration, attempt
   number and the wait before the next one.
-- Failures become typed errors (see `errors.py`), never raw `requests` exceptions.
+- Failures become typed errors (see `errors.py`), never raw `requests` exceptions. Their text names
+  at most the host and path, never the query or credentials, and never repeats the API's answer.
 """
 
 import logging
+import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import Any
+from http import HTTPStatus
+from typing import Any, Protocol, runtime_checkable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 from requests.auth import AuthBase
 
 from connector_sdk.errors import (
+    BODY_EXCERPT_CHARS,
+    InvalidRequestError,
     InvalidResponseError,
     UpstreamRejectedError,
     UpstreamUnavailableError,
@@ -38,7 +45,29 @@ SECRET_PARAMS = frozenset(
      "signature", "sig", "auth"}
 )  # fmt: skip
 
+# The request itself is wrong: sending it again cannot help.
+# https://requests.readthedocs.io/en/latest/api/#exceptions
+_UNSENDABLE = (
+    requests.exceptions.MissingSchema,
+    requests.exceptions.InvalidSchema,
+    requests.exceptions.InvalidURL,
+    requests.exceptions.InvalidHeader,
+    requests.exceptions.URLRequired,
+)
+
+type Params = Mapping[str, str | int | float]
+
 logger = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class RenewableAuth(Protocol):
+    """An auth whose credential the API can reject (401) and that can get a new one."""
+
+    def renew(self, rejected: requests.PreparedRequest) -> None:
+        """Make the next request carry a new credential, unless `rejected` already had an older
+        one than the current. Raises a `ConnectorError` if no new credential can be had."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +103,8 @@ class HttpClient:
         """`auth` plugs in any `requests` authentication (API key, bearer token, OAuth...).
 
         `max_requests_per_second` spaces calls out; `call_budget` stops them once an API's quota
-        (per minute, hour, day...) is spent. Every attempt, retries included, counts against both.
+        (per minute, hour, day...) is spent. Every attempt, retries and the repeat after a 401
+        included, counts against both.
         """
         self._timeout_seconds = timeout_seconds
         self._retry = retry
@@ -82,77 +112,98 @@ class HttpClient:
             RateLimiter(max_requests_per_second) if max_requests_per_second else None
         )
         self._call_budget = call_budget
+        self._auth = auth
         self._sleep = sleep
         self._session = requests.Session()
         self._session.headers["User-Agent"] = user_agent
         self._session.auth = auth
 
-    def get_json(self, url: str, params: Mapping[str, str | int | float] | None = None) -> Any:
+    def get_json(self, url: str, params: Params | None = None, *, weight: float = 1.0) -> Any:
         """GET `url` and return its JSON body, or raise a `ConnectorError` subclass."""
-        return self.get_json_response(url, params).body
+        return self.get_json_response(url, params, weight=weight).body
 
     def get_json_response(
-        self, url: str, params: Mapping[str, str | int | float] | None = None
+        self, url: str, params: Params | None = None, *, weight: float = 1.0
     ) -> JsonResponse:
         """Like `get_json`, but also keeps the headers and final URL (e.g. for `Link` paging).
 
         Retries what can recover (connection errors, timeouts, 429, 500, 502, 503, 504), with
         exponential backoff or the wait `Retry-After` asks for. Only GET, safe to repeat, is
-        retried. One log line per attempt: URL (secrets masked), status or error, duration, attempt
-        number, and the wait before the next one.
+        retried. `weight` is what one attempt costs against `call_budget`, for APIs that count a
+        big request as several calls. Every attempt is charged: whether an API counts a failed
+        one varies, and counting it errs on the safe side. One log line per attempt: URL (secrets
+        masked), status or error, duration, attempt number, and the wait before the next one.
         """
+        if not (math.isfinite(weight) and weight > 0):
+            raise ValueError("weight must be a positive number")
+        where, shown_url = _check(url, params)
         attempts = self._retry.max_retries + 1
-        shown_url = _loggable(url, params)
-        failure: requests.RequestException | None = None
-        for attempt in range(1, attempts + 1):
+        attempt = 0
+        renewed = False
+        while True:
+            attempt += 1
             if self._call_budget:
-                self._call_budget.spend()
+                self._call_budget.spend(weight)
             if self._rate_limiter:
                 self._rate_limiter.wait()
 
-            started = time.perf_counter()
-            response: requests.Response | None = None
-            try:
-                response = self._session.get(url, params=params, timeout=self._timeout_seconds)
-                outcome = str(response.status_code)
-            except requests.RequestException as error:
-                failure = error
-                outcome = _unreachable(error)
-            elapsed_ms = round((time.perf_counter() - started) * 1000)
+            response, outcome, elapsed_ms = self._attempt(url, params, where)
 
-            wait = self._wait_before_retry(attempt, attempts, response)
-            then = f", retrying in {wait:g} s" if wait is not None else ""
+            renewing = not renewed and self._may_renew(response)
+            if renewing:
+                renewed = True
+                attempts += 1
+                wait: float | None = 0
+                then = ", credential rejected: renewing it and retrying"
+            else:
+                wait = self._wait_before_retry(attempt, attempts, response)
+                then = f", retrying in {wait:g} s" if wait is not None else ""
             logger.info(
                 "GET %s → %s in %d ms (attempt %d/%d%s)",
                 shown_url, outcome, elapsed_ms, attempt, attempts, then,
             )  # fmt: skip
             if wait is None:
                 break
-            self._sleep(wait)
+            if renewing and response is not None:
+                self._renew(response)
+            else:
+                self._sleep(wait)
 
-        if response is None:
-            # requests' own text repeats the full URL, query included, and the connection pool's
-            # internals: what failed, and where, is all a reader needs.
-            reason = f"Could not reach {urlsplit(url).netloc}: {outcome}"
-            if attempt > 1:
-                retries = attempt - 1
-                reason += f" (after {retries} {'retry' if retries == 1 else 'retries'})"
-            raise UpstreamUnavailableError(reason) from failure
-        if response.status_code >= 500 or response.status_code in TRANSIENT_STATUS_CODES:  # noqa: PLR2004
-            raise UpstreamUnavailableError(_describe(url, response))
-        if not response.ok:
-            raise UpstreamRejectedError(_describe(url, response))
+        return _result(where, response, outcome, retries=attempt - 1)
+
+    def _attempt(
+        self, url: str, params: Params | None, where: str
+    ) -> tuple[requests.Response | None, str, int]:
+        """One request: its response (None if none came), the outcome in a few words, and ms."""
+        started = time.perf_counter()
+        response: requests.Response | None = None
         try:
-            body = response.json()
-        except requests.JSONDecodeError as error:
-            raise InvalidResponseError(f"{url} did not answer with JSON") from error
-        return JsonResponse(body=body, headers=response.headers, url=response.url)
+            response = self._session.get(url, params=params, timeout=self._timeout_seconds)
+            outcome = str(response.status_code)
+        except _UNSENDABLE as error:
+            raise InvalidRequestError(
+                f"Could not send a request to {where}: {type(error).__name__}"
+            ) from None
+        except requests.RequestException as error:
+            outcome = _unreachable(error)
+        return response, outcome, round((time.perf_counter() - started) * 1000)
+
+    def _may_renew(self, response: requests.Response | None) -> bool:
+        return (
+            response is not None
+            and response.status_code == HTTPStatus.UNAUTHORIZED
+            and isinstance(self._auth, RenewableAuth)
+        )
+
+    def _renew(self, response: requests.Response) -> None:
+        if isinstance(self._auth, RenewableAuth):
+            self._auth.renew(response.request)
 
     def _wait_before_retry(
         self, attempt: int, attempts: int, response: requests.Response | None
     ) -> float | None:
         """Seconds to wait before the next attempt, or None when there is none to make."""
-        if attempt == attempts:
+        if attempt >= attempts:
             return None
         if response is not None and response.status_code not in TRANSIENT_STATUS_CODES:
             return None
@@ -163,6 +214,71 @@ class HttpClient:
                 return None
             wait = max(wait, asked)
         return wait
+
+
+def _result(
+    where: str, response: requests.Response | None, outcome: str, retries: int
+) -> JsonResponse:
+    """The JSON the last attempt brought, or the typed error for what went wrong."""
+    after = _after(retries)
+    if response is None:
+        # requests' own text repeats the full URL, query included, and the connection pool's
+        # internals: what failed, and which host, is all a reader needs.
+        host = where.split("/", 1)[0]
+        raise UpstreamUnavailableError(f"Could not reach {host}: {outcome}{after}")
+    status = response.status_code
+    excerpt = response.text[:BODY_EXCERPT_CHARS]
+    if status >= 500 or status in TRANSIENT_STATUS_CODES:  # noqa: PLR2004
+        raise UpstreamUnavailableError(
+            f"{where} answered {_status(status)}{after}", status=status, body_excerpt=excerpt
+        )
+    if not response.ok:
+        raise UpstreamRejectedError(
+            f"{where} answered {_status(status)}", status=status, body_excerpt=excerpt
+        )
+    try:
+        body = response.json()
+    except requests.JSONDecodeError:
+        raise InvalidResponseError(
+            f"{where} did not answer with JSON", status=status, body_excerpt=excerpt
+        ) from None
+    return JsonResponse(body=body, headers=response.headers, url=response.url)
+
+
+def location(url: str) -> str:
+    """Where a URL points, safe to show anyone: host, port and path; no credentials, no query."""
+    parts = urlsplit(url)
+    host = parts.hostname or "an unknown host"
+    port = f":{parts.port}" if parts.port else ""
+    return f"{host}{port}{parts.path}"
+
+
+def _check(url: str, params: Params | None) -> tuple[str, str]:
+    """The URL's safe location and its loggable form, or `InvalidRequestError` if it is not a URL
+    a GET can be sent to."""
+    try:
+        prepared = requests.Request("GET", url, params=params).prepare().url or url
+        scheme = urlsplit(prepared).scheme
+    except (requests.RequestException, ValueError) as error:
+        raise InvalidRequestError(
+            f"Not a URL a request can go to: {type(error).__name__}"
+        ) from None
+    if scheme not in {"http", "https"}:
+        raise InvalidRequestError(f"Not a URL a request can go to: unsupported scheme {scheme!r}")
+    return location(prepared), _loggable(prepared)
+
+
+def _loggable(prepared_url: str) -> str:
+    """The URL with its query, secret values masked and credentials dropped:
+    `https://api.example.com/v1?api_key=***&q=lisbon`."""
+    parts = urlsplit(prepared_url)
+    host = parts.hostname or ""
+    netloc = f"{host}:{parts.port}" if parts.port else host
+    query = [
+        (name, "***" if name.lower() in SECRET_PARAMS else value)
+        for name, value in parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    return urlunsplit(parts._replace(netloc=netloc, query=urlencode(query, safe="*,"), fragment=""))
 
 
 def _retry_after(response: requests.Response) -> float | None:
@@ -181,17 +297,6 @@ def _retry_after(response: requests.Response) -> float | None:
     return max(0.0, when.timestamp() - time.time())
 
 
-def _loggable(url: str, params: Mapping[str, str | int | float] | None) -> str:
-    """The URL with its query, secret values masked: `?api_key=***&q=lisbon`."""
-    prepared = requests.Request("GET", url, params=params).prepare().url or url
-    parts = urlsplit(prepared)
-    query = [
-        (name, "***" if name.lower() in SECRET_PARAMS else value)
-        for name, value in parse_qsl(parts.query, keep_blank_values=True)
-    ]
-    return urlunsplit(parts._replace(query=urlencode(query, safe="*,")))
-
-
 def _unreachable(error: requests.RequestException) -> str:
     """What kept the request from an answer, in a few words."""
     match error:
@@ -207,5 +312,15 @@ def _unreachable(error: requests.RequestException) -> str:
             return type(error).__name__
 
 
-def _describe(url: str, response: requests.Response) -> str:
-    return f"{url} answered {response.status_code}: {response.text[:200]}"
+def _status(code: int) -> str:
+    """`503 (Service Unavailable)`: the standard phrase, never the server's own reason text."""
+    try:
+        return f"{code} ({HTTPStatus(code).phrase})"
+    except ValueError:
+        return str(code)
+
+
+def _after(retries: int) -> str:
+    if retries == 0:
+        return ""
+    return f" (after {retries} {'retry' if retries == 1 else 'retries'})"

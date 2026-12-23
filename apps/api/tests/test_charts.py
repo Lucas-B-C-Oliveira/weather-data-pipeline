@@ -1,6 +1,7 @@
 from charts import Bar, BarChart, ImageFormat
 
 from tests.conftest import LONDON, TOKYO, reading
+from weather.collect.cities import city_names
 from weather.export.charts import render_weather_chart, weather_chart
 from weather.process.report import Metric, rank_cities
 
@@ -17,7 +18,11 @@ class RecordingRenderer:
 
 
 def test_describes_one_bar_per_city_in_ranking_order():
-    rows = rank_cities([reading(LONDON, 35, 70, 4), reading(TOKYO, -10, 60, 3)], Metric.TEMPERATURE)
+    rows = rank_cities(
+        [reading(LONDON, 35, 70, 4), reading(TOKYO, -10, 60, 3)],
+        Metric.TEMPERATURE,
+        name_of=city_names(),
+    )
 
     chart = weather_chart(rows, Metric.TEMPERATURE)
 
@@ -27,7 +32,7 @@ def test_describes_one_bar_per_city_in_ranking_order():
 
 def test_draws_through_whatever_renderer_it_is_given():
     renderer = RecordingRenderer()
-    rows = rank_cities([reading(TOKYO, 15, 60, 3)], Metric.HUMIDITY)
+    rows = rank_cities([reading(TOKYO, 15, 60, 3)], Metric.HUMIDITY, name_of=city_names())
 
     image = render_weather_chart(rows, Metric.HUMIDITY, ImageFormat.SVG, renderer=renderer)
 

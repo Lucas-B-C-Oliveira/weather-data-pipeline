@@ -9,24 +9,40 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from math import asin, cos, radians, sin, sqrt
 
-from weather.models import City
+from weather.models import City, CityNames
 
 # The coordinates attached to the exercise, with the GeoNames ids Open-Meteo's geocoding gives
-# these cities, so a geocoded "Moskva" or "London, GB" is recognised as the same city.
-DEFAULT_CITIES = (
-    City("geonames:5128581", "New York", 40.7128, -74.0060, "US", "United States", "New York"),
-    City("geonames:1850147", "Tokyo", 35.6895, 139.6917, "JP", "Japan", "Tokyo"),
-    City("geonames:2643743", "London", 51.5074, -0.1278, "GB", "United Kingdom", "England"),
-    City("geonames:2988507", "Paris", 48.8566, 2.3522, "FR", "France", "Île-de-France Region"),
-    City("geonames:2950159", "Berlin", 52.5200, 13.4050, "DE", "Germany", "State of Berlin"),
-    City("geonames:2147714", "Sydney", -33.8688, 151.2093, "AU", "Australia", "New South Wales"),
-    City("geonames:1275339", "Mumbai", 19.0760, 72.8777, "IN", "India", "Maharashtra"),
-    City("geonames:3369157", "Cape Town", -33.9249, 18.4241, "ZA", "South Africa", "Western Cape"),
-    City("geonames:524901", "Moscow", 55.7558, 37.6173, "RU", "Russia", "Moscow"),
-    City(
-        "geonames:3451190", "Rio de Janeiro", -22.9068, -43.1729, "BR", "Brazil", "Rio de Janeiro"
-    ),
+# these cities, so a geocoded "Moskva" or "London, GB" is recognised as the same city. Their names
+# alone find them: a request for "Paris" collects Paris, France, without geocoding.
+DEFAULT_CITIES = tuple(
+    City(*city, resolves_by_name=True)
+    for city in (
+        ("geonames:5128581", "New York", 40.7128, -74.0060, "US", "United States", "New York"),
+        ("geonames:1850147", "Tokyo", 35.6895, 139.6917, "JP", "Japan", "Tokyo"),
+        ("geonames:2643743", "London", 51.5074, -0.1278, "GB", "United Kingdom", "England"),
+        ("geonames:2988507", "Paris", 48.8566, 2.3522, "FR", "France", "Île-de-France Region"),
+        ("geonames:2950159", "Berlin", 52.5200, 13.4050, "DE", "Germany", "State of Berlin"),
+        ("geonames:2147714", "Sydney", -33.8688, 151.2093, "AU", "Australia", "New South Wales"),
+        ("geonames:1275339", "Mumbai", 19.0760, 72.8777, "IN", "India", "Maharashtra"),
+        ("geonames:3369157", "Cape Town", -33.9249, 18.4241, "ZA", "South Africa", "Western Cape"),
+        ("geonames:524901", "Moscow", 55.7558, 37.6173, "RU", "Russia", "Moscow"),
+        (
+            "geonames:3451190",
+            "Rio de Janeiro",
+            -22.9068,
+            -43.1729,
+            "BR",
+            "Brazil",
+            "Rio de Janeiro",
+        ),
+    )
 )
+
+
+def city_names(*known: Iterable[City]) -> CityNames:
+    """The naming rule (`CityNames`) over the predefined cities and these."""
+    return CityNames([*DEFAULT_CITIES, *(city for cities in known for city in cities)])
+
 
 # How people in the United States qualify a city: "Springfield, IL". GeoNames names the state.
 US_STATES = {
@@ -43,9 +59,9 @@ US_STATES = {
     "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
 }  # fmt: skip
 
-# A city stored before ids existed (`legacy:<name>`) is the geocoded place with its name within
-# this distance: a geocoder's centre and stored coordinates differ by a few kilometres. The next
-# collection of that place moves its history to the GeoNames id.
+# A city stored before ids existed (`legacy:<name>`) is a place a run resolves, by the same name,
+# within this distance: a geocoder's centre and stored coordinates differ by a few kilometres. The
+# first run that resolves that place and stores its weather moves the history to its GeoNames id.
 SAME_CITY_KM = 25
 
 EARTH_RADIUS_KM = 6371
@@ -126,29 +142,29 @@ class CityDirectory:
             if normalize(city.name) == name and query.matches(city)
         ]
 
-    def canonical(self, city: City) -> City:
-        """The known city this geocoded place is, or the place itself when it is new.
+    def canonical(self, city: City, requested_name: str | None = None) -> City:
+        """The known city this resolved place is, or the place itself when it is new.
 
         Same id: the known city (a predefined one keeps the exercise's coordinates). A legacy city
-        of the same name nearby is this place: it is recorded in `supersedes`, so its stored history
-        moves to the GeoNames id, with the region and country it was stored without.
+        nearby, named like the place or like the request, is this place too, whether the place is
+        new, known or predefined: it is recorded in `supersedes`, so its stored history moves to
+        the GeoNames id, with the region and country it was stored without.
         """
-        if known := self._by_id.get(city.id):
-            return known
-        name = normalize(city.name)
+        resolved = self._by_id.get(city.id, city)
+        names = {normalize(city.name), *([normalize(requested_name)] if requested_name else [])}
         legacy = next(
             (
                 known
                 for known in self._by_id.values()
                 if known.id.startswith("legacy:")
-                and normalize(known.name) == name
+                and normalize(known.name) in names
                 and distance_km(known, city) <= SAME_CITY_KM
             ),
             None,
         )
         if legacy:
-            self.supersedes[city.id] = legacy.id
-        return city
+            self.supersedes[resolved.id] = legacy.id
+        return resolved
 
 
 def distance_km(a: City, b: City) -> float:

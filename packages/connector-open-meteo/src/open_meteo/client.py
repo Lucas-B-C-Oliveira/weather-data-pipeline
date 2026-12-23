@@ -15,17 +15,42 @@ from open_meteo.payloads import CurrentUnits, ForecastPayload, GeocodingPayload
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 
-# The free tier's limits (open-meteo.com/en/terms): 600 calls a minute, 5,000 an hour, 10,000 a
-# day. One HTTP request is one call (pricing FAQ), whatever the number of coordinates in it as far
-# as the docs say; geocoding is counted too, since nothing exempts it. Calls are spaced at 5 a
-# second, within the minute's limit, and refused on this side once an hour's or a day's is spent:
-# Open-Meteo reserves the right to block clients that misuse it.
+# The free tier's limits. Terms (open-meteo.com/en/terms): "Less than 10'000 API calls per day,
+# 5'000 per hour and 600 per minute"; pricing (open-meteo.com/en/pricing): 300.000 a month. "Less
+# than" N is at most N - 1, whatever the calls weigh. No calendar month is longer than 31 days, so
+# 300,000 in any 31 days keeps every month within it. Calls are also spaced at 5 a second; a call
+# that does not fit is refused on this side: Open-Meteo reserves the right to block clients that
+# misuse it.
 MAX_REQUESTS_PER_SECOND = 5
 FREE_TIER_QUOTAS = (
-    Quota(600, 60, "per minute"),
-    Quota(5_000, 60 * 60, "per hour"),
-    Quota(10_000, 24 * 60 * 60, "per day"),
+    Quota(599, 60, "per minute"),
+    Quota(4_999, 60 * 60, "per hour"),
+    Quota(9_999, 24 * 60 * 60, "per day"),
+    Quota(300_000, 31 * 24 * 60 * 60, "per month"),
 )
+
+# Open-Meteo weighs a forecast request: "The number of locations is now a factor"
+# (openmeteo.substack.com/p/weather-data-for-multiple-locations), and "fractional counts are used"
+# (open-meteo.com/en/pricing). Its server counts each location as max(1, variables / 10,
+# variables / 10 * days / 14) and adds them up: `calculateQueryWeight` in
+# github.com/open-meteo/open-meteo, Sources/App/Helper/Writer/ForecastApiResult.swift (3e59b74).
+# Its free API reports the result in `X-RateLimit-Cost`: 2.0 for two places, three variables.
+REFERENCE_VARIABLES = 10
+REFERENCE_DAYS = 14
+# Without `forecast_days`, the API covers 7 days (open-meteo.com/en/docs).
+DEFAULT_FORECAST_DAYS = 7
+
+# Geocoding is another service: its answers carry no `X-RateLimit-*` headers and its docs state no
+# weight. Nothing exempts it from the terms either, so each search counts as one call.
+GEOCODING_WEIGHT = 1.0
+
+
+def forecast_weight(locations: int, variables: int, days: float = DEFAULT_FORECAST_DAYS) -> float:
+    """What Open-Meteo counts one forecast request as, in calls."""
+    variables_fraction = variables / REFERENCE_VARIABLES
+    per_location = max(1.0, variables_fraction, variables_fraction * days / REFERENCE_DAYS)
+    return locations * per_location
+
 
 # Units are requested as °C and m/s. Another unit Open-Meteo knows is converted; an unknown unit
 # makes the answer unusable.
@@ -45,7 +70,7 @@ WIND_SPEED_TO_MPS: dict[str, Callable[[float], float]] = {
 def create_http_client(
     timeout_seconds: float, max_retries: int, user_agent: str = "connector-open-meteo/1.0"
 ) -> HttpClient:
-    """An SDK client tuned to Open-Meteo's free tier: calls spaced out, and counted against its
+    """An SDK client tuned to Open-Meteo's free tier: calls spaced out, and weighed against its
     quotas. The count is this client's own: share the client to share the count."""
     return HttpClient(
         timeout_seconds=timeout_seconds,
@@ -65,6 +90,7 @@ class OpenMeteoClient:
     ) -> list[CurrentConditions | InvalidResponseError]:
         """The current weather at every point, in the same order, fetched in one request.
 
+        That request weighs one call per point (`forecast_weight`), charged to the client's quotas.
         A point whose answer is unusable gets an `InvalidResponseError` in its place, so one bad
         answer never discards the others. Raises when the whole response is unusable.
         """
@@ -72,6 +98,7 @@ class OpenMeteoClient:
             return []
         response = self._http_client.get_json(
             FORECAST_URL,
+            weight=forecast_weight(len(points), len(CurrentUnits.model_fields)),
             params={
                 "latitude": ",".join(str(point.latitude) for point in points),
                 "longitude": ",".join(str(point.longitude) for point in points),
@@ -96,7 +123,7 @@ class OpenMeteoClient:
         params: dict[str, str | int] = {"name": name, "count": limit}
         if country_code:
             params["countryCode"] = country_code
-        response = self._http_client.get_json(GEOCODING_URL, params=params)
+        response = self._http_client.get_json(GEOCODING_URL, params=params, weight=GEOCODING_WEIGHT)
         try:
             matches = GeocodingPayload.model_validate(response).results
         except ValidationError as error:
@@ -125,7 +152,7 @@ def _parse_conditions(
         return CurrentConditions(
             requested=requested,
             answered=Coordinates(forecast.latitude, forecast.longitude),
-            observed_at=current.time,
+            observed_at=current.valid_at,
             temperature_c=_convert(
                 current.temperature_2m, units.temperature_2m, TEMPERATURE_TO_CELSIUS
             ),

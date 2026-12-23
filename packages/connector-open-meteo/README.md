@@ -11,10 +11,12 @@ models in an adapter.
 | Owns | Does not own |
 |---|---|
 | URLs and query parameters | HTTP: the SDK |
-| The free tier's limits: 5 calls a second, and 600 a minute, 5,000 an hour, 10,000 a day counted per client (`FREE_TIER_QUOTAS`) | |
-| The response contract: fields and types | Whether values are plausible: the project decides |
+| The free tier's limits, kept under on this side per client: 5 requests a second; fewer than 600 calls a minute, 5,000 an hour and 10,000 a day, and at most 300,000 in any 31 days (`FREE_TIER_QUOTAS`, from Open-Meteo's terms and pricing) | |
+| What a call weighs: Open-Meteo counts each place in a request as at least one call (`forecast_weight`), so a request for 10 places spends 10; a geocoding search spends one | |
+| The response contract: fields and types, strictly (`"12.5"` is not a number, a time must be the Unix timestamp asked for) | Whether values are plausible: the project decides |
 | Units: asks for °C and m/s, converts °F, km/h, mph and knots | The project's models (`City`, `WeatherReading`) |
 | One request for many points; one unusable answer never discards the others | |
+| Current conditions as Open-Meteo gives them: weather-model values valid at the start of the current 15-minute step, not station measurements | |
 | Geocoding: the GeoNames id, country and region of each match, so namesakes stay apart | |
 
 ```python

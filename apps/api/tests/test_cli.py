@@ -30,7 +30,7 @@ def test_saves_the_csv_and_the_chart(tmp_path, capsys):
     assert (
         rows[0]
         == "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
-        "Observed At (UTC)"
+        "Valid At (UTC)"
     )
     assert rows[1].startswith("Rio de Janeiro,9.0,48.2")
     assert len(rows) == 4
@@ -101,3 +101,21 @@ def test_an_outage_prints_one_warning_for_the_whole_batch(tmp_path, caplog, monk
         "Skipped 10 cities (New York, Tokyo, London and 7 more): "
         "Could not reach api.open-meteo.com: connection failed (after 1 retry)"
     ]
+
+
+@responses.activate
+def test_a_city_named_with_a_qualifier_is_never_bare_in_the_csv(tmp_path):
+    """Only "Paris, US" collected: the CSV must say it is Paris, Texas."""
+    paris = next(city for city in DEFAULT_CITIES if city.name == "Paris")
+    paris_texas = City(
+        "geonames:4717560", "Paris", 33.66094, -95.55551, "US", "United States", "Texas"
+    )
+    responses.get(
+        GEOCODING_URL, json={"results": [geocoding_match(c) for c in (paris, paris_texas)]}
+    )
+    responses.get(FORECAST_URL, json=forecast(paris_texas, observed_at=datetime.now(UTC)))
+
+    assert main(["--cities", "Paris, US", "--output-dir", str(tmp_path)]) == 0
+
+    rows = (tmp_path / "weather_data.csv").read_text().splitlines()
+    assert rows[1].startswith('"Paris (Texas, United States)",')

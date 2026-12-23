@@ -10,8 +10,8 @@ How the Weather Data Pipeline is built, and why. Start with the [README](../READ
 | **Store what was collected, transform on read** | A new ranking, unit or format works on every past reading, with no need to collect again |
 | **SDK → connector → adapter** | HTTP problems are solved once, in the SDK, for every API. A connector knows one API and fits any project. Only the adapter knows ours. A new source is one connector plus one adapter |
 | **Every library behind a boundary** | matplotlib, requests and PostgreSQL sit behind ports (pandas behind two files); swapping one touches its adapter, or those two files; tests use fakes, with no network |
-| **A city is its GeoNames id, never its name** | Names repeat (ten Cambridges, a dozen Springfields). `cities` is keyed by `geonames:<id>` (a city stored before ids existed keeps `legacy:<name>` until it is collected again), readings point to it, and each run keeps which place every name became and the other places it could have meant. Without a qualifier the geocoder's best match wins, visibly, rather than failing: the exercise asks for any city by name, and the run says how to pick another ("Springfield, Illinois") |
-| **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned, and each one has a downgrade; two lose data on the way down, which the old schema cannot hold (0002 drops suspect readings, 0004 keeps one of namesakes) |
+| **A city is its GeoNames id, never its name** | Names repeat (ten Cambridges, a dozen Springfields). `cities` is keyed by `geonames:<id>` (a city stored before ids existed keeps `legacy:<name>` until a run resolves a place of that name within 25 km and stores its weather), readings point to it, and each run keeps which place every name became and the other places it could have meant. Without a qualifier the geocoder's best match wins, visibly, rather than failing: the exercise asks for any city by name, and the run says how to pick another ("Springfield, Illinois") |
+| **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned, and each one has a downgrade; two lose data on the way down, which the old schema cannot hold (0002 deletes every reading flagged suspect and drops `issues`; 0004 drops the `cities` table with every GeoNames id, region and country name, and each run's `resolutions`, and keeps one reading per name and time; 0007 drops `resolves_by_name`) |
 | **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
 | **Docker for the services, every version pinned** | PostgreSQL, the API and the web app run in the same images on every machine; CI runs the same pinned tools (uv, pnpm) directly. Updates arrive on purpose: Dependabot for packages, images and Actions, by hand for the runtimes |
 
@@ -46,7 +46,7 @@ Known unit changes are converted instead of rejected: °F to °C, km/h, mph and 
 | What | How |
 |---|---|
 | **Units** | °C, °F or both; m/s, mph or both, kept in cookies so pages render in them from the first byte. The API draws the chart and writes the CSV in them; the exercise's `weather_data.csv` always keeps its six columns, then the observation time |
-| **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), ageing, then stale after 3 hours. The API judges it on every request; the badge starts from that and keeps ageing in the browser, and says "stale" in words |
+| **Freshness** | Every reading's age: fresh up to 30 minutes (the current or the previous 15-minute interval of Open-Meteo's model data), ageing, then stale after 3 hours. The API judges it on every request; the badge starts from that and keeps ageing in the browser, and says "stale" in words |
 | **Mixed ages, never "right now"** | The summary compares only readings from the last 3 hours, says when they were observed, and counts the older ones it leaves out. The ranking keeps every city, each with its age, and "Last 3 hours" ranks only recent ones (`max_age_minutes`). Why: hiding old cities would lose data the reader collected, while ranking them unmarked would pass old weather as current; showing ages and offering the filter does neither |
 | **Collections, as audit records** | Each city a collection asked for, what came back and why anything failed |
 | **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`). One made elsewhere is not announced: once a cached answer is a minute old, the next visit still sees it and refreshes it in the background, and the following one sees the new readings; an answer 10 minutes old is never shown |
@@ -59,7 +59,7 @@ project, and nothing about the layer above it. A new source is one connector plu
 
 ```mermaid
 flowchart LR
-    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · rate limit<br/>logs · typed errors<br/>pagination · sync state · OAuth 2.0</i>"]:::sdk
+    SDK["<b>packages/connector-sdk</b><br/>knows HTTP<br/><i>timeouts · retries · weighted quotas<br/>logs · typed errors<br/>pagination · sync state · OAuth 2.0</i>"]:::sdk
     OMC["<b>packages/connector-open-meteo</b><br/>knows Open-Meteo<br/><i>URLs · parameters<br/>response contract · units</i>"]:::conn
     AD["<b>collect/adapters/open_meteo.py</b><br/>knows this project<br/><i>City · WeatherReading<br/>data quality · run failures</i>"]:::adapter
     NEXT["<b>connector-‹next source›</b><br/><i>another weather API</i>"]:::next
@@ -78,10 +78,10 @@ What the SDK offers, and what Open-Meteo uses of it:
 
 | Capability | Open-Meteo | For the next connectors |
 |---|---|---|
-| HTTP client: timeout, retries with backoff and `Retry-After`, client-side rate limit and quota budget, one log line per attempt, typed errors | ✅ Uses it, with the free tier's quotas | ✅ |
+| HTTP client: timeout, retries with backoff and `Retry-After`, client-side rate limit and a weighted quota budget (a call can weigh more than one), one log line per attempt, typed errors whose message never carries the query or the API's answer | ✅ Uses it, with the free tier's quotas, one call per place in a request | ✅ |
 | Pagination: cursor, offset, page number, `Link` header (RFC 8288). A page is requested only when iteration reaches it | One request answers every city: no pages | ✅ |
-| Incremental sync: one checkpoint per stream (highest `updated_at` or next cursor), saved atomically, advanced only after a page is handed off. A failed run resumes from the last committed page, repeating at most one page and never skipping one, when it resumes from a cursor, a `Link` URL or an `updated_at` (an offset or page number may skip or repeat items if the list changed) | "Current" weather has no history to sync | ✅ |
-| OAuth 2.0: client credentials and refresh token. Token cached, renewed before it expires and once after a 401, rotated refresh tokens kept, secrets never logged | No authentication | ✅ |
+| Incremental sync: one checkpoint per stream, saved atomically and only after the sink has the items (as Singer and dlt do). A page's `checkpoint` survives the end of a run, so the next one asks only for what came after, re-reading at most the last page. `Watermark` keeps the highest `updated_at` handed off, asks from it inclusively and drops, by key, what it already delivered. Caveats: an offset or a page number may skip or repeat items if the list changed; a watermark never skips one only if the API filters inclusively and sorts ascending (checked), and paging by offset while items change can still skip one | "Current" weather has no history to sync | ✅ |
+| OAuth 2.0: client credentials and refresh token. Bearer tokens only (RFC 6749 §7.1), reused until shortly before they expire (half their life if short-lived). After a 401, the HTTP client gets a new token and makes one more attempt, counted, rate limited and logged like any other; rotated refresh tokens kept; token requests logged; secrets never logged | No authentication | ✅ |
 
 The last three are proven by tests against fake APIs (`packages/connector-sdk/tests`).
 

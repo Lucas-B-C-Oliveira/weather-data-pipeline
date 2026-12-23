@@ -7,10 +7,13 @@ collection) stays as it was. So every consumer gets its age at the moment it ask
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-# Open-Meteo refreshes "current" conditions every 15 minutes: two refreshes is still current.
+# Open-Meteo's current values are model data for a 15-minute interval, stamped with its start
+# (see `collect/quality.py`). Up to 30 minutes old, a reading is from the interval now running or
+# the one before it: fresh.
 FRESH_FOR = timedelta(minutes=30)
-# Past this, the weather has likely changed: worth collecting again. The same limit as the
-# collection-time check in `collect/quality.py`, and as the web app's badge.
+# Past this, the weather has likely changed, and the models behind it have been re-run (every 1
+# to 6 hours): worth collecting again. The same limit as the collection-time check in
+# `collect/quality.py`, and as the web app's badge.
 AGEING_FOR = timedelta(hours=3)
 
 
@@ -21,7 +24,7 @@ class Freshness(StrEnum):
 
 
 def age_minutes(observed_at: datetime, now: datetime) -> int:
-    """Whole minutes since the observation; 0 for one stamped slightly in the future."""
+    """Whole minutes since the time the values are valid for; 0 for one slightly in the future."""
     return max(0, int((now - observed_at).total_seconds() // 60))
 
 

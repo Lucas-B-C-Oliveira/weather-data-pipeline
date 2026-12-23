@@ -20,15 +20,16 @@ export interface paths {
          *
          *     Answers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo
          *     outage, is part of the run's outcome (`status` and `failures`), not an error of this request.
-         *     The request itself can still be refused: an invalid body (`422`), or too many collections
-         *     (`429`).
+         *     The request itself can still be refused: an invalid body (`422`), too many collections
+         *     (`429`), or a database that cannot be reached (`503`, checked before Open-Meteo is called).
          *
-         *     Collecting twice within the same 15-minute window updates the readings instead of
-         *     duplicating them.
+         *     Collecting twice within the same 15-minute interval updates the readings instead of
+         *     duplicating them: Open-Meteo's current values are stamped with the interval's start.
          *
          *     Collections are limited per minute, across every caller
          *     (`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.
-         *     Past the limit the answer is `429`, with `Retry-After`.
+         *     Past the limit the answer is `429`, with `Retry-After`. Only a request that reaches Open-Meteo
+         *     counts: one refused with `422` or `503` does not.
          */
         post: operations["create_collection_run"];
         delete?: never;
@@ -90,7 +91,7 @@ export interface paths {
          * Download the weather as CSV
          * @description The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.
          *
-         *     By default it has the exercise's six columns, then `Observed At (UTC)`: cities collected at
+         *     By default it has the exercise's six columns, then `Valid At (UTC)`: cities collected at
          *     different times are never mistaken for one moment. Ask for one unit
          *     (`temperature_unit=fahrenheit`, `wind_speed_unit=ms`) to keep only its column.
          */
@@ -135,7 +136,7 @@ export interface paths {
         };
         /**
          * List the reading history, newest first
-         * @description Every reading ever stored, one per city and 15-minute window. Paginate with `offset`.
+         * @description Every reading ever stored, one per city and 15-minute interval. Paginate with `offset`.
          *
          *     `city` matches every namesake; `city_id` picks one city.
          */
@@ -180,6 +181,9 @@ export interface paths {
         /**
          * List the predefined cities
          * @description The 10 cities attached to the exercise. A run that names no city collects these.
+         *
+         *     `display_name` follows the rule of every other answer, so it needs the stored cities: a
+         *     namesake collected since ("Paris, US") qualifies the predefined one too.
          */
         get: operations["list_predefined_cities"];
         put?: never;
@@ -204,7 +208,12 @@ export interface paths {
          *     Qualifiers narrow them as a run does: `Springfield, Illinois`, `Springfield, IL`,
          *     `Cambridge, US`. Without one, a run collects the first place listed here; with one, the
          *     first that fits, which a run may also find by searching that country when it is not among
-         *     Open-Meteo's first 10 matches. Limited per minute: each search is an Open-Meteo call.
+         *     Open-Meteo's first 10 matches. `display_name` names the places among themselves and the
+         *     predefined cities.
+         *
+         *     Limited per minute: each search is an Open-Meteo call. A `HEAD` makes no call and takes no
+         *     slot: it answers `200` (or the `422` or `429` a `GET` would get now) without `Content-Length`,
+         *     which only the search could tell (RFC 9110, section 9.3.2).
          */
         get: operations["search_locations"];
         put?: never;
@@ -222,7 +231,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Check the API and its database */
+        /**
+         * Check the API and its database
+         * @description `200` when the database answers; a `503` problem when it cannot be reached.
+         */
         get: operations["health"];
         put?: never;
         post?: never;
@@ -255,6 +267,12 @@ export interface components {
              * @example Springfield
              */
             name: string;
+            /**
+             * Display Name
+             * @description How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.
+             * @example Springfield (Illinois, United States)
+             */
+            display_name: string;
             /**
              * Region
              * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
@@ -425,7 +443,7 @@ export interface components {
          */
         FreshnessInfo: {
             /**
-             * @description `fresh` up to 30 minutes old (two Open-Meteo refreshes), `ageing` up to 3 hours, then `stale`: worth collecting again.
+             * @description `fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute intervals: this one or the one before), `ageing` up to 3 hours, then `stale`: worth collecting again.
              * @example stale
              */
             status: components["schemas"]["Freshness"];
@@ -470,6 +488,12 @@ export interface components {
              * @example Springfield
              */
             name: string;
+            /**
+             * Display Name
+             * @description How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.
+             * @example Springfield (Illinois, United States)
+             */
+            display_name: string;
             /**
              * Region
              * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
@@ -547,6 +571,12 @@ export interface components {
              */
             city: string;
             /**
+             * Display Name
+             * @description How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.
+             * @example Springfield (Illinois, United States)
+             */
+            display_name: string;
+            /**
              * Region
              * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
              * @example Illinois
@@ -577,7 +607,7 @@ export interface components {
             /**
              * Observed At
              * Format: date-time
-             * @description When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.
+             * @description The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.
              * @example 2026-12-22T12:00:00Z
              */
             observed_at: string;
@@ -616,7 +646,8 @@ export interface components {
         };
         /**
          * Reading
-         * @description One observation of one city. Fahrenheit and mph are calculated from the metric values.
+         * @description The weather of one city at one time. Fahrenheit and mph are calculated from the metric
+         *     values.
          */
         Reading: {
             /**
@@ -631,6 +662,12 @@ export interface components {
              * @example Tokyo
              */
             city: string;
+            /**
+             * Display Name
+             * @description How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.
+             * @example Springfield (Illinois, United States)
+             */
+            display_name: string;
             /**
              * Region
              * @description State, province or region (GeoNames' first-level division), when known. With `country`, it tells namesakes apart.
@@ -662,7 +699,7 @@ export interface components {
             /**
              * Observed At
              * Format: date-time
-             * @description When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.
+             * @description The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.
              * @example 2026-12-22T12:00:00Z
              */
             observed_at: string;
@@ -829,6 +866,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     create_collection_run: {
@@ -876,6 +931,24 @@ export interface operations {
                      *       "title": "Too Many Requests",
                      *       "status": 429,
                      *       "detail": "At most 10 collections per minute, to spare Open-Meteo's quota. Try again in 12 s.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
                      *       "instance": "/v1/…"
                      *     }
                      */
@@ -931,6 +1004,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     list_weather: {
@@ -946,7 +1037,7 @@ export interface operations {
                 city?: string[];
                 /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
                 city_id?: string[];
-                /** @description Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
+                /** @description Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
                 max_age_minutes?: number | null;
             };
             header?: never;
@@ -973,6 +1064,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     download_weather_csv: {
@@ -988,7 +1097,7 @@ export interface operations {
                 city?: string[];
                 /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
                 city_id?: string[];
-                /** @description Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
+                /** @description Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
                 max_age_minutes?: number | null;
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
@@ -1001,14 +1110,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The exercise's CSV columns, plus when each row was observed. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`. */
+            /** @description The exercise's CSV columns, plus the time each row's values are valid for (`Valid At (UTC)`). Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     /**
-                     * @example City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Observed At (UTC)
+                     * @example City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Valid At (UTC)
                      *     Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z
                      */
                     "text/csv": unknown;
@@ -1020,6 +1129,24 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -1038,7 +1165,7 @@ export interface operations {
                 city?: string[];
                 /** @description Only these cities, by id (`geonames:4250542`): the way to pick one of several namesakes. Combines with `city`. */
                 city_id?: string[];
-                /** @description Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
+                /** @description Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together. */
                 max_age_minutes?: number | null;
                 /** @description `celsius`, `fahrenheit` or `both` (Open-Meteo's names). */
                 temperature_unit?: components["schemas"]["TemperatureUnit"];
@@ -1091,6 +1218,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     list_readings: {
@@ -1129,6 +1274,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     list_cities: {
@@ -1149,6 +1312,24 @@ export interface operations {
                     "application/json": components["schemas"]["City"][];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     list_predefined_cities: {
@@ -1167,6 +1348,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Location"][];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "The database is unavailable. Try again shortly.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -1233,7 +1432,27 @@ export interface operations {
                      *       "type": "about:blank",
                      *       "title": "Bad Gateway",
                      *       "status": 502,
-                     *       "detail": "An upstream API failed: Could not reach …",
+                     *       "detail": "Open-Meteo could not be reached, or is failing. Try again later.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    /** @description Seconds until the quota frees, when known. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Service Unavailable",
+                     *       "status": 503,
+                     *       "detail": "Open-Meteo's call quota for this server is spent. Try again in 120 s.",
                      *       "instance": "/v1/…"
                      *     }
                      */
@@ -1271,7 +1490,7 @@ export interface operations {
                      *       "type": "about:blank",
                      *       "title": "Service Unavailable",
                      *       "status": 503,
-                     *       "detail": "The database is unreachable.",
+                     *       "detail": "The database is unavailable. Try again shortly.",
                      *       "instance": "/v1/…"
                      *     }
                      */

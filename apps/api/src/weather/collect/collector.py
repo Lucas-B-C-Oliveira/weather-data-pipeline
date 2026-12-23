@@ -1,6 +1,7 @@
 """Collection: turn requested names into places, then fetch their current weather."""
 
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
 
 from connector_sdk import ConnectorError, UpstreamUnavailableError
 
@@ -36,7 +37,8 @@ class WeatherCollector:
         if city_names:
             resolutions, failures = self._resolve(city_names, directory)
         else:
-            resolutions, failures = [CityResolution(c.name, c) for c in DEFAULT_CITIES], []
+            resolutions = [CityResolution(c.name, directory.canonical(c)) for c in DEFAULT_CITIES]
+            failures = []
         # One place requested twice ("Tokyo", "tokyo") is collected once.
         cities: dict[str, City] = {}
         for resolution in resolutions:
@@ -51,9 +53,16 @@ class WeatherCollector:
                 failures=[*failures, *(CityFailure(c.label, str(error)) for c in cities.values())],
                 resolutions=resolutions,
             )
-        collected = {reading.city.id for reading in fetched.readings}
+        # Each reading is of the city as resolved: its id, its name, and whether that name alone
+        # finds it, whatever the provider echoes back.
+        readings = [
+            replace(reading, city=cities[reading.city.id])
+            for reading in fetched.readings
+            if reading.city.id in cities
+        ]
+        collected = {reading.city.id for reading in readings}
         return Collection(
-            fetched.readings,
+            readings,
             [*failures, *fetched.failures],
             resolutions,
             {new: old for new, old in directory.supersedes.items() if new in collected},
@@ -81,9 +90,11 @@ class WeatherCollector:
 
         A predefined name needs no geocoding. Any other is geocoded, and the qualifiers pick among
         the matches; without them the geocoder's best match wins and the rest are alternatives.
+        A city found from its name alone is marked so (`resolves_by_name`); one found only through
+        a qualifier is not, as its name alone would find another.
         """
         if city := directory.predefined(query):
-            return CityResolution(query.text, city)
+            return CityResolution(query.text, directory.canonical(city, query.name))
         try:
             places = geocoding.search(query.name)
             candidates = _fitting(query, places, directory)
@@ -104,6 +115,8 @@ class WeatherCollector:
         if not candidates:
             return CityFailure(query.text, _not_found(query, places))
         chosen, *others = candidates
+        if not query.qualifiers:
+            chosen = replace(chosen, resolves_by_name=True)
         return CityResolution(query.text, chosen, tuple(others[:MAX_ALTERNATIVES]))
 
 
@@ -138,7 +151,7 @@ def _fitting(query: CityQuery, places: Sequence[City], directory: CityDirectory)
     fitting: dict[str, City] = {}
     for place in places:
         if query.matches(place):
-            city = directory.canonical(place)
+            city = directory.canonical(place, query.name)
             fitting.setdefault(city.id, city)
     return list(fitting.values())
 

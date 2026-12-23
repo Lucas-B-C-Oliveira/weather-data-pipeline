@@ -15,7 +15,7 @@ from charts import (
     MatplotlibRenderer,
 )
 
-from weather.process.report import Metric, ReportRow, Units, display_names, metric_label
+from weather.process.report import Metric, ReportRow, Units, metric_label
 
 # Each bar takes the colour of its own value on a fixed scale per metric, so a colour means the
 # same value in every chart. Temperature uses the web app's thermal scale, ice blue to ember.
@@ -56,8 +56,8 @@ def weather_chart(
     return BarChart(
         title=f"{metric_label(metric, units)} by city",
         bars=tuple(
-            Bar(name, row.value_in(metric, units), scale.color_for(row.value(metric)))
-            for row, name in zip(rows, display_names(rows), strict=True)
+            Bar(row.display_name, row.value_in(metric, units), scale.color_for(row.value(metric)))
+            for row in rows
         ),
     )
 

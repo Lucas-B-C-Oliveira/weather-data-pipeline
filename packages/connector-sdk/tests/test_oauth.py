@@ -1,5 +1,7 @@
 # ruff: noqa: S105, S106  (fake credentials for a fake token endpoint)
+import base64
 import logging
+from typing import Any
 from urllib.parse import parse_qs
 
 import pytest
@@ -7,10 +9,13 @@ import requests
 import responses
 
 from connector_sdk import (
+    CallBudget,
     ClientCredentialsAuth,
     HttpClient,
     InvalidResponseError,
     OAuth2Client,
+    Quota,
+    QuotaExhaustedError,
     RefreshTokenAuth,
     RetryPolicy,
     UpstreamRejectedError,
@@ -31,8 +36,10 @@ class Clock:
         return self.now
 
 
-def client(auth: requests.auth.AuthBase) -> HttpClient:
-    return HttpClient(timeout_seconds=1, retry=RetryPolicy(0, backoff_seconds=0), auth=auth)
+def client(auth: requests.auth.AuthBase, **options: Any) -> HttpClient:
+    return HttpClient(
+        timeout_seconds=1, retry=RetryPolicy(0, backoff_seconds=0), auth=auth, **options
+    )
 
 
 def token(access: str, expires_in: int | None = 3600, **extra: str) -> responses.BaseResponse:
@@ -179,7 +186,22 @@ def test_refresh_token_grant_uses_the_rotated_refresh_token_and_reports_it():
         ),
         ({"body": "<html>"}, InvalidResponseError, "did not answer with JSON"),
         ({"json": {"token_type": "Bearer"}}, InvalidResponseError, "without an access_token"),
-        ({"json": {"access_token": "t", "expires_in": "soon"}}, InvalidResponseError, "expires_in"),
+        (
+            {"json": {"access_token": "t", "token_type": "Bearer", "expires_in": "soon"}},
+            InvalidResponseError,
+            "expires_in",
+        ),
+        (
+            {"json": {"access_token": "t", "token_type": "Bearer", "expires_in": -5}},
+            InvalidResponseError,
+            "expires_in",
+        ),
+        ({"json": {"access_token": "t"}}, InvalidResponseError, "type none, not Bearer"),
+        (
+            {"json": {"access_token": "t", "token_type": "mac"}},
+            InvalidResponseError,
+            "type 'mac', not Bearer",
+        ),
         (
             {"body": requests.ConnectionError(f"refused {SECRET}")},
             UpstreamUnavailableError,
@@ -211,10 +233,96 @@ def test_secrets_never_reach_logs_or_reprs(caplog):
     with caplog.at_level(logging.DEBUG):
         client(auth).get_json(URL)
 
-    assert "Fetched an OAuth access token" in caplog.text
-    assert "retrying once" in caplog.text
+    assert "access token in" in caplog.text
+    assert "credential rejected: renewing it and retrying" in caplog.text
     assert "Refresh token rotated" in caplog.text
     for secret in (SECRET, "refresh-1", "refresh-2", "access-tok-1", "access-tok-2"):
         assert secret not in caplog.text
         assert secret not in repr(auth)
         assert secret not in repr(OAUTH)
+
+
+@responses.activate
+def test_a_token_shorter_lived_than_the_skew_is_still_reused_for_half_its_life():
+    token("tok-1", expires_in=30)
+    token("tok-2", expires_in=30)
+    responses.get(URL, json={})
+    clock = Clock()
+    http = client(ClientCredentialsAuth(OAUTH, expiry_skew_seconds=60, clock=clock))
+
+    http.get_json(URL)
+    clock.now += 14
+    http.get_json(URL)
+    assert len(calls_to(TOKEN_URL)) == 1
+
+    clock.now += 1  # half of its 30 s
+    http.get_json(URL)
+    assert len(calls_to(TOKEN_URL)) == 2
+
+
+@responses.activate
+def test_the_repeat_after_a_401_is_an_attempt_the_budget_counts_and_the_log_shows(caplog):
+    token("tok-1")
+    token("tok-2")
+    responses.get(URL, status=401)
+    responses.get(URL, json={"ok": True})
+    budget = CallBudget([Quota(3, 60, "per minute")], clock=lambda: 0.0)
+    http = client(ClientCredentialsAuth(OAUTH), call_budget=budget)
+
+    with caplog.at_level(logging.INFO, logger="connector_sdk.http"):
+        assert http.get_json(URL) == {"ok": True}
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines[0].endswith("(attempt 1/2, credential rejected: renewing it and retrying)")
+    assert lines[1].endswith("(attempt 2/2)")
+    http.get_json(URL)
+    with pytest.raises(QuotaExhaustedError):  # 401, its repeat and one more call: 3 spent
+        http.get_json(URL)
+
+
+@responses.activate
+def test_the_repeat_after_a_401_is_not_sent_once_the_budget_is_spent():
+    token("tok-1")
+    responses.get(URL, status=401)
+    budget = CallBudget([Quota(1, 60, "per minute")], clock=lambda: 0.0)
+
+    with pytest.raises(QuotaExhaustedError):
+        client(ClientCredentialsAuth(OAUTH), call_budget=budget).get_json(URL)
+
+    assert len(calls_to(URL)) == 1
+
+
+@responses.activate
+def test_a_failed_token_request_gets_a_log_line(caplog):
+    responses.post(TOKEN_URL, status=503)
+
+    with caplog.at_level(logging.INFO), pytest.raises(UpstreamUnavailableError):
+        client(ClientCredentialsAuth(OAUTH)).get_json(URL)
+
+    [line] = [r.getMessage() for r in caplog.records if r.name == "connector_sdk.oauth"]
+    assert line.startswith("POST auth.example.com/oauth/token → Token endpoint")
+    assert "answered 503" in line
+    assert SECRET not in caplog.text
+
+
+@responses.activate
+def test_credentials_are_form_urlencoded_before_going_into_basic_auth():
+    token("tok-1")
+    responses.get(URL, json={})
+    oauth = OAuth2Client(TOKEN_URL, "my client", "p@ss:wörd")
+
+    client(ClientCredentialsAuth(oauth)).get_json(URL)
+
+    [token_request] = calls_to(TOKEN_URL)
+    basic = token_request.headers["Authorization"].removeprefix("Basic ")
+    assert base64.b64decode(basic).decode() == "my+client:p%40ss%3Aw%C3%B6rd"
+
+
+@responses.activate
+def test_the_token_type_is_case_insensitive():
+    responses.post(TOKEN_URL, json={"access_token": "tok-1", "token_type": "bearer"})
+    responses.get(URL, json={})
+
+    client(ClientCredentialsAuth(OAUTH)).get_json(URL)
+
+    assert calls_to(URL)[0].headers["Authorization"] == "Bearer tok-1"

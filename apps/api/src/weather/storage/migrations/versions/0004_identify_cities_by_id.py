@@ -6,7 +6,9 @@ place every requested name became (`resolutions`).
 Existing data is kept: the 10 predefined cities get their GeoNames ids; any other stored city gets
 `legacy:<lowercased name>`, and the next geocoding of that name nearby continues it.
 
-Downgrade: namesakes share one name again, so only one reading per name and time survives.
+Downgrade loses what the old schema cannot hold: the `cities` table, with every GeoNames id, region
+and country name (readings keep the name, country code and coordinates); each run's `resolutions`;
+and, as namesakes share one name again, all but one reading per name and time.
 
 Revision: 0004
 Revises: 0003

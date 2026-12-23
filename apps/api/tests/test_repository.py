@@ -10,7 +10,8 @@ from datetime import timedelta
 from uuid import uuid7
 
 import pytest
-from psycopg import connect
+from psycopg import connect, sql
+from psycopg.types.json import Jsonb
 
 from tests.conftest import (
     LISBON,
@@ -22,12 +23,19 @@ from tests.conftest import (
     TOKYO,
     reading,
 )
+from weather.collect.cities import DEFAULT_CITIES
+from weather.errors import DatabaseUnavailableError
 from weather.models import City, CityFailure, CityResolution, CollectionRun
 from weather.storage.cli import main as db_command
 from weather.storage.migrate import downgrade_database, upgrade_database
-from weather.storage.repository import PostgresWeatherRepository, create_pool
+from weather.storage.repository import (
+    _SELECT_LATEST_READINGS,
+    PostgresWeatherRepository,
+    create_pool,
+)
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+PREDEFINED_MOSCOW = next(city for city in DEFAULT_CITIES if city.name == "Moscow")
 
 pytestmark = [
     pytest.mark.database,
@@ -140,15 +148,51 @@ def test_timestamps_come_back_in_utc_whatever_the_database_time_zone(repository)
     assert latest.observed_at == OBSERVED_AT
 
 
-def test_latest_readings_have_an_index_newest_first(repository):
+def plan_nodes(plan: dict) -> list[dict]:
+    """Every node of an `EXPLAIN (FORMAT JSON)` plan, depth first."""
+    return [plan, *(node for child in plan.get("Plans", []) for node in plan_nodes(child))]
+
+
+def test_latest_readings_come_from_the_primary_key_read_backwards(repository):
+    """Each city's newest reading is read from the primary key `(city_id, observed_at)` scanned
+    backwards: no sort of the readings, and no extra index (migration 0006 dropped it)."""
     assert DATABASE_URL
-    with connect(DATABASE_URL) as connection:
-        definition = connection.execute(
-            "SELECT indexdef FROM pg_indexes WHERE indexname = 'weather_readings_latest_idx'"
+    run_id = uuid7()
+    with connect(DATABASE_URL, autocommit=True) as connection:
+        connection.execute(
+            "INSERT INTO collection_runs (id, requested_cities, readings_collected, started_at,"
+            " finished_at) VALUES (%s, '{}', 0, %s, %s)",
+            (run_id, OBSERVED_AT, OBSERVED_AT),
+        )
+        connection.execute(
+            "INSERT INTO cities (id, name, latitude, longitude)"
+            " SELECT 'geonames:' || i, 'City ' || i, 0, 0 FROM generate_series(1, 50) i"
+        )
+        connection.execute(
+            "INSERT INTO weather_readings"
+            " (city_id, observed_at, temperature_c, humidity_percent, wind_speed_mps, run_id)"
+            " SELECT 'geonames:' || i, %s - j * interval '15 minutes', 10, 50, 3, %s"
+            " FROM generate_series(1, 50) i, generate_series(0, 199) j",
+            (OBSERVED_AT, run_id),
+        )
+        connection.execute("ANALYZE")
+        ((plan,),) = connection.execute(
+            sql.SQL("EXPLAIN (FORMAT JSON) ") + sql.SQL(_SELECT_LATEST_READINGS),
+            {"names": [], "ids": []},
+        ).fetchall()
+        extra_index = connection.execute(
+            "SELECT 1 FROM pg_indexes WHERE indexname = 'weather_readings_latest_idx'"
         ).fetchone()
 
-    assert definition is not None
-    assert "(city_id, observed_at DESC)" in definition[0]
+    nodes = plan_nodes(plan[0]["Plan"])
+    readings_scans = [node for node in nodes if node.get("Relation Name") == "weather_readings"]
+    assert [(n["Index Name"], n["Scan Direction"]) for n in readings_scans] == [
+        ("weather_readings_pkey", "Backward")
+    ]
+    sorts = [node["Sort Key"] for node in nodes if node["Node Type"] == "Sort"]
+    assert sorts == [["c.name", "c.id"]]
+    assert extra_index is None
+    assert len(repository.latest_readings()) == 50
 
 
 def test_paginates_runs_newest_first_with_the_full_total(repository):
@@ -242,3 +286,90 @@ def test_stores_a_suspect_reading_with_its_issues(repository):
     repository.save_run(make_run(), [suspect])
 
     assert repository.latest_readings()[0].issues == ("Humidity 140 %", "Wind -1 m/s")
+
+
+def test_a_restarted_database_does_not_fail_the_next_request(repository):
+    """The server dropped every pooled connection (a restart does that): the pool checks each one
+    before use and replaces it, so the request still succeeds."""
+    assert DATABASE_URL
+    repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3)])
+    with connect(DATABASE_URL, autocommit=True) as connection:
+        connection.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+            " WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        )
+
+    assert [r.city.id for r in repository.latest_readings()] == [TOKYO.id]
+
+
+def test_an_unreachable_database_is_unavailable_not_an_unexpected_error():
+    # A port nothing listens on: the pool cannot connect, and gives up after its timeout.
+    with (
+        create_pool("postgresql://weather@127.0.0.1:1/none") as pool,
+        pytest.raises(DatabaseUnavailableError),
+    ):
+        PostgresWeatherRepository(pool).latest_readings()
+
+
+def test_a_legacy_city_moves_onto_readings_its_id_already_has(repository):
+    """The legacy city and its GeoNames id both have a reading at the same time: the move keeps
+    the one stored under the id, instead of failing on the primary key."""
+    legacy = City("legacy:moscow", "Moscow", 55.75, 37.62, "RU")
+    moscow = PREDEFINED_MOSCOW
+    earlier = OBSERVED_AT - timedelta(hours=1)
+    repository.save_run(make_run(), [reading(legacy, 1, 70, 3, earlier), reading(legacy, 2, 70, 3)])
+    repository.save_run(make_run(), [reading(moscow, 5, 70, 3)])
+
+    repository.save_run(make_run(), [reading(moscow, 6, 70, 3)], {moscow.id: legacy.id})
+
+    history = repository.list_readings(limit=10, offset=0)
+    assert [(r.city.id, r.temperature_c) for r in history.items] == [(moscow.id, 6), (moscow.id, 1)]
+    assert [city.id for city in repository.known_cities()] == [moscow.id]
+
+
+def test_remembers_that_a_name_alone_found_a_city(repository):
+    found_alone = replace(SPRINGFIELD_MO, resolves_by_name=True)
+    repository.save_run(
+        make_run(), [reading(found_alone, 20, 50, 2), reading(SPRINGFIELD_IL, 18, 55, 6)]
+    )
+    # Collected again through a qualifier: its name alone still finds it.
+    repository.save_run(
+        make_run(offset_minutes=1), [reading(SPRINGFIELD_MO, 21, 50, 2, OBSERVED_AT)]
+    )
+
+    flags = {city.id: city.resolves_by_name for city in repository.known_cities()}
+    assert flags == {SPRINGFIELD_MO.id: True, SPRINGFIELD_IL.id: False}
+    assert {r.city.id: r.city.resolves_by_name for r in repository.latest_readings()} == flags
+
+
+def test_migration_0007_marks_the_cities_their_name_alone_found(repository):
+    assert DATABASE_URL
+    downgrade_database(DATABASE_URL, "0006")
+    with connect(DATABASE_URL) as connection:
+        for city in (TOKYO, SPRINGFIELD_MO, SPRINGFIELD_IL, LISBON):
+            connection.execute(
+                "INSERT INTO cities (id, name, latitude, longitude) VALUES (%s, %s, 0, 0)",
+                (city.id, city.name),
+            )
+        connection.execute(
+            "INSERT INTO cities (id, name, latitude, longitude)"
+            " VALUES ('legacy:nice', 'Nice', 0, 0)"
+        )
+        resolutions = [
+            {"query": "Springfield", "city": {"id": SPRINGFIELD_MO.id}, "alternatives": []},
+            {"query": "Springfield, IL", "city": {"id": SPRINGFIELD_IL.id}, "alternatives": []},
+        ]
+        connection.execute(
+            "INSERT INTO collection_runs VALUES (%s, '{}', 2, '[]', %s, %s, %s)",
+            (uuid7(), OBSERVED_AT, OBSERVED_AT, Jsonb(resolutions)),
+        )
+
+    upgrade_database(DATABASE_URL)
+
+    assert {city.id: city.resolves_by_name for city in repository.known_cities()} == {
+        TOKYO.id: True,
+        SPRINGFIELD_MO.id: True,
+        SPRINGFIELD_IL.id: False,
+        LISBON.id: False,
+        "legacy:nice": True,
+    }

@@ -39,7 +39,7 @@ export function FreshnessBadge({
       <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", DOT[state])} />
       <time
         dateTime={observedAt}
-        title={`Observed at ${formatUtcTime(observedAt)}. ${FRESHNESS_LABELS[state]}`}
+        title={`Valid at ${formatUtcTime(observedAt)}. ${FRESHNESS_LABELS[state]}`}
       >
         {now === null ? formatUtcTime(observedAt) : timeAgo(observedAt, now)}
       </time>

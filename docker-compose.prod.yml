@@ -1,5 +1,6 @@
 # Production mode, used by `pnpm start` on top of docker-compose.yml: the images CI builds
-# (`next build` + `next start`, uvicorn without reload, non-root users), and no code syncing.
+# (the web app's standalone `server.js` from `next build`, uvicorn without reload, non-root users),
+# and no code syncing.
 # `pnpm dev` leaves this file out and runs everything with hot reload instead.
 
 services:

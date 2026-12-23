@@ -14,13 +14,27 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _nothing() -> None:
+    pass
+
+
 def execute_run(
     collector: WeatherCollector,
     repository: WeatherRepository,
     city_names: Sequence[str] = (),
     clock: Callable[[], datetime] = utc_now,
+    before_collecting: Callable[[], None] = _nothing,
 ) -> CollectionRun:
-    """Collect, then store the readings and the run's record in one transaction."""
+    """Collect, then store the readings and the run's record in one transaction.
+
+    The database is checked first (`DatabaseUnavailableError` if it cannot be reached): a
+    collection that could not be stored would spend Open-Meteo's quota for nothing.
+    `before_collecting` runs next, before any call to Open-Meteo: the API takes its rate-limit
+    slot there. The database can still fail between the check and the write; the run is then
+    lost, and the error says so.
+    """
+    repository.ping()
+    before_collecting()
     started_at = clock()
     collection = collector.collect(city_names)
     run = CollectionRun(

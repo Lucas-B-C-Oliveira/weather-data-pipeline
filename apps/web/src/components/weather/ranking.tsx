@@ -6,7 +6,6 @@ import { ChartFigure } from "@/components/weather/chart-figure";
 import { FreshnessBadge } from "@/components/weather/freshness-badge";
 import { QualityFlag } from "@/components/weather/quality-flag";
 import type { Metric, Order, RankedReading } from "@/lib/api/client";
-import { placeOf, qualifier } from "@/lib/cities";
 import { flag, formatNumber } from "@/lib/format";
 import {
   barLengths,
@@ -57,7 +56,7 @@ export async function RankingTable({
       {readings.length === 0 ? (
         <p className="rounded-xl border border-dashed px-5 py-10 text-center text-muted-foreground">
           {ranking.recent
-            ? "No city was observed in the last 3 hours. Collect again, or show every reading."
+            ? "No city has a reading from the last 3 hours. Collect again, or show every reading."
             : "Cities appear here after the first collection."}
         </p>
       ) : (
@@ -100,7 +99,6 @@ export async function RankingTable({
           <tbody>
             {readings.map((reading, index) => {
               const justCollected = wasCollected(reading);
-              const place = qualifier(placeOf(reading));
               return (
                 <tr
                   key={reading.city_id}
@@ -119,15 +117,9 @@ export async function RankingTable({
                         <span aria-hidden className="mr-2">
                           {flag(reading.country_code)}
                         </span>
-                        {reading.city}
-                        {/* A name alone does not say which Springfield: the place always shows. */}
-                        {place && <span className="sr-only">, {place}</span>}
+                        {/* As the API names it: with its place when the name alone is ambiguous. */}
+                        {reading.display_name}
                       </Link>
-                      {place && (
-                        <span aria-hidden className="text-xs font-normal text-muted-foreground">
-                          {place}
-                        </span>
-                      )}
                       <QualityFlag quality={reading.quality} />
                       {justCollected && (
                         <span className="text-xs font-normal text-status-succeeded">

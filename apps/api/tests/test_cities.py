@@ -1,8 +1,14 @@
 import pytest
 
 from tests.conftest import LONDON, SPRINGFIELD_IL, SPRINGFIELD_MO
-from weather.collect.cities import DEFAULT_CITIES, CityDirectory, CityQuery, distance_km
-from weather.models import City
+from weather.collect.cities import (
+    DEFAULT_CITIES,
+    CityDirectory,
+    CityQuery,
+    city_names,
+    distance_km,
+)
+from weather.models import City, CityNames
 
 PARIS = next(city for city in DEFAULT_CITIES if city.name == "Paris")
 
@@ -91,3 +97,57 @@ def test_a_full_name_skips_a_region_that_only_repeats_the_city():
 
     assert asuncion.label == "Asunción, Paraguay"
     assert SPRINGFIELD_IL.label == "Springfield, Illinois, United States"
+
+
+PARIS_TEXAS = City("geonames:4717560", "Paris", 33.66094, -95.55551, "US", "United States", "Texas")
+
+
+class TestCityNames:
+    """One rule names a city everywhere: the API, the CSV, the charts, the script, the web app."""
+
+    def test_a_city_its_name_alone_finds_and_no_namesake_shares_keeps_its_name(self):
+        names = city_names()
+
+        assert [names(city) for city in DEFAULT_CITIES] == [c.name for c in DEFAULT_CITIES]
+
+    def test_a_city_found_only_through_a_qualifier_is_qualified_even_alone(self):
+        # "Paris, US" on its own: "Paris" alone would be Paris, France.
+        assert CityNames([PARIS_TEXAS])(PARIS_TEXAS) == "Paris (Texas, United States)"
+
+    def test_a_known_namesake_qualifies_both(self):
+        names = city_names([PARIS_TEXAS])
+
+        assert names(PARIS) == "Paris (Île-de-France Region, France)"
+        assert names(PARIS_TEXAS) == "Paris (Texas, United States)"
+
+    def test_names_ignore_case_and_accents_when_they_compare(self):
+        sao_paulo = City(
+            "geonames:3448439", "São Paulo", 0, 0, "BR", "Brazil", resolves_by_name=True
+        )
+        other = City(
+            "geonames:1", "Sao Paulo", 0, 0, "BR", "Brazil", "Bahia", resolves_by_name=True
+        )
+
+        assert CityNames([sao_paulo, other])(sao_paulo) == "São Paulo (Brazil)"
+
+    def test_namesakes_in_one_region_are_told_apart_by_id(self):
+        a = City("geonames:1", "Springfield", 0, 0, "US", "United States", "Ohio")
+        b = City("geonames:2", "Springfield", 1, 1, "US", "United States", "Ohio")
+
+        assert CityNames([a, b])(a) == "Springfield (Ohio, United States, geonames:1)"
+
+    def test_a_city_with_nothing_to_qualify_it_shows_its_id(self):
+        bare = City("legacy:x", "X", 0, 0)
+
+        assert CityNames([bare])(bare) == "X (legacy:x)"
+
+    def test_a_copy_without_the_flag_is_named_as_the_known_city(self):
+        """An old run's record of a city predates the flag: the stored city has it."""
+        stored = City(PARIS_TEXAS.id, "Paris", 0, 0, "US", "United States", "Texas", True)
+
+        assert CityNames([stored])(PARIS_TEXAS) == "Paris"
+
+    def test_places_that_are_not_stored_can_be_named_among_themselves(self):
+        names = city_names().including([PARIS_TEXAS])
+
+        assert names(PARIS) == "Paris (Île-de-France Region, France)"

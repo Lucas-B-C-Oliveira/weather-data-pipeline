@@ -4,17 +4,26 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from uuid import UUID
 
-from connector_sdk import UpstreamUnavailableError
+from connector_sdk import ConnectorError, UpstreamUnavailableError
 
 from weather.errors import DatabaseUnavailableError
 from weather.models import City, CityFailure, Collection, CollectionRun, Page, WeatherReading
 
 
 class InMemoryRepository:
+    """Behaves like `PostgresWeatherRepository`, down to `DatabaseUnavailableError` from every
+    method while `healthy` is false."""
+
     def __init__(self) -> None:
         self.runs: dict[UUID, CollectionRun] = {}
         self.readings: dict[tuple[str, object], WeatherReading] = {}
+        # Once a city's name alone found it, it keeps that (as the SQL upsert does).
+        self.found_by_name: set[str] = set()
         self.healthy = True
+
+    def _reachable(self) -> None:
+        if not self.healthy:
+            raise DatabaseUnavailableError("connection refused")
 
     def save_run(
         self,
@@ -22,26 +31,36 @@ class InMemoryRepository:
         readings: Sequence[WeatherReading],
         supersedes: Mapping[str, str] | None = None,
     ) -> None:
+        self._reachable()
         self.runs[run.id] = run
+        self.found_by_name |= {r.city.id for r in readings if r.city.resolves_by_name}
         for new, old in (supersedes or {}).items():
             for key, reading in list(self.readings.items()):
                 if reading.city.id == old:
                     del self.readings[key]
                     moved = replace(reading, city=replace(reading.city, id=new))
-                    self.readings[(new, reading.observed_at)] = moved
+                    self.readings.setdefault((new, reading.observed_at), moved)
         for reading in readings:
             self.readings[(reading.city.id, reading.observed_at)] = reading
+        for key, reading in self.readings.items():
+            found = reading.city.id in self.found_by_name
+            self.readings[key] = replace(
+                reading, city=replace(reading.city, resolves_by_name=found)
+            )
 
     def get_run(self, run_id: UUID) -> CollectionRun | None:
+        self._reachable()
         return self.runs.get(run_id)
 
     def list_runs(self, *, limit: int, offset: int) -> Page[CollectionRun]:
+        self._reachable()
         runs = sorted(self.runs.values(), key=lambda run: run.started_at, reverse=True)
         return Page(runs[offset : offset + limit], len(runs))
 
     def latest_readings(
         self, cities: Sequence[str] = (), city_ids: Sequence[str] = ()
     ) -> list[WeatherReading]:
+        self._reachable()
         latest: dict[str, WeatherReading] = {}
         for reading in sorted(self.readings.values(), key=lambda r: r.observed_at):
             latest[reading.city.id] = reading
@@ -55,6 +74,7 @@ class InMemoryRepository:
         limit: int,
         offset: int,
     ) -> Page[WeatherReading]:
+        self._reachable()
         readings = sorted(
             (r for r in self.readings.values() if _matches(r.city, cities, city_ids)),
             key=lambda r: (r.observed_at, r.city.name),
@@ -63,11 +83,11 @@ class InMemoryRepository:
         return Page(readings[offset : offset + limit], len(readings))
 
     def known_cities(self) -> list[City]:
+        self._reachable()
         return [reading.city for reading in self.latest_readings()]
 
     def ping(self) -> None:
-        if not self.healthy:
-            raise DatabaseUnavailableError("connection refused")
+        self._reachable()
 
 
 def _matches(city: City, names: Sequence[str], ids: Sequence[str]) -> bool:
@@ -81,8 +101,10 @@ class FakeProvider:
         self._by_city = {reading.city.id: reading for reading in readings}
         self._down = down
         self.requested: list[City] = []
+        self.calls = 0
 
     def fetch_current(self, cities: Sequence[City]) -> Collection:
+        self.calls += 1
         self.requested = list(cities)
         if self._down:
             raise UpstreamUnavailableError("Open-Meteo answered 503")
@@ -96,10 +118,14 @@ class FakeGeocoder:
     def __init__(self, *places: City, down: bool = False) -> None:
         self._places = places
         self._down = down
+        # Raised by every search when set: any failure of the geocoding API.
+        self.error: ConnectorError | None = None
         self.searches = 0
 
     def search(self, name: str, limit: int, country_code: str | None = None) -> list[City]:
         self.searches += 1
+        if self.error:
+            raise self.error
         if self._down:
             raise UpstreamUnavailableError("Could not reach the geocoder")
         return [

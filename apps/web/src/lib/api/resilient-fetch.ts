@@ -16,7 +16,10 @@ export interface ResilientFetchOptions {
   fetch?: Fetch;
   sleep?: (ms: number) => Promise<void>;
   readTimeoutMs?: number;
-  /** A collection waits on Open-Meteo, its retries included. */
+  /**
+   * A collection waits on Open-Meteo. A usual one takes seconds; one slowed by Open-Meteo's retries
+   * can outlast this. The API then finishes and records it anyway: the caller only stops waiting.
+   */
   writeTimeoutMs?: number;
   maxRetries?: number;
   baseDelayMs?: number;

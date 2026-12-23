@@ -1,7 +1,7 @@
 """Data quality: what makes a reading suspect. Suspect readings are kept and flagged, never dropped.
 
 A source can be wrong in ways a schema cannot see: a value no weather station has ever recorded, an
-old reading served as current, data for another place. Each check below adds a human-readable issue
+old answer served as current, data for another place. Each check below adds a human-readable issue
 to the reading; the API and the web app show them, and every consumer decides what to do.
 """
 
@@ -18,8 +18,14 @@ PLAUSIBLE_WIND_SPEED_MPS = (0.0, 120.0)
 
 # Sources answer for the centre of a grid cell, a few kilometres off. Further, it is another place.
 MAX_LOCATION_DRIFT_KM = 50
-# "Current" conditions refresh every 15 minutes: older or future readings are not current.
+# Open-Meteo's "current" conditions are weather-model values for the 15-minute interval now
+# running, stamped with its start (`current.time`, "the moment at which the data is valid"):
+# 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere
+# (open-meteo.com/en/docs). So a current answer is under 15 minutes old. One valid 3 hours before
+# collection is not current: a cache or the source served an old answer. Models are themselves
+# re-run only every 1 to 6 hours (open-meteo.com/en/features), so 3 hours stays clear of that.
 MAX_READING_AGE = timedelta(hours=3)
+# A time well ahead of our clock is not "current" either; 30 minutes absorbs clock skew.
 MAX_CLOCK_SKEW = timedelta(minutes=30)
 
 
@@ -40,9 +46,9 @@ def find_issues(  # noqa: PLR0913 - one argument per fact being checked
         *_out_of_range("Wind speed", wind_speed_mps, "m/s", PLAUSIBLE_WIND_SPEED_MPS),
     ]
     if observed_at < now - MAX_READING_AGE:
-        issues.append(f"Observed at {observed_at:%Y-%m-%d %H:%M} UTC: older than 3 hours")
+        issues.append(f"Valid at {observed_at:%Y-%m-%d %H:%M} UTC: older than 3 hours")
     elif observed_at > now + MAX_CLOCK_SKEW:
-        issues.append(f"Observed at {observed_at:%Y-%m-%d %H:%M} UTC: in the future")
+        issues.append(f"Valid at {observed_at:%Y-%m-%d %H:%M} UTC: in the future")
     drift = distance_km(requested, answered_for)
     if drift > MAX_LOCATION_DRIFT_KM:
         issues.append(f"Data is for a point {drift:.0f} km away from the city")

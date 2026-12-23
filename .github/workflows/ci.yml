@@ -46,7 +46,10 @@ jobs:
       # nothing: otherwise a breaking API change could reach the web app unnoticed.
       - name: The API contract and the web app's types are up to date
         run: pnpm openapi && git diff --exit-code -- apps/api/openapi.json apps/web/src/lib/api/schema.d.ts
+      # No API runs here: the build must never need one (see PROBLEMS.md). Port 9 (discard) refuses.
       - run: pnpm build
+        env:
+          API_URL: http://127.0.0.1:9
 
   docker:
     runs-on: ubuntu-latest

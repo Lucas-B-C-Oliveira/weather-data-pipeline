@@ -1,7 +1,10 @@
 """Index each city's readings newest first, for its latest reading.
 
-`DISTINCT ON (city_id) ... ORDER BY city_id, observed_at DESC` cannot use the primary key
-`(city_id, observed_at)` for the descending part; this index serves it whole.
+Written for `DISTINCT ON (city_id) ... ORDER BY city_id, observed_at DESC`, whose mixed directions
+the primary key `(city_id, observed_at)` cannot give in one scan. It was never needed: PostgreSQL
+reads an index backwards too, so the primary key serves `city_id DESC, observed_at DESC`, and each
+city's newest reading (postgresql.org/docs/current/indexes-ordering.html). Migration 0006 drops it;
+the query asks the primary key instead.
 
 Revision: 0005
 Revises: 0004

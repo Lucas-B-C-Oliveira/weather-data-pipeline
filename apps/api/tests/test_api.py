@@ -1,5 +1,7 @@
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid7
@@ -20,6 +22,7 @@ from tests.conftest import (
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
 from weather.api.app import create_app, log_outgoing_calls
 from weather.api.dependencies import get_clock, get_collector, get_geocoder, get_repository
+from weather.api.problems import UPSTREAM_UNAVAILABLE
 from weather.collect.collector import WeatherCollector
 from weather.models import CityFailure, CollectionRun
 
@@ -174,7 +177,7 @@ class TestWeather:
         )
         assert response.text.splitlines()[:2] == [
             "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
-            "Observed At (UTC)",
+            "Valid At (UTC)",
             "New York,10.0,50.0,80.0,5.0,11.2,2026-12-22T12:00:00Z",
         ]
 
@@ -247,6 +250,7 @@ def test_lists_the_predefined_cities(client):
     assert cities[0] == {
         "id": "geonames:5128581",
         "name": "New York",
+        "display_name": "New York",
         "region": "New York",
         "country": "United States",
         "country_code": "US",
@@ -260,6 +264,7 @@ def test_finds_locations(client):
         {
             "id": "geonames:2267057",
             "name": "Lisbon",
+            "display_name": "Lisbon",
             "region": "Lisbon District",
             "country": "Portugal",
             "country_code": "PT",
@@ -305,17 +310,18 @@ class TestFreshness:
         assert [(r["rank"], r["city"]) for r in recent] == [(1, "Tokyo"), (2, "London")]
         assert "Lisbon" not in csv
 
-    def test_the_csv_says_when_each_row_was_observed(self, client, repository):
+    def test_the_csv_says_when_each_row_is_valid(self, client, repository):
         five_hours_ago = NOW - timedelta(hours=5)
+        lisbon = replace(LISBON, resolves_by_name=True)  # collected as "Lisbon"
         repository.save_run(
             CollectionRun(uuid7(), ["Lisbon"], 1, [], five_hours_ago, five_hours_ago),
-            [reading(LISBON, 14, 75, 3, observed_at=five_hours_ago)],
+            [reading(lisbon, 14, 75, 3, observed_at=five_hours_ago)],
         )
         client.post("/v1/collection-runs", json={"cities": ["Tokyo"]})
 
         rows = client.get("/v1/weather.csv").text.splitlines()
 
-        assert rows[0].endswith(",Observed At (UTC)")
+        assert rows[0].endswith(",Valid At (UTC)")
         assert rows[1:] == [
             "Tokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z",
             "Lisbon,14.0,57.2,75.0,3.0,6.7,2026-12-22T07:10:00Z",
@@ -381,8 +387,56 @@ class TestNamesakes:
 
         csv = client.get("/v1/weather.csv").text
 
-        assert '"Springfield (Missouri, US)",20.0' in csv
-        assert '"Springfield (Illinois, US)",18.0' in csv
+        assert '"Springfield (Missouri, United States)",20.0' in csv
+        assert '"Springfield (Illinois, United States)",18.0' in csv
+
+
+class TestDisplayNames:
+    """Every answer, the CSV and the charts name a city by one rule (`weather.models.CityNames`)."""
+
+    def test_a_city_found_through_a_qualifier_is_qualified_everywhere(self, client):
+        run = client.post("/v1/collection-runs", json={"cities": ["Springfield, IL"]}).json()
+
+        qualified = "Springfield (Illinois, United States)"
+        assert run["resolutions"][0]["city"]["display_name"] == qualified
+        assert client.get("/v1/weather").json()[0]["display_name"] == qualified
+        assert client.get("/v1/readings").json()["items"][0]["display_name"] == qualified
+        assert client.get("/v1/weather.csv").text.splitlines()[1].startswith(f'"{qualified}"')
+        assert qualified.encode() in client.get("/v1/weather/charts/temperature.svg").content
+        cities = {c["id"]: c["display_name"] for c in client.get("/v1/cities").json()}
+        assert cities[SPRINGFIELD_IL.id] == qualified
+
+    def test_a_city_its_name_alone_found_keeps_its_name_until_a_namesake_is_known(self, client):
+        client.post("/v1/collection-runs", json={"cities": ["Springfield"]})
+        alone = client.get("/v1/weather", params={"city_id": SPRINGFIELD_MO.id}).json()
+
+        run = client.post("/v1/collection-runs", json={"cities": ["Springfield, IL"]}).json()
+        both = client.get("/v1/weather", params={"city_id": SPRINGFIELD_MO.id}).json()
+
+        assert alone[0]["display_name"] == "Springfield"
+        assert both[0]["display_name"] == "Springfield (Missouri, United States)"
+        # Even filtered to one city, the name says which: it is judged among every known city.
+        assert run["resolutions"][0]["city"]["display_name"] == (
+            "Springfield (Illinois, United States)"
+        )
+
+    def test_alternatives_are_named_among_themselves(self, client):
+        run = client.post("/v1/collection-runs", json={"cities": ["Springfield"]}).json()
+
+        (alternative,) = run["resolutions"][0]["alternatives"]
+        assert alternative["display_name"] == "Springfield (Illinois, United States)"
+
+    def test_a_search_names_its_places_as_a_run_would(self, client):
+        places = client.get("/v1/locations", params={"name": "Springfield"}).json()
+        lisbon = client.get("/v1/locations", params={"name": "Lisbon"}).json()
+        qualified = client.get("/v1/locations", params={"name": "Lisbon, PT"}).json()
+
+        assert [p["display_name"] for p in places] == [
+            "Springfield (Missouri, United States)",
+            "Springfield (Illinois, United States)",
+        ]
+        assert [p["display_name"] for p in lisbon] == ["Lisbon"]
+        assert [p["display_name"] for p in qualified] == ["Lisbon (Lisbon District, Portugal)"]
 
 
 def test_finds_locations_narrowed_by_a_qualifier(client):
@@ -396,7 +450,7 @@ def test_answers_502_when_the_geocoder_is_down(client, geocoder):
 
     problem = assert_problem(client.get("/v1/locations", params={"name": "Lisbon"}), 502)
 
-    assert "Could not reach the geocoder" in problem["detail"]
+    assert problem["detail"] == UPSTREAM_UNAVAILABLE
 
 
 def test_reports_health(client, repository):
@@ -459,14 +513,14 @@ class TestUnits:
 
         assert header == (
             "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),"
-            "Observed At (UTC)"
+            "Valid At (UTC)"
         )
 
     def test_the_csv_keeps_only_the_units_asked_for(self, client):
         response = client.get("/v1/weather.csv?temperature_unit=fahrenheit&wind_speed_unit=ms")
 
         assert response.text.splitlines()[0] == (
-            "City,Temperature (F),Humidity (%),Wind Speed (m/s),Observed At (UTC)"
+            "City,Temperature (F),Humidity (%),Wind Speed (m/s),Valid At (UTC)"
         )
 
     def test_a_chart_is_drawn_in_the_unit_asked_for(self, client):
@@ -480,9 +534,40 @@ class TestUnits:
         assert_problem(client.get("/v1/weather.csv?temperature_unit=kelvin"), 422)
 
 
-def test_the_server_logs_every_call_attempt_to_open_meteo():
-    # Without this, Python drops the SDK's INFO lines: nothing configures the root logger.
-    log_outgoing_calls()
+@contextmanager
+def unconfigured_logging() -> Iterator[None]:
+    """The logging of a fresh process: no root handler, levels unset. Entered inside the test,
+    since pytest adds its own root handler to every test phase."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    loggers = [logging.getLogger(name) for name in ("weather", "connector_sdk")]
+    levels = [logger.level for logger in loggers]
+    root.handlers.clear()
+    for logger in loggers:
+        logger.setLevel(logging.NOTSET)
+    try:
+        yield
+    finally:
+        root.handlers[:] = handlers
+        root.setLevel(level)
+        for logger, logger_level in zip(loggers, levels, strict=True):
+            logger.setLevel(logger_level)
 
-    assert logging.getLogger("connector_sdk.http").isEnabledFor(logging.INFO)
-    assert logging.getLogger("weather.cli").isEnabledFor(logging.INFO)
+
+def test_the_server_logs_every_call_attempt_to_open_meteo():
+    with unconfigured_logging():
+        # Without this, Python drops the SDK's INFO lines: nothing configures the root logger.
+        log_outgoing_calls()
+
+        assert logging.getLogger("connector_sdk.http").isEnabledFor(logging.INFO)
+        assert logging.getLogger("weather.cli").isEnabledFor(logging.INFO)
+
+
+def test_leaves_a_logging_configured_elsewhere_alone():
+    with unconfigured_logging():
+        logging.basicConfig(level=logging.WARNING)  # a --log-config, say
+
+        log_outgoing_calls()
+
+        assert not logging.getLogger("connector_sdk.http").isEnabledFor(logging.INFO)
+        assert logging.getLogger("weather").level == logging.NOTSET

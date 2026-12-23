@@ -1,8 +1,10 @@
 /**
- * How current a reading is. Open-Meteo refreshes current weather every 15 minutes, so a reading is
- * fresh for two refreshes, ageing for a few hours, then stale: worth collecting again. The same
- * limits as the API's `freshness` (apps/api/src/weather/process/freshness.py); the badge recomputes
- * it in the browser so it stays right while the page is open.
+ * How current a reading is. Open-Meteo's current weather is a weather model's value, valid at the
+ * start of a 15-minute interval, and the models run again every 1 to 6 hours. A reading is fresh
+ * for two such intervals, ageing up to 3 hours (this project's choice, halfway through the slowest
+ * model's cycle), then stale: worth collecting again. The same limits as the API's `freshness`
+ * (apps/api/src/weather/process/freshness.py); the badge recomputes it in the browser so it stays
+ * right while the page is open.
  */
 export type Freshness = "fresh" | "ageing" | "stale";
 
@@ -39,7 +41,7 @@ export function splitByAge<R extends { observed_at: string }>(
   };
 }
 
-/** The newest and oldest observation times among the readings. */
+/** The newest and oldest valid times among the readings. */
 export function observedSpan(readings: { observed_at: string }[]): {
   newest: string;
   oldest: string;

@@ -64,8 +64,31 @@ def test_cursor_locators_can_be_functions_and_pages_say_how_to_resume():
         start="w",
     )
 
-    assert list(paginator.pages()) == [Page(["a"], "x"), Page(["b"], None)]
+    # The last page has no cursor after it: a later run resumes from the one that fetched it.
+    assert list(paginator.pages()) == [Page(["a"], "x", "x"), Page(["b"], None, "x")]
     assert sent_params() == [{"after": "w"}, {"after": "x"}]
+
+
+@responses.activate
+def test_a_first_page_that_is_also_the_last_has_nothing_to_resume_from():
+    responses.get(URL, json={"data": [1], "next": None})
+
+    assert list(CursorPaginator(client(), URL, items="data", next_cursor="next").pages()) == [
+        Page([1], None, None)
+    ]
+
+
+@responses.activate
+def test_contract_errors_name_the_host_and_path_never_the_query():
+    responses.get(URL, json={"data": "oops"})
+    paginator = LinkHeaderPaginator(
+        client(), URL, items="data", start=f"{URL}?page=2&access_token=s3cr3t"
+    )
+
+    with pytest.raises(InvalidResponseError) as raised:
+        list(paginator)
+
+    assert str(raised.value) == "api.example.com/items has no list of items at 'data'"
 
 
 @responses.activate
@@ -85,7 +108,8 @@ def test_offset_stops_on_a_short_page():
 
     paginator = OffsetPaginator(client(), URL, items="items", limit=2)
 
-    assert list(paginator.pages()) == [Page([1, 2], 2), Page([3], None)]
+    # The last checkpoint is the position after the last item: new items appended come next.
+    assert list(paginator.pages()) == [Page([1, 2], 2, 2), Page([3], None, 3)]
     assert sent_params() == [{"limit": "2", "offset": "0"}, {"limit": "2", "offset": "2"}]
 
 
@@ -121,7 +145,7 @@ def test_page_number_counts_pages_and_stops_on_total_pages():
         client(), URL, items="results", page_size=2, total_pages="pages"
     )
 
-    assert list(paginator.pages()) == [Page(["a", "b"], 2), Page(["c", "d"], None)]
+    assert list(paginator.pages()) == [Page(["a", "b"], 2, 2), Page(["c", "d"], None, 2)]
     assert sent_params() == [{"per_page": "2", "page": "1"}, {"per_page": "2", "page": "2"}]
 
 
@@ -150,9 +174,9 @@ def test_link_header_follows_rel_next_including_relative_urls():
     paginator = LinkHeaderPaginator(client(), URL, items=lambda body: body, params={"q": "x"})
 
     assert list(paginator.pages()) == [
-        Page([1, 2], f"{URL}?page=2"),
-        Page([3], f"{URL}?page=3"),
-        Page([4], None),
+        Page([1, 2], f"{URL}?page=2", f"{URL}?page=2"),
+        Page([3], f"{URL}?page=3", f"{URL}?page=3"),
+        Page([4], None, f"{URL}?page=3"),
     ]
     assert sent_params() == [{"q": "x"}, {"page": "2"}, {"page": "3"}]
 

@@ -14,7 +14,7 @@ export function PageShell({ children }: { children: React.ReactNode }) {
         >
           Open-Meteo
         </a>
-        , refreshed every 15 minutes at the source.
+        : weather model values, each valid at the start of a 15-minute interval.
       </footer>
     </div>
   );

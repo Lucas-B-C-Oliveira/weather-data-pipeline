@@ -1,7 +1,7 @@
 """The FastAPI application. Run it with `uvicorn --factory weather.api.app:create_app`."""
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -10,12 +10,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from scalar_fastapi import AgentScalarConfig, Theme, get_scalar_api_reference
+from starlette.middleware import Middleware
+from starlette.types import ASGIApp
 
 from weather.api.http_semantics import HttpSemanticsMiddleware
 from weather.api.problems import PROBLEM_MEDIA_TYPE, Problem, install_problem_handlers
 from weather.api.rate_limit import SlidingWindowLimiter
 from weather.api.routes import cities, collection_runs, health, readings, weather
-from weather.api.security import install_security
+from weather.api.security import BodySizeLimit, SecurityHeaders
 from weather.collect.adapters.open_meteo import (
     OpenMeteoGeocoder,
     OpenMeteoWeatherProvider,
@@ -48,7 +50,11 @@ as JSON, as the exercise's `weather_data.csv` and as charts.
 - **Pagination.** The two histories, readings and collection runs, take `limit` and `offset` and
   return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.
 - **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
-  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.
+  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`. A `503`
+  means the database cannot be reached, or Open-Meteo's call quota is spent (with `Retry-After`
+  when known); a `502`, that Open-Meteo failed.
+- **City names.** `display_name` names a city the same way in every answer, the CSV and the
+  charts: its name alone when that identifies it, otherwise with its region and country.
 - **No authentication**, by design for this exercise.
 """
 
@@ -70,10 +76,35 @@ TAGS = [
 def log_outgoing_calls() -> None:
     """Show this project's and the connector SDK's INFO lines (one per call attempt to
     Open-Meteo) beside uvicorn's own: Python drops them otherwise, as nothing configures the root
-    logger. Leaves a logging set up elsewhere alone."""
+    logger.
+
+    Only when nothing else configured logging: a root logger with handlers (a `--log-config`, a
+    host application) is left alone, its levels included.
+    """
+    if logging.getLogger().handlers:
+        return
     logging.basicConfig(level=logging.WARNING, format="%(levelname)-9s %(name)s: %(message)s")
     for name in ("weather", "connector_sdk"):
         logging.getLogger(name).setLevel(logging.INFO)
+
+
+class WeatherApi(FastAPI):
+    """FastAPI, plus middleware that wraps the whole application.
+
+    Starlette keeps its `ServerErrorMiddleware`, which answers `500`, "always the outermost
+    middleware layer" (starlette.dev/middleware): what `add_middleware` adds never sees that answer.
+    `outermost` goes around it, as Starlette's docs recommend for CORS ("wrap the entire Starlette
+    application with CORSMiddleware", starlette.dev/middleware/#corsmiddleware), so every answer,
+    the `500` included, gets CORS and the security headers.
+    """
+
+    outermost: Sequence[Middleware] = ()
+
+    def build_middleware_stack(self) -> ASGIApp:
+        app = super().build_middleware_stack()
+        for cls, args, kwargs in reversed(self.outermost):
+            app = cls(app, *args, **kwargs)
+        return app
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -95,7 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             yield
 
-    app = FastAPI(
+    app = WeatherApi(
         title="Weather API",
         version="1.0.0",
         summary="Current weather for any city, from Open-Meteo, processed with pandas.",
@@ -116,17 +147,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.location_searches_per_minute, window_seconds=60, what="place searches"
     )
     install_problem_handlers(app)
-    # Added first, so it runs innermost: its 415s still get the security headers and CORS.
     app.add_middleware(HttpSemanticsMiddleware)
-    install_security(app)
-    # Exposed, so a browser app can read `Location` after a POST.
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
-        expose_headers=["Location"],
-    )
+    app.add_middleware(BodySizeLimit)
+    app.outermost = [
+        Middleware(SecurityHeaders),
+        # `Location` is exposed, so a browser app can read it after a POST; `Retry-After`, so it
+        # can say how long to wait after a 429 or 503.
+        Middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
+            expose_headers=["Location", "Retry-After"],
+        ),
+    ]
     for module in (collection_runs, weather, readings, cities, health):
         app.include_router(module.router)
 

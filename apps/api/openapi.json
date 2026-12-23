@@ -3,7 +3,7 @@
   "info": {
     "title": "Weather API",
     "summary": "Current weather for any city, from Open-Meteo, processed with pandas.",
-    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC. Every reading carries its `freshness`, judged at the\n  moment of the request: a reading hours old is marked `stale`, never served as current.\n- **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.\n  `\"Springfield, Illinois\"` picks one when collecting; `city_id` picks one when reading.\n- **Pagination.** The two histories, readings and collection runs, take `limit` and `offset` and\n  return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.\n- **No authentication**, by design for this exercise.\n",
+    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC. Every reading carries its `freshness`, judged at the\n  moment of the request: a reading hours old is marked `stale`, never served as current.\n- **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.\n  `\"Springfield, Illinois\"` picks one when collecting; `city_id` picks one when reading.\n- **Pagination.** The two histories, readings and collection runs, take `limit` and `offset` and\n  return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`. A `503`\n  means the database cannot be reached, or Open-Meteo's call quota is spent (with `Retry-After`\n  when known); a `502`, that Open-Meteo failed.\n- **City names.** `display_name` names a city the same way in every answer, the CSV and the\n  charts: its name alone when that identifies it, otherwise with its region and country.\n- **No authentication**, by design for this exercise.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -13,7 +13,7 @@
           "Collection runs"
         ],
         "summary": "Collect the current weather",
-        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAnswers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo\noutage, is part of the run's outcome (`status` and `failures`), not an error of this request.\nThe request itself can still be refused: an invalid body (`422`), or too many collections\n(`429`).\n\nCollecting twice within the same 15-minute window updates the readings instead of\nduplicating them.\n\nCollections are limited per minute, across every caller\n(`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.\nPast the limit the answer is `429`, with `Retry-After`.",
+        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAnswers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo\noutage, is part of the run's outcome (`status` and `failures`), not an error of this request.\nThe request itself can still be refused: an invalid body (`422`), too many collections\n(`429`), or a database that cannot be reached (`503`, checked before Open-Meteo is called).\n\nCollecting twice within the same 15-minute interval updates the readings instead of\nduplicating them: Open-Meteo's current values are stamped with the interval's start.\n\nCollections are limited per minute, across every caller\n(`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.\nPast the limit the answer is `429`, with `Retry-After`. Only a request that reaches Open-Meteo\ncounts: one refused with `422` or `503` does not.",
         "operationId": "create_collection_run",
         "requestBody": {
           "content": {
@@ -64,6 +64,23 @@
                   "title": "Too Many Requests",
                   "status": 429,
                   "detail": "At most 10 collections per minute, to spare Open-Meteo's quota. Try again in 12 s.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
                   "instance": "/v1/…"
                 }
               }
@@ -127,6 +144,23 @@
               }
             }
           },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
           "422": {
             "description": "The request is invalid; `invalid_params` says where.",
             "content": {
@@ -182,6 +216,23 @@
                   "title": "Not Found",
                   "status": 404,
                   "detail": "No collection run 0193d5c2-… exists.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
                   "instance": "/v1/…"
                 }
               }
@@ -295,10 +346,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
+              "description": "Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
               "title": "Max Age Minutes"
             },
-            "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
+            "description": "Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
           }
         ],
         "responses": {
@@ -312,6 +363,23 @@
                     "$ref": "#/components/schemas/RankedReading"
                   },
                   "title": "Response List Weather"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
+                  "instance": "/v1/…"
                 }
               }
             }
@@ -335,7 +403,7 @@
           "Weather"
         ],
         "summary": "Download the weather as CSV",
-        "description": "The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.\n\nBy default it has the exercise's six columns, then `Observed At (UTC)`: cities collected at\ndifferent times are never mistaken for one moment. Ask for one unit\n(`temperature_unit=fahrenheit`, `wind_speed_unit=ms`) to keep only its column.",
+        "description": "The same rows as `GET /v1/weather`, as the `weather_data.csv` file the exercise asks for.\n\nBy default it has the exercise's six columns, then `Valid At (UTC)`: cities collected at\ndifferent times are never mistaken for one moment. Ask for one unit\n(`temperature_unit=fahrenheit`, `wind_speed_unit=ms`) to keep only its column.",
         "operationId": "download_weather_csv",
         "parameters": [
           {
@@ -424,10 +492,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
+              "description": "Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
               "title": "Max Age Minutes"
             },
-            "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
+            "description": "Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
           },
           {
             "name": "temperature_unit",
@@ -454,10 +522,27 @@
         ],
         "responses": {
           "200": {
-            "description": "The exercise's CSV columns, plus when each row was observed. Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
+            "description": "The exercise's CSV columns, plus the time each row's values are valid for (`Valid At (UTC)`). Saved as `weather-csv_<date>_<time>_<metric>-ranked-<order>_<id>.csv`.",
             "content": {
               "text/csv": {
-                "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Observed At (UTC)\nTokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z\n"
+                "example": "City,Temperature (C),Temperature (F),Humidity (%),Wind Speed (m/s),Wind Speed (mph),Valid At (UTC)\nTokyo,15.0,59.0,60.0,3.0,6.7,2026-12-22T12:00:00Z\n"
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
+                  "instance": "/v1/…"
+                }
               }
             }
           },
@@ -585,10 +670,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
+              "description": "Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together.",
               "title": "Max Age Minutes"
             },
-            "description": "Only readings observed at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
+            "description": "Only readings whose `observed_at` is at most this many minutes ago: `180` leaves out the stale ones, so cities collected hours apart are not ranked as if together."
           },
           {
             "name": "temperature_unit",
@@ -619,6 +704,23 @@
             "content": {
               "image/png": {},
               "image/svg+xml": {}
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
+                  "instance": "/v1/…"
+                }
+              }
             }
           },
           "404": {
@@ -657,7 +759,7 @@
           "Readings"
         ],
         "summary": "List the reading history, newest first",
-        "description": "Every reading ever stored, one per city and 15-minute window. Paginate with `offset`.\n\n`city` matches every namesake; `city_id` picks one city.",
+        "description": "Every reading ever stored, one per city and 15-minute interval. Paginate with `offset`.\n\n`city` matches every namesake; `city_id` picks one city.",
         "operationId": "list_readings",
         "parameters": [
           {
@@ -729,6 +831,23 @@
               }
             }
           },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
           "422": {
             "description": "The request is invalid; `invalid_params` says where.",
             "content": {
@@ -764,6 +883,23 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
           }
         }
       }
@@ -774,7 +910,7 @@
           "Cities"
         ],
         "summary": "List the predefined cities",
-        "description": "The 10 cities attached to the exercise. A run that names no city collects these.",
+        "description": "The 10 cities attached to the exercise. A run that names no city collects these.\n\n`display_name` follows the rule of every other answer, so it needs the stored cities: a\nnamesake collected since (\"Paris, US\") qualifies the predefined one too.",
         "operationId": "list_predefined_cities",
         "responses": {
           "200": {
@@ -790,6 +926,23 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "The database is unavailable. Try again shortly.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
           }
         }
       }
@@ -800,7 +953,7 @@
           "Cities"
         ],
         "summary": "Find a city's coordinates by name",
-        "description": "Places with that name, best match first, from Open-Meteo's geocoding API.\n\nQualifiers narrow them as a run does: `Springfield, Illinois`, `Springfield, IL`,\n`Cambridge, US`. Without one, a run collects the first place listed here; with one, the\nfirst that fits, which a run may also find by searching that country when it is not among\nOpen-Meteo's first 10 matches. Limited per minute: each search is an Open-Meteo call.",
+        "description": "Places with that name, best match first, from Open-Meteo's geocoding API.\n\nQualifiers narrow them as a run does: `Springfield, Illinois`, `Springfield, IL`,\n`Cambridge, US`. Without one, a run collects the first place listed here; with one, the\nfirst that fits, which a run may also find by searching that country when it is not among\nOpen-Meteo's first 10 matches. `display_name` names the places among themselves and the\npredefined cities.\n\nLimited per minute: each search is an Open-Meteo call. A `HEAD` makes no call and takes no\nslot: it answers `200` (or the `422` or `429` a `GET` would get now) without `Content-Length`,\nwhich only the search could tell (RFC 9110, section 9.3.2).",
         "operationId": "search_locations",
         "parameters": [
           {
@@ -884,7 +1037,33 @@
                   "type": "about:blank",
                   "title": "Bad Gateway",
                   "status": 502,
-                  "detail": "An upstream API failed: Could not reach …",
+                  "detail": "Open-Meteo could not be reached, or is failing. Try again later.",
+                  "instance": "/v1/…"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the quota frees, when known.",
+                "schema": {
+                  "type": "integer",
+                  "example": 120
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service Unavailable",
+                  "status": 503,
+                  "detail": "Open-Meteo's call quota for this server is spent. Try again in 120 s.",
                   "instance": "/v1/…"
                 }
               }
@@ -909,6 +1088,7 @@
           "Health"
         ],
         "summary": "Check the API and its database",
+        "description": "`200` when the database answers; a `503` problem when it cannot be reached.",
         "operationId": "health",
         "responses": {
           "200": {
@@ -932,7 +1112,7 @@
                   "type": "about:blank",
                   "title": "Service Unavailable",
                   "status": 503,
-                  "detail": "The database is unreachable.",
+                  "detail": "The database is unavailable. Try again shortly.",
                   "instance": "/v1/…"
                 }
               }
@@ -968,6 +1148,14 @@
             "title": "Name",
             "examples": [
               "Springfield"
+            ]
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.",
+            "examples": [
+              "Springfield (Illinois, United States)"
             ]
           },
           "region": {
@@ -1046,6 +1234,7 @@
         "required": [
           "id",
           "name",
+          "display_name",
           "region",
           "country",
           "country_code",
@@ -1271,7 +1460,7 @@
         "properties": {
           "status": {
             "$ref": "#/components/schemas/Freshness",
-            "description": "`fresh` up to 30 minutes old (two Open-Meteo refreshes), `ageing` up to 3 hours, then `stale`: worth collecting again.",
+            "description": "`fresh` up to 30 minutes old (Open-Meteo's current values cover 15-minute intervals: this one or the one before), `ageing` up to 3 hours, then `stale`: worth collecting again.",
             "examples": [
               "stale"
             ]
@@ -1338,6 +1527,14 @@
             "title": "Name",
             "examples": [
               "Springfield"
+            ]
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.",
+            "examples": [
+              "Springfield (Illinois, United States)"
             ]
           },
           "region": {
@@ -1408,6 +1605,7 @@
         "required": [
           "id",
           "name",
+          "display_name",
           "region",
           "country",
           "country_code",
@@ -1488,6 +1686,14 @@
               "Tokyo"
             ]
           },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.",
+            "examples": [
+              "Springfield (Illinois, United States)"
+            ]
+          },
           "region": {
             "anyOf": [
               {
@@ -1551,7 +1757,7 @@
             "type": "string",
             "format": "date-time",
             "title": "Observed At",
-            "description": "When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.",
+            "description": "The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.",
             "examples": [
               "2026-12-22T12:00:00Z"
             ]
@@ -1598,6 +1804,7 @@
         "required": [
           "city_id",
           "city",
+          "display_name",
           "region",
           "country",
           "country_code",
@@ -1631,6 +1838,14 @@
             "description": "The city's name. Not unique: see `city_id`.",
             "examples": [
               "Tokyo"
+            ]
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "How to show the city, the same in every answer, the CSV and the charts: its name alone when that identifies it (its bare name finds it, and no other known city has the name); otherwise with its region and country, `Paris (Texas, United States)`, and its id when even those are shared.",
+            "examples": [
+              "Springfield (Illinois, United States)"
             ]
           },
           "region": {
@@ -1696,7 +1911,7 @@
             "type": "string",
             "format": "date-time",
             "title": "Observed At",
-            "description": "When Open-Meteo observed it, in UTC. It refreshes every 15 minutes.",
+            "description": "The time the values are valid for, in UTC: the start of a 15-minute interval. Open-Meteo's current conditions are weather-model values, not a station's observation: 15-minutely model data in Central Europe and North America, hourly data interpolated elsewhere.",
             "examples": [
               "2026-12-22T12:00:00Z"
             ]
@@ -1737,6 +1952,7 @@
         "required": [
           "city_id",
           "city",
+          "display_name",
           "region",
           "country",
           "country_code",
@@ -1752,7 +1968,7 @@
           "freshness"
         ],
         "title": "Reading",
-        "description": "One observation of one city. Fahrenheit and mph are calculated from the metric values."
+        "description": "The weather of one city at one time. Fahrenheit and mph are calculated from the metric\nvalues."
       },
       "ReadingPage": {
         "properties": {

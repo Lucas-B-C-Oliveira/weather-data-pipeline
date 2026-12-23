@@ -195,3 +195,60 @@ def test_a_legacy_city_keeps_its_id_while_its_weather_is_not_collected():
     )
 
     assert collector.collect(["Lisbon"]).supersedes == {}
+
+
+def test_a_legacy_city_named_as_requested_moves_to_a_known_city_s_id():
+    """Stored as "Moskva" before ids; "Moskva" now geocodes to Moscow, a predefined city."""
+    legacy = City("legacy:moskva", "Moskva", 55.75, 37.62, "RU")
+
+    class Geocoder:
+        """Answers with the English name, as GeoNames does, whatever name was searched."""
+
+        def search(self, name: str, limit: int, country_code: str | None = None) -> list[City]:
+            return [City(MOSCOW.id, "Moscow", 55.7522, 37.6156, "RU")]
+
+    provider = FakeProvider([reading(MOSCOW, -3, 90, 2)])
+    collector = WeatherCollector(provider, Geocoder(), known_cities=lambda: [legacy])
+
+    collection = collector.collect(["Moskva"])
+
+    assert provider.requested == [MOSCOW]
+    assert collection.supersedes == {MOSCOW.id: "legacy:moskva"}
+
+
+def test_a_legacy_city_with_a_predefined_name_moves_without_geocoding():
+    legacy = City("legacy:tokyo", "Tokyo", 35.69, 139.69, "JP")
+    provider = FakeProvider([reading(TOKYO, 15, 60, 3)])
+    geocoder = FakeGeocoder()
+    collector = WeatherCollector(provider, geocoder, known_cities=lambda: [legacy])
+
+    assert collector.collect(["Tokyo"]).supersedes == {TOKYO.id: "legacy:tokyo"}
+    assert collector.collect().supersedes == {TOKYO.id: "legacy:tokyo"}
+    assert geocoder.searches == 0
+
+
+def test_a_legacy_city_far_from_the_place_found_stays_itself():
+    # The legacy Springfield was Massachusetts; the name alone now finds Missouri.
+    legacy = City("legacy:springfield", "Springfield", 42.1, -72.59, "US")
+    provider = FakeProvider([reading(SPRINGFIELD_MO, 20, 50, 2)])
+    collector = WeatherCollector(provider, SPRINGFIELDS, known_cities=lambda: [legacy])
+
+    assert collector.collect(["Springfield"]).supersedes == {}
+
+
+def test_marks_the_cities_their_name_alone_found():
+    provider = FakeProvider(
+        [
+            reading(TOKYO, 15, 60, 3),
+            reading(SPRINGFIELD_MO, 20, 50, 2),
+            reading(SPRINGFIELD_IL, 18, 55, 6),
+        ]
+    )
+    collector = WeatherCollector(provider, SPRINGFIELDS)
+
+    collection = collector.collect(["Tokyo", "Springfield", "Springfield, IL"])
+
+    found_alone = {r.city.id: r.city.resolves_by_name for r in collection.readings}
+    # Tokyo is predefined; "Springfield" alone found Missouri; Illinois took a qualifier.
+    assert found_alone == {TOKYO.id: True, SPRINGFIELD_MO.id: True, SPRINGFIELD_IL.id: False}
+    assert [r.city.resolves_by_name for r in collection.resolutions] == [True, True, False]

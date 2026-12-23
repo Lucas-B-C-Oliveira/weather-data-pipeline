@@ -9,11 +9,11 @@
   (a chunked body declares no length) pass the limit, so a huge body is never read whole.
 """
 
-from collections.abc import Awaitable, Callable
 from http import HTTPStatus
 
-from fastapi import FastAPI, Request, Response
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from weather.api.problems import problem_response_for
@@ -60,22 +60,36 @@ class BodySizeLimit:
         await self.app(scope, counted, send)
 
 
-def install_security(app: FastAPI) -> None:
-    app.add_middleware(BodySizeLimit)
+class SecurityHeaders:
+    """The headers above on every response, and the early `413` for a declared length.
 
-    @app.middleware("http")
-    async def harden(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
+    Pure ASGI, so `weather.api.app` can wrap it around the whole application, Starlette's
+    `ServerErrorMiddleware` included: the `500` answer gets the headers too.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        locked_down = not scope["path"].startswith(REFERENCE_PATHS)
+
+        async def send_hardened(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.update(SECURITY_HEADERS)
+                if locked_down:
+                    headers["Content-Security-Policy"] = LOCKED_DOWN_CSP
+            await send(message)
+
+        request = Request(scope)
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-            response: Response = problem_response_for(
+            too_large = problem_response_for(
                 request, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, TOO_LARGE
             )
-        else:
-            response = await call_next(request)
-
-        response.headers.update(SECURITY_HEADERS)
-        if not request.url.path.startswith(REFERENCE_PATHS):
-            response.headers["Content-Security-Policy"] = LOCKED_DOWN_CSP
-        return response
+            await too_large(scope, receive, send_hardened)
+            return
+        await self.app(scope, receive, send_hardened)

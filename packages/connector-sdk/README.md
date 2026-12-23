@@ -13,13 +13,13 @@ APIs.
 |---|---|
 | Timeout | On every request |
 | Retries | Only what can recover: connection errors, timeouts, 429, 500, 502, 503 and 504. Exponential backoff, or the wait `Retry-After` asks for (up to `max_wait_seconds`). Only GET, which is safe to repeat |
-| Rate limit | Optional: `max_requests_per_second` spaces calls out; `call_budget` (`CallBudget` of `Quota`s, per minute, hour, day...) refuses a call before it is sent once a quota is spent. Both count every attempt. In the process's memory |
-| Logs | One line per attempt: method, URL (secret parameters masked), status or error, duration, attempt number, wait before the next. OAuth's token requests, and its one repeat after a 401, are logged by the OAuth module in a line of their own, and not counted by the limits below |
-| Errors | Typed: `UpstreamUnavailableError` (unreachable, 429 or 5xx; the transient ones retried first), `QuotaExhaustedError` (the budget is spent, nothing sent), `UpstreamRejectedError` (4xx other than 429), `InvalidResponseError` (broken contract) |
+| Rate limit | Optional: `max_requests_per_second` spaces calls out; `call_budget` (`CallBudget` of `Quota`s, per minute, hour, day...) refuses a call before it is sent once it would not fit in a quota. A call can weigh more than one (`get_json(..., weight=2.5)`), for APIs that count a big request as several calls. Both count every attempt, retries and the repeat after a 401 included. In the process's memory |
+| Logs | One line per attempt: method, URL (secret parameters masked, credentials dropped), status or error, duration, attempt number, wait before the next. OAuth's token requests get a line of their own, failed or not |
+| Errors | Typed: `UpstreamUnavailableError` (unreachable, 429 or 5xx; the transient ones retried first), `QuotaExhaustedError` (the budget is spent, nothing sent), `UpstreamRejectedError` (4xx other than 429), `InvalidRequestError` (a URL no request can go to, nothing sent), `InvalidResponseError` (broken contract). Their text is safe to show anyone: at most host and path, the status, a few words; never the query, credentials or the API's own answer. `status` and `body_excerpt` (the answer's first 200 characters) keep that for logs |
 | Authentication | Any `requests` auth (API key, bearer...), when a connector needs it |
-| OAuth 2.0 | `ClientCredentialsAuth`, `RefreshTokenAuth`: token cached, renewed before it expires and after a 401 (the request is repeated once), rotated refresh tokens kept. Secrets never logged |
-| Pagination | `CursorPaginator`, `OffsetPaginator`, `PageNumberPaginator`, `LinkHeaderPaginator` (RFC 8288): a page is requested only when iteration reaches it. Yields items, or pages with `next` to resume from |
-| Incremental sync | `StateStore`: one checkpoint per stream (highest `updated_at`, next cursor...). `JsonFileStateStore` saves atomically. Advance it only after a page is handed off: a failure repeats at most that page, never skips one |
+| OAuth 2.0 | `ClientCredentialsAuth`, `RefreshTokenAuth`: the token is reused until shortly before it expires (or for half its life, if it is short-lived), only if it is a Bearer token (RFC 6749 §7.1). After a 401, a new token and one more attempt, counted and logged like any other. Client id and secret form-urlencoded into HTTP Basic (§2.3.1). Rotated refresh tokens kept. Token requests are not counted by the limits above: they go to the authorization server. Secrets never logged |
+| Pagination | `CursorPaginator`, `OffsetPaginator`, `PageNumberPaginator`, `LinkHeaderPaginator` (RFC 8288): a page is requested only when iteration reaches it. Yields items, or pages with `next` and a `checkpoint` to resume from |
+| Incremental sync | `StateStore`: one checkpoint per stream; `JsonFileStateStore` saves atomically. Save it only after the sink has the items (as Singer and dlt do): a failure repeats work, never loses it. A page's `checkpoint` survives the end of a run: the next one asks only for what came after, re-reading at most the last page. `Watermark` keeps the highest `updated_at` (or any growing field) handed off, asks from it inclusively and drops what it already delivered at that value, by key. Caveats: resuming from an offset or page number can skip or repeat items if the list changed; a watermark never skips one only if the API filters inclusively and sorts ascending (checked: out of order raises), and with offset paging items that change mid-run can still shift past it |
 
 ```python
 from connector_sdk import HttpClient, RetryPolicy
@@ -28,7 +28,7 @@ client = HttpClient(timeout_seconds=10, retry=RetryPolicy(max_retries=3), max_re
 data = client.get_json("https://api.example.com/items", {"page": 1})
 ```
 
-A connector that pages through an OAuth API and resumes where the last run stopped:
+A connector that pages through an OAuth API and, on its next run, asks only for what is new:
 
 ```python
 from connector_sdk import ClientCredentialsAuth, CursorPaginator, JsonFileStateStore, OAuth2Client
@@ -40,7 +40,22 @@ tickets = CursorPaginator(
 )
 for page in tickets.pages():
     sink.write(page.items)
-    state.set("tickets", page.next)  # only after the page is handed off
+    state.set("tickets", page.checkpoint)  # only after the page is handed off
+```
+
+The same, on an API that filters by `updated_at` (inclusive) and sorts by it:
+
+```python
+from connector_sdk import Watermark
+
+watermark = Watermark(state, "tickets", value=lambda t: t["updated_at"], key=lambda t: t["id"])
+params = {"updated_since": watermark.start or "1970-01-01T00:00:00Z", "sort": "updated_at"}
+for page in CursorPaginator(
+    HttpClient(auth=auth), URL, items="data", next_cursor="next", params=params
+).pages():
+    new = watermark.new_items(page.items)  # drops what an earlier run already delivered
+    sink.write(new)
+    watermark.commit(new)  # saved only once the sink has them
 ```
 
 ```bash

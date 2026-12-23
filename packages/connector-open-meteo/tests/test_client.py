@@ -3,16 +3,24 @@ from typing import Any
 
 import pytest
 import responses
-from connector_sdk import HttpClient, InvalidResponseError, RetryPolicy
+from connector_sdk import (
+    CallBudget,
+    HttpClient,
+    InvalidResponseError,
+    QuotaExhaustedError,
+    RetryPolicy,
+)
 
 from open_meteo import (
     FORECAST_URL,
+    FREE_TIER_QUOTAS,
     GEOCODING_URL,
     Coordinates,
     CurrentConditions,
     OpenMeteoClient,
     Place,
     create_http_client,
+    forecast_weight,
 )
 
 TOKYO = Coordinates(35.6895, 139.6917)
@@ -191,12 +199,84 @@ def test_rejects_an_unexpected_geocoding_response(client):
         client.search_places("Lisbon", limit=1)
 
 
-def test_counts_calls_against_the_free_tier_quotas():
-    http = create_http_client(timeout_seconds=1, max_retries=0)
-
-    assert http._call_budget is not None
-    assert [(q.calls, q.per_seconds) for q in http._call_budget._quotas] == [
-        (600, 60),
-        (5_000, 3_600),
-        (10_000, 86_400),
+def test_stays_within_the_free_tier_terms():
+    # "Less than 10'000 API calls per day, 5'000 per hour and 600 per minute"; 300.000 a month.
+    assert [(q.calls, q.per_seconds) for q in FREE_TIER_QUOTAS] == [
+        (599, 60),
+        (4_999, 3_600),
+        (9_999, 86_400),
+        (300_000, 31 * 86_400),
     ]
+    assert create_http_client(timeout_seconds=1, max_retries=0)._call_budget is not None
+
+
+@pytest.mark.parametrize(
+    ("locations", "variables", "days", "weight"),
+    [
+        pytest.param(2, 3, 7, 2.0, id="this connector's request: X-RateLimit-Cost 2.0"),
+        pytest.param(1, 15, 14, 1.5, id="pricing FAQ: 2 weeks, 15 variables"),
+        pytest.param(1, 15, 28, 3.0, id="pricing FAQ: 4 weeks, 15 variables"),
+        pytest.param(10, 1, 3650, 260.71, id="blog: 10 places, 1 variable, 3650 days"),
+        pytest.param(1, 1, 1, 1.0, id="never less than one per place"),
+    ],
+)
+def test_weighs_a_forecast_request_as_open_meteo_does(locations, variables, days, weight):
+    assert round(forecast_weight(locations, variables, days), 2) == weight
+
+
+def budgeted_client() -> OpenMeteoClient:
+    budget = CallBudget(FREE_TIER_QUOTAS, clock=lambda: 0.0)
+    return OpenMeteoClient(
+        HttpClient(timeout_seconds=1, retry=RetryPolicy(max_retries=0), call_budget=budget)
+    )
+
+
+@responses.activate
+def test_a_request_for_many_places_spends_one_call_per_place():
+    points = [Coordinates(float(i % 90), 0.0) for i in range(300)]
+    responses.get(FORECAST_URL, json=[answer(point) for point in points])
+    responses.get(FORECAST_URL, json=[answer(point) for point in points[:299]])
+    client = budgeted_client()
+
+    client.current_conditions(points)  # 300 of the minute's 599
+    client.current_conditions(points[:299])  # 599
+    with pytest.raises(QuotaExhaustedError, match="Quota of 599 calls per minute spent"):
+        client.current_conditions(points[:1])
+
+    assert len(responses.calls) == 2
+
+
+def test_a_request_heavier_than_a_minute_allows_is_never_sent():
+    points = [Coordinates(0.0, 0.0)] * 600
+
+    with pytest.raises(QuotaExhaustedError, match="weighing 600 exceeds the whole quota of 599"):
+        budgeted_client().current_conditions(points)
+
+
+@pytest.mark.parametrize(
+    ("current", "reason"),
+    [
+        pytest.param({"temperature_2m": "12.5"}, "current.temperature_2m", id="number as text"),
+        pytest.param({"relative_humidity_2m": True}, "current.relative_humidity_2m", id="bool"),
+        pytest.param({"time": "2026-12-22T12:00"}, "current.time", id="time without a zone"),
+        pytest.param({"time": "2026-12-22T12:00Z"}, "current.time", id="time as text"),
+    ],
+)
+@responses.activate
+def test_a_value_of_the_wrong_type_is_unusable_even_if_it_could_be_converted(
+    client, current, reason
+):
+    responses.get(FORECAST_URL, json=answer(**current))
+
+    (conditions,) = client.current_conditions([TOKYO])
+
+    assert isinstance(conditions, InvalidResponseError)
+    assert reason in str(conditions)
+
+
+@responses.activate
+def test_a_geocoding_id_as_text_is_unexpected(client):
+    responses.get(GEOCODING_URL, json={"results": [{**SPRINGFIELD_IL, "id": "4250542"}]})
+
+    with pytest.raises(InvalidResponseError, match=r"results\.0\.id"):
+        client.search_places("Springfield", limit=1)

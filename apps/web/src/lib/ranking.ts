@@ -41,7 +41,7 @@ const rankingSchema = z.object({
 });
 
 /** `recent`: only readings from the last 3 hours, so cities collected hours apart are not ranked
- * as if observed together. */
+ * as if they were valid at the same time. */
 export type Ranking = { sort: Metric; order: Order; recent: boolean };
 
 /** The ranking in the URL, falling back to "hottest first, every reading" for anything unexpected. */

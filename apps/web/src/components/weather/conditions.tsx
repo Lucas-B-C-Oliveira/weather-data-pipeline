@@ -2,7 +2,6 @@ import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
 import { UnitControls } from "@/components/weather/unit-controls";
 import type { RankedReading } from "@/lib/api/client";
-import { placeName, placeOf } from "@/lib/cities";
 import { formatNumber } from "@/lib/format";
 import { observedSpan, splitByAge } from "@/lib/freshness";
 import { thermalColor } from "@/lib/thermal";
@@ -44,8 +43,8 @@ export async function Conditions() {
             className="font-display text-4xl leading-[1.05] font-semibold tracking-[-0.03em] text-balance sm:text-6xl"
           >
             {recent.length === 1
-              ? `${name(warmest)} is the only city observed in the last 3 hours, at `
-              : `${name(warmest)} was the warmest of the ${recent.length} cities observed in the last 3 hours, at `}
+              ? `${name(warmest)} is the only city with a reading from the last 3 hours, at `
+              : `${name(warmest)} was the warmest of the ${recent.length} cities with readings from the last 3 hours, at `}
             {inProse(temperatureParts(warmest, units.temperature))}.
           </h1>
           <p className="max-w-2xl text-lg leading-relaxed text-muted-foreground text-pretty">
@@ -59,11 +58,11 @@ export async function Conditions() {
             )}
             {newest === oldest ? (
               <>
-                Observed <TimeAgo iso={newest} />.
+                Values valid <TimeAgo iso={newest} />.
               </>
             ) : (
               <>
-                Observed between <TimeAgo iso={oldest} /> and <TimeAgo iso={newest} />.
+                Values valid between <TimeAgo iso={oldest} /> and <TimeAgo iso={newest} />.
               </>
             )}
             {older.length > 0 && (
@@ -92,10 +91,10 @@ function NoRecentConditions({ readings }: { readings: RankedReading[] }) {
         id="conditions-title"
         className="font-display text-4xl leading-[1.05] font-semibold tracking-[-0.03em] text-balance sm:text-6xl"
       >
-        No city was observed in the last 3 hours.
+        No city has a reading from the last 3 hours.
       </h1>
       <p className="text-lg leading-relaxed text-muted-foreground">
-        The {readings.length} cities below were last observed <TimeAgo iso={newest} /> or earlier.
+        The newest of the {readings.length} readings below is valid <TimeAgo iso={newest} />.
         Collect again for current weather.
       </p>
     </section>
@@ -170,10 +169,10 @@ export function ConditionsSkeleton() {
   );
 }
 
-/** A city in prose, always with region and country: "Springfield (Missouri, United States)". A
- * name alone may be any of several cities, even when only one is shown. */
+/** A city in prose, as the API names it everywhere: "Tokyo", or "Springfield (Missouri, United
+ * States)" when the name alone does not say which city it is. */
 function cityName(reading: RankedReading): string {
-  return placeName(placeOf(reading));
+  return reading.display_name;
 }
 
 function maxBy<T>(items: T[], value: (item: T) => number): T {

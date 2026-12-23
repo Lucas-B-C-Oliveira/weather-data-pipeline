@@ -1,6 +1,7 @@
 """Domain models shared by every layer. They know nothing about any external API or database."""
 
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -12,7 +13,9 @@ class City:
     """A place weather is collected for. `id` is its identity: many places share a name."""
 
     # `geonames:<id>`, the GeoNames id Open-Meteo's geocoding gives. Cities stored before ids
-    # existed have `legacy:<name>` (migration 0004) until they are collected again.
+    # existed have `legacy:<name>` (migration 0004) until a run resolves a place of that name
+    # within 25 km and stores its weather (`collect/cities.py`). While the geocoder cannot be
+    # reached, it is collected under its legacy id: only the geocoder knows its GeoNames id.
     id: str
     name: str
     latitude: float
@@ -21,16 +24,27 @@ class City:
     country: str | None = None
     # The first-level division: a state, province or region, such as "Illinois".
     region: str | None = None
+    # Whether its name alone, unqualified, finds this city: a predefined city, or one a run
+    # resolved from its bare name ("Springfield" -> the geocoder's first match). Not one found only
+    # through a qualifier ("Paris, US" is Paris, Texas: "Paris" alone is Paris, France). A fact
+    # about how the city is named, not part of what it is, so it takes no part in equality.
+    resolves_by_name: bool = field(default=False, compare=False)
 
     @property
-    def label(self) -> str:
-        """`Springfield, Illinois, United States`: the name, plus what tells it from namesakes."""
-        parts = [self.name]
+    def place(self) -> str:
+        """`Illinois, United States`: what tells the city from its namesakes. The region is left
+        out when it only repeats the name ("Tokyo, Tokyo"); empty when nothing is known."""
+        parts = []
         if self.region and _plain(self.region) != _plain(self.name):
             parts.append(self.region)
         if self.country or self.country_code:
             parts.append(self.country or self.country_code or "")
         return ", ".join(parts)
+
+    @property
+    def label(self) -> str:
+        """`Springfield, Illinois, United States`: the name, plus what tells it from namesakes."""
+        return ", ".join(part for part in (self.name, self.place) if part)
 
 
 def _plain(text: str) -> str:
@@ -39,9 +53,56 @@ def _plain(text: str) -> str:
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
+class CityNames:
+    """How a city is named wherever it is shown: the API's JSON (`display_name`), the CSV, the
+    charts, the script's output and the web app. One rule, so a city reads the same everywhere.
+
+    Its name alone when that identifies it: the bare name finds this city (`resolves_by_name`)
+    and no other known city has the same name. Otherwise the name plus its region and country,
+    `Paris (Texas, United States)`; plus its id when even those are shared or unknown. "Known" is
+    what the caller knows: every stored city for the API, this run's cities for the script.
+    """
+
+    def __init__(self, known: Iterable[City]) -> None:
+        self._known = tuple(known)
+        self._ids_by_name: dict[str, set[str]] = {}
+        self._ids_by_place: dict[tuple[str, str], set[str]] = {}
+        # Whether a known city's name alone finds it: a copy kept elsewhere (an old run's record)
+        # may predate that.
+        self._found_by_name = {city.id for city in self._known if city.resolves_by_name}
+        for city in self._known:
+            self._ids_by_name.setdefault(_plain(city.name), set()).add(city.id)
+            self._ids_by_place.setdefault(_place_key(city), set()).add(city.id)
+
+    def including(self, cities: Iterable[City]) -> CityNames:
+        """The same rule, with these cities known too: places that are not stored, such as a
+        search's results, named among themselves."""
+        return CityNames([*self._known, *cities])
+
+    def __call__(self, city: City) -> str:
+        namesakes = self._ids_by_name.get(_plain(city.name), set()) - {city.id}
+        found_by_name = city.resolves_by_name or city.id in self._found_by_name
+        if found_by_name and not namesakes:
+            return city.name
+        same_place = self._ids_by_place.get(_place_key(city), set()) - {city.id}
+        if not city.place:
+            return f"{city.name} ({city.id})"
+        if same_place:
+            return f"{city.name} ({city.place}, {city.id})"
+        return f"{city.name} ({city.place})"
+
+
+def _place_key(city: City) -> tuple[str, str]:
+    return _plain(city.name), _plain(city.place)
+
+
 @dataclass(frozen=True, slots=True)
 class WeatherReading:
-    """One observation of one city, always in metric units and UTC."""
+    """The weather of one city at one time (`observed_at`), always in metric units and UTC.
+
+    Open-Meteo's current conditions are weather-model values, not a station's observation:
+    `observed_at` is the time they are valid for (see `collect/quality.py`).
+    """
 
     city: City
     observed_at: datetime

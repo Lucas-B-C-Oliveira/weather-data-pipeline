@@ -1,30 +1,37 @@
 """OAuth 2.0 (RFC 6749) for `HttpClient(auth=...)`: client credentials and refresh token grants.
 
-- The access token is cached in memory and renewed `expiry_skew_seconds` before it expires.
-- A 401 renews it and repeats the request once; a second 401 is the API's real answer.
+- The access token is kept in memory and reused until `expiry_skew_seconds` before it expires, or
+  until half its lifetime has passed if it lives less than twice that.
+- Only Bearer tokens (RFC 6750) are used: any other `token_type` is refused (RFC 6749 §7.1).
+- After a 401, `HttpClient` asks for a new token and repeats the request once, as one more attempt
+  that its limits count and its log shows; a second 401 is the API's real answer.
 - A refresh token the server rotates (a new one in the token response) replaces the old one.
+- Every token request gets a log line, failed or not; token requests go to the authorization
+  server, so the API's rate limit and call budget do not count them.
 - Secrets (client secret, access and refresh tokens) never reach logs, error messages or reprs.
 """
 
 import logging
+import math
 import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from http import HTTPStatus
 from typing import Any
+from urllib.parse import quote_plus
 
 import requests
 from requests import PreparedRequest, Response
 from requests.auth import AuthBase, HTTPBasicAuth
 
 from connector_sdk.errors import (
+    ConnectorError,
     InvalidResponseError,
     UpstreamRejectedError,
     UpstreamUnavailableError,
 )
-from connector_sdk.http import TRANSIENT_STATUS_CODES
+from connector_sdk.http import TRANSIENT_STATUS_CODES, location
 
 logger = logging.getLogger(__name__)
 
@@ -55,15 +62,20 @@ class _OAuth2(AuthBase, ABC):
         self._clock = clock
         self._session = requests.Session()
         self._token: str | None = None
-        # None: the server gave no lifetime, so the token lasts until a 401.
-        self._expires_at: float | None = None
+        # When to get a new token; None: the server gave no lifetime, so it lasts until a 401.
+        self._renew_at: float | None = None
         # One renewal at a time: threads sharing a client must not stampede the token endpoint.
         self._lock = threading.Lock()
 
     def __call__(self, request: PreparedRequest) -> PreparedRequest:
         request.headers["Authorization"] = f"Bearer {self._valid_token()}"
-        request.hooks["response"].append(self._retry_once_on_401)
         return request
+
+    def renew(self, rejected: PreparedRequest) -> None:
+        """`HttpClient` calls this after a 401: the next request gets a new token, unless another
+        thread already replaced the one `rejected` carried."""
+        used = (rejected.headers.get("Authorization") or "").removeprefix("Bearer ")
+        self._valid_token(rejected=used)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self._client!r})"
@@ -78,42 +90,46 @@ class _OAuth2(AuthBase, ABC):
     def _valid_token(self, rejected: str | None = None) -> str:
         with self._lock:
             if self._token is None or self._token == rejected or self._expiring():
-                self._token, self._expires_at = self._fetch_token()
+                self._token, self._renew_at = self._fetch_token()
             return self._token
 
     def _expiring(self) -> bool:
-        return (
-            self._expires_at is not None
-            and self._clock() >= self._expires_at - self._expiry_skew_seconds
-        )
-
-    def _retry_once_on_401(self, response: Response, **send_options: Any) -> Response:
-        if response.status_code != HTTPStatus.UNAUTHORIZED:
-            return response
-        used = (response.request.headers.get("Authorization") or "").removeprefix("Bearer ")
-        retry = response.request.copy()
-        retry.headers["Authorization"] = f"Bearer {self._valid_token(rejected=used)}"
-        # The copy shares the hooks dict; a new one without this hook is what makes it "once".
-        retry.hooks = {
-            event: [hook for hook in hooks if hook != self._retry_once_on_401]
-            for event, hooks in response.request.hooks.items()
-        }
-        logger.info("Access token rejected (401); retrying once with a new one")
-        response.close()
-        retried: Response = response.connection.send(retry, **send_options)
-        retried.history.append(response)
-        retried.request = retry
-        return retried
+        return self._renew_at is not None and self._clock() >= self._renew_at
 
     def _fetch_token(self) -> tuple[str, float | None]:
+        """A new access token and when to renew it, or a `ConnectorError`. Logged either way."""
+        started = time.perf_counter()
+        try:
+            token, lifetime, requested_at = self._request_token()
+        except ConnectorError as error:
+            logger.warning(
+                "POST %s → %s in %d ms (OAuth token request)",
+                location(self._client.token_url), error, _ms_since(started),
+            )  # fmt: skip
+            raise
+        logger.info(
+            "POST %s → access token in %d ms, expires in %s (OAuth token request)",
+            location(self._client.token_url), _ms_since(started),
+            "an unknown time" if lifetime is None else f"{lifetime:g} s",
+        )  # fmt: skip
+        if lifetime is None:
+            return token, None
+        # Renew `expiry_skew_seconds` early, but a short-lived token is still used for half its life
+        # rather than fetched anew for every request.
+        return token, requested_at + max(lifetime - self._expiry_skew_seconds, lifetime / 2)
+
+    def _request_token(self) -> tuple[str, float | None, float]:
         client = self._client
         form = self._grant()
         auth = None
         if client.credentials_in_body:
             form |= {"client_id": client.client_id, "client_secret": client.client_secret}
         else:
-            auth = HTTPBasicAuth(client.client_id, client.client_secret)
+            # RFC 6749 §2.3.1: both are form-urlencoded before going into HTTP Basic, so a ':' or
+            # a non-ASCII character in them reaches the server intact.
+            auth = HTTPBasicAuth(quote_plus(client.client_id), quote_plus(client.client_secret))
 
+        where = f"Token endpoint {location(client.token_url)}"
         requested_at = self._clock()
         try:
             response = self._session.post(
@@ -126,33 +142,39 @@ class _OAuth2(AuthBase, ABC):
         except requests.RequestException as error:
             # The exception's text is left out: only its kind, never anything from the request.
             raise UpstreamUnavailableError(
-                f"Could not reach the token endpoint {client.token_url}: {type(error).__name__}"
+                f"Could not reach the token endpoint {location(client.token_url)}: "
+                f"{type(error).__name__}"
             ) from None
 
-        where = f"Token endpoint {client.token_url}"
-        if response.status_code in TRANSIENT_STATUS_CODES:
-            raise UpstreamUnavailableError(f"{where} answered {response.status_code}")
+        status = response.status_code
+        if status >= 500 or status in TRANSIENT_STATUS_CODES:  # noqa: PLR2004
+            raise UpstreamUnavailableError(f"{where} answered {status}", status=status)
         if not response.ok:
             # Only the RFC's error code: the body or its description could echo a credential.
             raise UpstreamRejectedError(
-                f"{where} answered {response.status_code}: {_error_code(response)}"
+                f"{where} answered {status}: {_error_code(response)}", status=status
             )
         try:
             body = response.json()
         except requests.JSONDecodeError:
-            raise InvalidResponseError(f"{where} did not answer with JSON") from None
-        token = body.get("access_token") if isinstance(body, dict) else None
+            raise InvalidResponseError(f"{where} did not answer with JSON", status=status) from None
+        if not isinstance(body, dict):
+            raise InvalidResponseError(f"{where} answered without an access_token", status=status)
+        token = body.get("access_token")
         if not isinstance(token, str) or not token:
-            raise InvalidResponseError(f"{where} answered without an access_token")
-        expires_at = _expires_at(body.get("expires_in"), requested_at, where)
+            raise InvalidResponseError(f"{where} answered without an access_token", status=status)
+        # RFC 6749 §7.1: "The client MUST NOT use an access token if it does not understand the
+        # token type"; §5.1: the value is case insensitive. This client sends Bearer (RFC 6750).
+        token_type = body.get("token_type")
+        if not isinstance(token_type, str) or token_type.lower() != "bearer":
+            raise InvalidResponseError(
+                f"{where} answered a token of type {_token_type(token_type)}, not Bearer",
+                status=status,
+            )
+        lifetime = _lifetime(body.get("expires_in"), where)
 
         self._accept(body)
-        logger.info(
-            "Fetched an OAuth access token from %s (expires in %s s)",
-            client.token_url,
-            body.get("expires_in", "?"),
-        )
-        return token, expires_at
+        return token, lifetime, requested_at
 
 
 class ClientCredentialsAuth(_OAuth2):
@@ -201,7 +223,7 @@ class RefreshTokenAuth(_OAuth2):
         rotated = body.get("refresh_token")
         if isinstance(rotated, str) and rotated and rotated != self._refresh_token:
             self._refresh_token = rotated
-            logger.info("Refresh token rotated by %s", self._client.token_url)
+            logger.info("Refresh token rotated by %s", location(self._client.token_url))
             if self._on_refresh_token:
                 self._on_refresh_token(rotated)
 
@@ -215,11 +237,28 @@ def _error_code(response: Response) -> str:
     return code if isinstance(code, str) and code.isidentifier() else "no error code"
 
 
-def _expires_at(expires_in: Any, requested_at: float, where: str) -> float | None:
+def _lifetime(expires_in: Any, where: str) -> float | None:
+    """`expires_in` in seconds (RFC 6749 §5.1); None when the server gives none."""
     if expires_in is None:
         return None
+    if isinstance(expires_in, bool):
+        raise InvalidResponseError(f"{where} answered an invalid expires_in")
     try:
         # Some servers send the lifetime as a string ("3600").
-        return requested_at + float(expires_in)
+        lifetime = float(expires_in)
     except TypeError, ValueError:
         raise InvalidResponseError(f"{where} answered an invalid expires_in") from None
+    if not math.isfinite(lifetime) or lifetime < 0:
+        raise InvalidResponseError(f"{where} answered an invalid expires_in")
+    return lifetime
+
+
+def _token_type(value: Any) -> str:
+    """The type the server named, only if it reads as a short word: it is echoed in a message."""
+    if isinstance(value, str) and value.isidentifier() and len(value) <= 20:  # noqa: PLR2004
+        return repr(value)
+    return "none" if value is None else "an unreadable one"
+
+
+def _ms_since(started: float) -> int:
+    return round((time.perf_counter() - started) * 1000)

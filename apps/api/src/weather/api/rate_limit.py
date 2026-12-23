@@ -1,9 +1,17 @@
 """Server-side rate limits on what spends Open-Meteo's quota: collections and place searches.
 
-Every `POST /v1/collection-runs` and every `GET /v1/locations` calls Open-Meteo, whose free tier
-allows 600 calls a minute, 5,000 an hour and 10,000 a day; and current weather refreshes only
-every 15 minutes, so a burst of collections brings nothing new. Every other read only touches our
-database and is not limited.
+A collection geocodes each name that is not predefined (one to three searches) and fetches the
+forecast of every city found in one request; a place search is one geocoding search. Open-Meteo's
+free tier allows 600 calls a minute, 5,000 an hour and 10,000 a day (open-meteo.com/en/terms), and
+weighs a request: one for several cities counts as several calls ("the number of locations is now
+a factor", openmeteo.substack.com/p/weather-data-for-multiple-locations). The connector keeps its
+own count of that quota; these limits keep the callers of this API from spending it all. Current
+conditions are model values for 15-minute intervals, so a burst of collections brings nothing new
+anyway.
+
+Only a request that will call Open-Meteo takes a slot: one refused as invalid (`422`), one that
+cannot be stored (the database is down, `503`) and a `HEAD` take none. Reads of our own database
+are not limited.
 
 The limit is global, not per client: behind Docker or a proxy every caller can share one IP, so
 a per-IP limit would be meaningless. Per-client limits belong to the gateway in production. The
@@ -15,8 +23,9 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 
 from weather.errors import RateLimitedError
 
@@ -44,25 +53,38 @@ class SlidingWindowLimiter:
         """Count one call, or raise `RateLimitedError` with how long to wait."""
         with self._lock:
             now = self._clock()
-            while self._calls and self._calls[0] <= now - self.window_seconds:
-                self._calls.popleft()
-            if len(self._calls) >= self.limit:
-                wait = self._calls[0] + self.window_seconds - now
-                raise RateLimitedError(
-                    f"At most {self.limit} {self.what} per minute, to spare Open-Meteo's quota. "
-                    f"Try again in {math.ceil(wait)} s.",
-                    retry_after_seconds=max(1, math.ceil(wait)),
-                )
+            self._refuse_if_full(now)
             self._calls.append(now)
 
+    def check(self) -> None:
+        """Raise `RateLimitedError` if a call now would be refused, without counting one."""
+        with self._lock:
+            self._refuse_if_full(self._clock())
 
-def limit_collection_runs(request: Request) -> None:
-    """Route dependency of `POST /v1/collection-runs`."""
+    def _refuse_if_full(self, now: float) -> None:
+        while self._calls and self._calls[0] <= now - self.window_seconds:
+            self._calls.popleft()
+        if len(self._calls) >= self.limit:
+            wait = self._calls[0] + self.window_seconds - now
+            raise RateLimitedError(
+                f"At most {self.limit} {self.what} per minute, to spare Open-Meteo's quota. "
+                f"Try again in {math.ceil(wait)} s.",
+                retry_after_seconds=max(1, math.ceil(wait)),
+            )
+
+
+def collection_run_limiter(request: Request) -> SlidingWindowLimiter:
+    """The limiter of `POST /v1/collection-runs`. The route takes a slot itself, once the request
+    is known valid and storable: a dependency would take it before the body is validated."""
     limiter: SlidingWindowLimiter = request.app.state.collection_run_limiter
-    limiter.acquire()
+    return limiter
 
 
-def limit_location_searches(request: Request) -> None:
-    """Route dependency of `GET /v1/locations`."""
+def location_search_limiter(request: Request) -> SlidingWindowLimiter:
+    """The limiter of `GET /v1/locations`, taken by the route once the query is known valid."""
     limiter: SlidingWindowLimiter = request.app.state.location_search_limiter
-    limiter.acquire()
+    return limiter
+
+
+CollectionRunLimiter = Annotated[SlidingWindowLimiter, Depends(collection_run_limiter)]
+LocationSearchLimiter = Annotated[SlidingWindowLimiter, Depends(location_search_limiter)]

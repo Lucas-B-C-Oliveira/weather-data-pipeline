@@ -23,8 +23,9 @@ def upgrade() -> None:
             finished_at        timestamptz NOT NULL CHECK (finished_at >= started_at)
         )
     """)
-    # One row per city and observation time. Open-Meteo refreshes "current" every 15 minutes, so
-    # collecting twice in the same window updates the row instead of duplicating it.
+    # One row per city and time. Open-Meteo stamps "current" values with the start of their
+    # 15-minute interval, so collecting twice in the same interval updates the row instead of
+    # duplicating it.
     op.execute("""
         CREATE TABLE weather_readings (
             city             text             NOT NULL,

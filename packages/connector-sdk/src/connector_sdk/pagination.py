@@ -1,8 +1,11 @@
 """Pagination: walk a listing page by page, requesting a page only when iteration reaches it.
 
-`for item in paginator` yields items. `paginator.pages()` yields whole pages, each with `next`: the
-cursor, offset, page number or URL of the page after it. A connector checkpoints `next` once the
-page's items are handed off, and passes it back as `start` to resume there (see `state.py`).
+`for item in paginator` yields items. `paginator.pages()` yields whole pages, each with `next`, the
+cursor, offset, page number or URL of the page after it (None on the last page), and `checkpoint`,
+where a later run should start once this page's items are handed off. A connector saves
+`checkpoint` (see `state.py`) and passes it back as `start`. On the last page `checkpoint` is not
+None: it is the position after the last item (offsets), or the last page itself (cursors, page
+numbers, `Link` URLs), so the next run asks only for what came after, re-reading at most that page.
 Iterating again starts over from `start`.
 """
 
@@ -15,7 +18,7 @@ from urllib.parse import urljoin
 from requests.utils import parse_header_links
 
 from connector_sdk.errors import InvalidResponseError
-from connector_sdk.http import HttpClient, JsonResponse
+from connector_sdk.http import HttpClient, JsonResponse, location
 
 # Where a value lives in a JSON body: a top-level key, or a function of the whole body.
 type Locator = str | Callable[[Any], Any]
@@ -28,6 +31,10 @@ class Page:
     items: list[Any]
     # What fetches the page after this one; None on the last page.
     next: str | int | None
+    # Where to resume once these items are handed off: `next`, or, on the last page, a position
+    # that asks only for what comes after (see the module's docstring). None only when the first
+    # page, fetched from no `start`, is also the last.
+    checkpoint: str | int | None
 
 
 class Paginator(ABC):
@@ -63,8 +70,11 @@ class CursorPaginator(Paginator):
             next_cursor = _cursor(body, self.next_cursor, self.url)
             # A cursor that points back at its own page would loop forever.
             if next_cursor is not None and next_cursor == cursor:
-                raise InvalidResponseError(f"{self.url} returned the same cursor twice")
-            yield Page(_items(body, self.items, self.url), next_cursor)
+                raise InvalidResponseError(f"{location(self.url)} returned the same cursor twice")
+            # The last page has no cursor after it: the one that fetched it is where new items
+            # would appear next.
+            checkpoint = cursor if next_cursor is None else next_cursor
+            yield Page(_items(body, self.items, self.url), next_cursor, checkpoint)
             if next_cursor is None:
                 return
             cursor = next_cursor
@@ -99,7 +109,7 @@ class OffsetPaginator(Paginator):
             last = len(page_items) < self.limit or (
                 self.total is not None and offset >= _count(body, self.total, self.url)
             )
-            yield Page(page_items, None if last else offset)
+            yield Page(page_items, None if last else offset, offset)
             if last:
                 return
 
@@ -132,7 +142,8 @@ class PageNumberPaginator(Paginator):
             last = len(page_items) < self.page_size or (
                 self.total_pages is not None and page >= _count(body, self.total_pages, self.url)
             )
-            yield Page(page_items, None if last else page + 1)
+            # The last page may still fill up: it is where the next run starts.
+            yield Page(page_items, None if last else page + 1, page if last else page + 1)
             if last:
                 return
             page += 1
@@ -154,7 +165,8 @@ class LinkHeaderPaginator(Paginator):
         while True:
             response = self.client.get_json_response(url, params)
             next_url = _next_link(response)
-            yield Page(_items(response.body, self.items, url), next_url)
+            # `response.url` is this page's own URL, query included.
+            yield Page(_items(response.body, self.items, url), next_url, next_url or response.url)
             if next_url is None:
                 return
             url, params = next_url, None
@@ -173,14 +185,14 @@ def _describe(locator: Locator) -> str:
 def _items(body: Any, locator: Locator, url: str) -> list[Any]:
     found = _locate(body, locator)
     if not isinstance(found, list):
-        raise InvalidResponseError(f"{url} has no list of items at {_describe(locator)}")
+        raise InvalidResponseError(f"{location(url)} has no list of items at {_describe(locator)}")
     return found
 
 
 def _count(body: Any, locator: Locator, url: str) -> int:
     found = _locate(body, locator)
     if not isinstance(found, int) or isinstance(found, bool):
-        raise InvalidResponseError(f"{url} has no whole number at {_describe(locator)}")
+        raise InvalidResponseError(f"{location(url)} has no whole number at {_describe(locator)}")
     return found
 
 
@@ -189,7 +201,7 @@ def _cursor(body: Any, locator: Locator, url: str) -> str | int | None:
     if found is None or found == "":
         return None
     if not isinstance(found, str | int) or isinstance(found, bool):
-        raise InvalidResponseError(f"{url} has no usable cursor at {_describe(locator)}")
+        raise InvalidResponseError(f"{location(url)} has no usable cursor at {_describe(locator)}")
     return found
 
 

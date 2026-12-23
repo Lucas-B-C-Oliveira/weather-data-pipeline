@@ -2,7 +2,7 @@ import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import { connection } from "next/server";
 import { TimeAgo } from "@/components/time-ago";
 import type { CollectionRun } from "@/lib/api/client";
-import { failureOf, fullName, qualifier } from "@/lib/cities";
+import { failureOf, fullName } from "@/lib/cities";
 import { formatDuration, formatUtcTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getRecentCollectionRuns } from "@/lib/weather";
@@ -80,10 +80,9 @@ function RunItem({ run }: { run: CollectionRun }) {
             {run.resolutions.map((resolution) => (
               <CityOutcome
                 key={`${resolution.query}|${resolution.city.id}`}
-                name={resolution.city.name}
-                place={qualifier(resolution.city)}
+                name={resolution.city.display_name}
                 reason={failureOf(run, resolution)}
-                alternatives={resolution.alternatives.map(qualifier)}
+                alternatives={resolution.alternatives.map((place) => place.display_name)}
               />
             ))}
             {namesOnly
@@ -112,12 +111,10 @@ function RunItem({ run }: { run: CollectionRun }) {
  * its weather came back. */
 function CityOutcome({
   name,
-  place,
   reason,
   alternatives = [],
 }: {
   name: string;
-  place?: string;
   reason?: string;
   alternatives?: string[];
 }) {
@@ -131,7 +128,6 @@ function CityOutcome({
       <span>
         <span className="sr-only">{reason ? "Failed: " : "Collected: "}</span>
         {name}
-        {place && <span className="text-muted-foreground">, {place}</span>}
         {alternatives.length > 0 && (
           <span className="block text-xs text-muted-foreground">
             Others with this name: {alternatives.join("; ")}
