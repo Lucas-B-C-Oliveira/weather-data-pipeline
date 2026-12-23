@@ -25,6 +25,11 @@ class Settings(BaseSettings):
         description="Collections (`POST /v1/collection-runs`) allowed per minute, across every "
         "caller.",
     )
+    location_searches_per_minute: PositiveInt = Field(
+        default=30,
+        description="Place searches (`GET /v1/locations`) allowed per minute, across every caller: "
+        "each one is an Open-Meteo call.",
+    )
     cors_origins: list[str] = Field(
         default=["*"],
         description="Browser origins allowed to call the API. Open by default: it has no auth.",

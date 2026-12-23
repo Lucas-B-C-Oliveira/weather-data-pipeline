@@ -57,6 +57,22 @@ def test_a_failed_save_keeps_the_previous_state_and_leaves_no_temporary_file(tmp
     assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
 
 
+def test_a_save_syncs_the_file_and_then_its_directory(tmp_path, monkeypatch):
+    synced: list[str] = []
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        synced.append("dir" if os.path.isdir(f"/dev/fd/{fd}") else "file")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+
+    JsonFileStateStore(tmp_path / "state.json").set("tickets", "c2")
+
+    # The file's bytes first, then the rename that puts it in place.
+    assert synced == ["file", "dir"]
+
+
 @pytest.mark.parametrize("content", ["{not json", "[1, 2]"])
 def test_a_corrupt_state_file_is_refused(tmp_path, content):
     path = tmp_path / "state.json"

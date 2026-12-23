@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import UTC
 
 import pandas as pd
 
@@ -57,5 +58,5 @@ def _exercise_table(rows: Sequence[ReportRow]) -> pd.DataFrame:
     table = pd.DataFrame([asdict(row) for row in rows], columns=list(CSV_HEADERS))
     # Namesakes get their region and country, so two Springfields never read as one.
     table["city"] = display_names(rows)
-    table["observed_at"] = [f"{row.observed_at:%Y-%m-%dT%H:%M:%SZ}" for row in rows]
+    table["observed_at"] = [f"{row.observed_at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}" for row in rows]
     return table.rename(columns=CSV_HEADERS)

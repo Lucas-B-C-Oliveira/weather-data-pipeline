@@ -2,8 +2,9 @@ import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
 
 /**
- * Every environment variable the web app reads, validated when `next.config.ts` loads, so a bad
- * value fails the build or start-up, not the first request. `server` values never reach the
+ * Every environment variable the web app reads, validated when the app builds (`next.config.ts`)
+ * and when its server starts (`instrumentation.ts`), so a bad value fails the build or start-up,
+ * not the first request. `server` values never reach the
  * browser: reading one from a Client Component throws.
  */
 export const env = createEnv({

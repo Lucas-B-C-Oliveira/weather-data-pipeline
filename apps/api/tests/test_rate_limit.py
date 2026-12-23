@@ -1,10 +1,10 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import TOKYO, reading
+from tests.conftest import LISBON, TOKYO, reading
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
 from weather.api.app import create_app
-from weather.api.dependencies import get_collector, get_repository
+from weather.api.dependencies import get_collector, get_geocoder, get_repository
 from weather.api.rate_limit import SlidingWindowLimiter
 from weather.collect.collector import WeatherCollector
 from weather.config import Settings
@@ -74,5 +74,20 @@ def test_collections_past_the_limit_get_429_with_retry_after():
     assert response.headers["content-type"] == "application/problem+json"
     assert 1 <= int(response.headers["retry-after"]) <= 60
     assert "Try again in" in response.json()["detail"]
-    # Reads are never limited.
+    # Reads of our own data are never limited.
     assert client.get("/v1/collection-runs").status_code == 200
+
+
+def test_place_searches_past_the_limit_get_429_with_retry_after():
+    # Each search is an Open-Meteo call: unlimited, it could spend the whole day's quota.
+    app = create_app(Settings(location_searches_per_minute=2))
+    app.dependency_overrides[get_geocoder] = lambda: FakeGeocoder(LISBON)
+    client = TestClient(app)
+
+    for _ in range(2):
+        assert client.get("/v1/locations", params={"name": "Lisbon"}).status_code == 200
+    response = client.get("/v1/locations", params={"name": "Lisbon"})
+
+    assert response.status_code == 429
+    assert "place searches per minute" in response.json()["detail"]
+    assert int(response.headers["retry-after"]) >= 1

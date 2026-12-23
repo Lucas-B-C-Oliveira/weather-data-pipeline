@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
-// Validates every environment variable when the app builds or starts (see src/env.ts).
+// Validates every environment variable when the app builds; src/instrumentation.ts does it again
+// when the server starts (see src/env.ts).
 import "./src/env";
 
 const isDev = process.env.NODE_ENV !== "production";

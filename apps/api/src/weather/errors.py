@@ -12,6 +12,10 @@ class ConfigurationError(WeatherError):
     """A required setting is missing or invalid."""
 
 
+class DatabaseUnavailableError(WeatherError):
+    """The database cannot be reached, whatever database it is."""
+
+
 class CollectionRunNotFoundError(WeatherError):
     """No collection run has the requested id."""
 

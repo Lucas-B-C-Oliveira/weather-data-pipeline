@@ -26,14 +26,16 @@ export function freshness(observedAt: string, now: number): Freshness {
   return "stale";
 }
 
-/** Readings from the last 3 hours, which can be compared, and the older ones, which cannot. The
- * API's verdict (`freshness.status`) decides, so the page and the API never disagree. */
-export function splitByAge<R extends { freshness: { status: Freshness } }>(
+/** Readings from the last 3 hours, which can be compared, and the older ones, which cannot.
+ * Judged at `now`, when the page renders: the API's own verdict may come from a cached answer. */
+export function splitByAge<R extends { observed_at: string }>(
   readings: R[],
+  now: number,
 ): { recent: R[]; older: R[] } {
+  const stale = (r: R) => freshness(r.observed_at, now) === "stale";
   return {
-    recent: readings.filter((r) => r.freshness.status !== "stale"),
-    older: readings.filter((r) => r.freshness.status === "stale"),
+    recent: readings.filter((r) => !stale(r)),
+    older: readings.filter(stale),
   };
 }
 

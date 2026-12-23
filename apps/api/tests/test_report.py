@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from tests.conftest import SPRINGFIELD_IL, SPRINGFIELD_MO, TOKYO, reading
@@ -138,3 +140,10 @@ def test_names_namesakes_with_their_region_and_country():
         "Springfield (Illinois, US)",
         "Tokyo",
     ]
+
+
+def test_the_csv_writes_observation_times_in_utc():
+    sao_paulo = timezone(timedelta(hours=-3))
+    observed = reading(TOKYO, 15, 60, 3, observed_at=datetime(2026, 12, 22, 9, 0, tzinfo=sao_paulo))
+
+    assert to_csv(build_report([observed])).splitlines()[1].endswith(",2026-12-22T12:00:00Z")

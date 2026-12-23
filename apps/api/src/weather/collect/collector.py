@@ -32,33 +32,36 @@ class WeatherCollector:
         Never raises for a bad city or an unavailable API: every problem becomes a failure, so the
         caller always gets a complete account of what happened.
         """
+        directory = CityDirectory([*DEFAULT_CITIES, *self._known_cities()])
         if city_names:
-            resolutions, failures = self._resolve(city_names)
+            resolutions, failures = self._resolve(city_names, directory)
         else:
             resolutions, failures = [CityResolution(c.name, c) for c in DEFAULT_CITIES], []
         # One place requested twice ("Tokyo", "tokyo") is collected once.
         cities: dict[str, City] = {}
         for resolution in resolutions:
             cities.setdefault(resolution.city.id, resolution.city)
-        return self._fetch(list(cities.values()), failures, resolutions)
-
-    def _fetch(
-        self, cities: list[City], failures: list[CityFailure], resolutions: list[CityResolution]
-    ) -> Collection:
         if not cities:
             return Collection(failures=failures, resolutions=resolutions)
 
         try:
-            collection = self._provider.fetch_current(cities)
+            fetched = self._provider.fetch_current(list(cities.values()))
         except ConnectorError as error:
             return Collection(
-                failures=[*failures, *(CityFailure(c.label, str(error)) for c in cities)],
+                failures=[*failures, *(CityFailure(c.label, str(error)) for c in cities.values())],
                 resolutions=resolutions,
             )
-        return Collection(collection.readings, [*failures, *collection.failures], resolutions)
+        collected = {reading.city.id for reading in fetched.readings}
+        return Collection(
+            fetched.readings,
+            [*failures, *fetched.failures],
+            resolutions,
+            {new: old for new, old in directory.supersedes.items() if new in collected},
+        )
 
-    def _resolve(self, names: Sequence[str]) -> tuple[list[CityResolution], list[CityFailure]]:
-        directory = CityDirectory([*DEFAULT_CITIES, *self._known_cities()])
+    def _resolve(
+        self, names: Sequence[str], directory: CityDirectory
+    ) -> tuple[list[CityResolution], list[CityFailure]]:
         geocoding = _Geocoding(self._geocoder)
         resolutions: list[CityResolution] = []
         failures: list[CityFailure] = []

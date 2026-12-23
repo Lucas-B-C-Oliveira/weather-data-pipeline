@@ -65,6 +65,7 @@ async function CityHistory({ params }: Pick<Props, "params">) {
   const mph = units.windSpeed === "mph";
   const temperature = temperatureParts(latest, units.temperature);
   const wind = windParts(latest, units.windSpeed);
+  // The day up to its latest reading, not up to now: a city collected days ago still shows its day.
   const since = Date.parse(latest.observed_at) - DAY;
   const readings = history.filter((r) => Date.parse(r.observed_at) >= since);
   const series = (value: (r: Reading) => number): HistoryPoint[] =>
@@ -115,7 +116,7 @@ async function CityHistory({ params }: Pick<Props, "params">) {
       <section aria-labelledby="history-title" className="space-y-5">
         <div className="space-y-1">
           <h2 id="history-title" className="font-display text-2xl font-semibold tracking-tight">
-            Last 24 hours
+            24 hours to the latest reading
           </h2>
           <p className="text-sm text-muted-foreground">
             {readings.length === 1

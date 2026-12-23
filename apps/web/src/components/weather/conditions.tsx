@@ -25,7 +25,7 @@ export async function Conditions() {
     getUnits(),
   ]);
   if (all.length === 0) return <NoConditions />;
-  const { recent, older } = splitByAge(all);
+  const { recent, older } = splitByAge(all, Date.now());
   if (recent.length === 0) return <NoRecentConditions readings={all} />;
 
   const name = cityName;

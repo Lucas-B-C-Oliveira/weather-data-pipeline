@@ -1,10 +1,12 @@
 """In-memory stand-ins for the ports, so tests never touch the network or a database."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from uuid import UUID
 
 from connector_sdk import UpstreamUnavailableError
 
+from weather.errors import DatabaseUnavailableError
 from weather.models import City, CityFailure, Collection, CollectionRun, Page, WeatherReading
 
 
@@ -14,8 +16,19 @@ class InMemoryRepository:
         self.readings: dict[tuple[str, object], WeatherReading] = {}
         self.healthy = True
 
-    def save_run(self, run: CollectionRun, readings: Sequence[WeatherReading]) -> None:
+    def save_run(
+        self,
+        run: CollectionRun,
+        readings: Sequence[WeatherReading],
+        supersedes: Mapping[str, str] | None = None,
+    ) -> None:
         self.runs[run.id] = run
+        for new, old in (supersedes or {}).items():
+            for key, reading in list(self.readings.items()):
+                if reading.city.id == old:
+                    del self.readings[key]
+                    moved = replace(reading, city=replace(reading.city, id=new))
+                    self.readings[(new, reading.observed_at)] = moved
         for reading in readings:
             self.readings[(reading.city.id, reading.observed_at)] = reading
 
@@ -54,9 +67,7 @@ class InMemoryRepository:
 
     def ping(self) -> None:
         if not self.healthy:
-            from psycopg import OperationalError  # noqa: PLC0415
-
-            raise OperationalError("connection refused")
+            raise DatabaseUnavailableError("connection refused")
 
 
 def _matches(city: City, names: Sequence[str], ids: Sequence[str]) -> bool:

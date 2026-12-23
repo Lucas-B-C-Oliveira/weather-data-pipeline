@@ -9,11 +9,11 @@ How the Weather Data Pipeline is built, and why. Start with the [README](../READ
 | **Extract, transform and load as separate steps (ETL)** | Each step changes for its own reason: a new source touches only `collect/`, a new metric only `process/`, a new format only `export/`. Each is tested alone |
 | **Store what was collected, transform on read** | A new ranking, unit or format works on every past reading, with no need to collect again |
 | **SDK → connector → adapter** | HTTP problems are solved once, in the SDK, for every API. A connector knows one API and fits any project. Only the adapter knows ours. A new source is one connector plus one adapter |
-| **Every library behind a port** | Swapping matplotlib, pandas, requests or PostgreSQL touches one place; tests use fakes, with no network |
-| **A city is its GeoNames id, never its name** | Names repeat (ten Cambridges, a dozen Springfields). `cities` is keyed by `geonames:<id>`, readings point to it, and each run keeps which place every name became and the other places it could have meant. Without a qualifier the geocoder's best match wins, visibly, rather than failing: the exercise asks for any city by name, and the run says how to pick another ("Springfield, Illinois") |
-| **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned and reversible |
+| **Every library behind a boundary** | matplotlib, requests and PostgreSQL sit behind ports (pandas behind two files); swapping one touches its adapter, or those two files; tests use fakes, with no network |
+| **A city is its GeoNames id, never its name** | Names repeat (ten Cambridges, a dozen Springfields). `cities` is keyed by `geonames:<id>` (a city stored before ids existed keeps `legacy:<name>` until it is collected again), readings point to it, and each run keeps which place every name became and the other places it could have meant. Without a qualifier the geocoder's best match wins, visibly, rather than failing: the exercise asks for any city by name, and the run says how to pick another ("Springfield, Illinois") |
+| **PostgreSQL with plain SQL, Alembic migrations** | Every query is visible and tunable, with no ORM in between. Schema changes are versioned, and each one has a downgrade; two lose data on the way down, which the old schema cannot hold (0002 drops suspect readings, 0004 keeps one of namesakes) |
 | **One OpenAPI contract, typed client generated from it** | The web app's types are generated from the API's OpenAPI document, and CI fails if either is out of date: a breaking API change breaks the build, never production |
-| **Docker for everything, every version pinned** | The same result on every machine and in CI; updates arrive on purpose, through Dependabot |
+| **Docker for the services, every version pinned** | PostgreSQL, the API and the web app run in the same images on every machine; CI runs the same pinned tools (uv, pnpm) directly. Updates arrive on purpose: Dependabot for packages, images and Actions, by hand for the runtimes |
 
 ## What is checked in every response
 
@@ -36,7 +36,7 @@ flowchart LR
 | Case | Example | What happens |
 |---|---|---|
 | **OK** | Plausible values, current, for the right place | Stored and served with `quality.status: "ok"` |
-| **Suspect** | Humidity 140 %, temperature beyond Earth's records, a reading 5 hours old or in the future, data for a point 300 km away | **Kept**, stored and served with `quality: {"status": "suspect", "issues": [...]}`. The web app marks the row and shows why |
+| **Suspect** | Humidity 140 %, temperature outside -90 to 60 °C (Earth's records, -89.2 and 56.7 °C, with a margin), a reading 5 hours old or in the future, data for a point 300 km away | **Kept**, stored and served with `quality: {"status": "suspect", "issues": [...]}`. The web app marks the row and shows why |
 | **Unusable** | A missing field, a value that is not a number, an unknown unit, fewer answers than cities | Not stored: it has no value to show. Reported in the run's `failures`, with the reason |
 
 Known unit changes are converted instead of rejected: °F to °C, km/h, mph and knots to m/s.
@@ -49,7 +49,7 @@ Known unit changes are converted instead of rejected: °F to °C, km/h, mph and 
 | **Freshness** | Every reading's age: fresh up to 30 minutes (two Open-Meteo refreshes), ageing, then stale after 3 hours. The API judges it on every request; the badge starts from that and keeps ageing in the browser, and says "stale" in words |
 | **Mixed ages, never "right now"** | The summary compares only readings from the last 3 hours, says when they were observed, and counts the older ones it leaves out. The ranking keeps every city, each with its age, and "Last 3 hours" ranks only recent ones (`max_age_minutes`). Why: hiding old cities would lose data the reader collected, while ranking them unmarked would pass old weather as current; showing ages and offering the filter does neither |
 | **Collections, as audit records** | Each city a collection asked for, what came back and why anything failed |
-| **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`); one made elsewhere shows within a minute |
+| **Fast, without hammering the API** | Reads are cached by Next.js (`"use cache"`). A collection from the app expires them at once (`updateTag`). One made elsewhere is not announced: once a cached answer is a minute old, the next visit still sees it and refreshes it in the background, and the following one sees the new readings; an answer 10 minutes old is never shown |
 | **Any screen, dark or light** | On a phone the ranked metric keeps its column and the others move under the city. The API draws the chart for either theme |
 
 ## SDK, connectors and adapters
@@ -80,7 +80,7 @@ What the SDK offers, and what Open-Meteo uses of it:
 |---|---|---|
 | HTTP client: timeout, retries with backoff and `Retry-After`, client-side rate limit and quota budget, one log line per attempt, typed errors | ✅ Uses it, with the free tier's quotas | ✅ |
 | Pagination: cursor, offset, page number, `Link` header (RFC 8288). A page is requested only when iteration reaches it | One request answers every city: no pages | ✅ |
-| Incremental sync: one checkpoint per stream (highest `updated_at` or next cursor), saved atomically, advanced only after a page is handed off. A failed run resumes from the last committed page, repeating at most one page and never skipping one | "Current" weather has no history to sync | ✅ |
+| Incremental sync: one checkpoint per stream (highest `updated_at` or next cursor), saved atomically, advanced only after a page is handed off. A failed run resumes from the last committed page, repeating at most one page and never skipping one, when it resumes from a cursor, a `Link` URL or an `updated_at` (an offset or page number may skip or repeat items if the list changed) | "Current" weather has no history to sync | ✅ |
 | OAuth 2.0: client credentials and refresh token. Token cached, renewed before it expires and once after a 401, rotated refresh tokens kept, secrets never logged | No authentication | ✅ |
 
 The last three are proven by tests against fake APIs (`packages/connector-sdk/tests`).
@@ -92,7 +92,7 @@ The last three are proven by tests against fake APIs (`packages/connector-sdk/te
 | matplotlib | `ChartRenderer` port in `packages/charts`; `MatplotlibRenderer` is the adapter | Writing another adapter |
 | pandas | Used only inside `process/report.py` (and `export/csv.py`, which writes the DataFrame as the exercise asks); everything else gets typed `ReportRow`s | Rewriting those two files |
 | requests | Used only inside `packages/connector-sdk` | Rewriting the SDK's `HttpClient` |
-| PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter | Writing another repository |
+| PostgreSQL (psycopg) | `WeatherRepository` port; `PostgresWeatherRepository` is the adapter, and its errors become `DatabaseUnavailableError` | Writing another repository and its migrations |
 
 ## File names
 
@@ -108,6 +108,6 @@ weather-chart_2026-12-22_15-30-45_humidity-ranked-asc_k3f9x2.png
 | function | `weather-chart` | What produced the file |
 | date, time | `2026-12-22_15-30-45` | When, in UTC; `-` instead of `:`, which Windows forbids |
 | action | `humidity-ranked-asc` | What the file holds |
-| id | `k3f9x2` | 6 random characters: two files from the same second never collide |
+| id | `k3f9x2` | 6 random characters (2 billion combinations): two files from the same second practically never collide |
 
 The one exception is the script's `weather_data.csv`, whose name the exercise sets.

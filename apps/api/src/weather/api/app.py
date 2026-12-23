@@ -1,5 +1,6 @@
 """The FastAPI application. Run it with `uvicorn --factory weather.api.app:create_app`."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -44,7 +45,8 @@ as JSON, as the exercise's `weather_data.csv` and as charts.
   moment of the request: a reading hours old is marked `stale`, never served as current.
 - **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.
   `"Springfield, Illinois"` picks one when collecting; `city_id` picks one when reading.
-- **Pagination.** Lists that grow without bound take `limit` and `offset` and return `total`.
+- **Pagination.** The two histories, readings and collection runs, take `limit` and `offset` and
+  return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.
 - **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
   (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.
 - **No authentication**, by design for this exercise.
@@ -65,11 +67,21 @@ TAGS = [
 ]
 
 
+def log_outgoing_calls() -> None:
+    """Show this project's and the connector SDK's INFO lines (one per call attempt to
+    Open-Meteo) beside uvicorn's own: Python drops them otherwise, as nothing configures the root
+    logger. Leaves a logging set up elsewhere alone."""
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)-9s %(name)s: %(message)s")
+    for name in ("weather", "connector_sdk"):
+        logging.getLogger(name).setLevel(logging.INFO)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        log_outgoing_calls()
         client = open_meteo_client(settings.request_timeout_seconds, settings.max_retries)
         geocoder = OpenMeteoGeocoder(client)
         with create_pool(settings.require_database_url()) as pool:
@@ -99,6 +111,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.collection_run_limiter = SlidingWindowLimiter(
         settings.collection_runs_per_minute, window_seconds=60
+    )
+    app.state.location_search_limiter = SlidingWindowLimiter(
+        settings.location_searches_per_minute, window_seconds=60, what="place searches"
     )
     install_problem_handlers(app)
     # Added first, so it runs innermost: its 415s still get the security headers and CORS.

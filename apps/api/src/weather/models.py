@@ -12,7 +12,7 @@ class City:
     """A place weather is collected for. `id` is its identity: many places share a name."""
 
     # `geonames:<id>`, the GeoNames id Open-Meteo's geocoding gives. Cities stored before ids
-    # existed keep `legacy:<name>` (migration 0004).
+    # existed have `legacy:<name>` (migration 0004) until they are collected again.
     id: str
     name: str
     latitude: float
@@ -77,6 +77,8 @@ class Collection:
     readings: list[WeatherReading] = field(default_factory=list)
     failures: list[CityFailure] = field(default_factory=list)
     resolutions: list[CityResolution] = field(default_factory=list)
+    # GeoNames id -> the legacy id it replaces: a city stored by name, now identified.
+    supersedes: dict[str, str] = field(default_factory=dict)
 
 
 class RunStatus(StrEnum):

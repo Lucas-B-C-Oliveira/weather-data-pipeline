@@ -1,5 +1,3 @@
-from dataclasses import replace
-
 import pytest
 
 from tests.conftest import LONDON, SPRINGFIELD_IL, SPRINGFIELD_MO
@@ -76,15 +74,16 @@ def test_namesakes_stay_apart():
     assert directory.canonical(SPRINGFIELD_IL) == SPRINGFIELD_IL
 
 
-def test_a_legacy_city_continues_under_its_id_and_gains_its_region_when_geocoded_nearby():
+def test_a_legacy_city_geocoded_nearby_is_superseded_by_its_geonames_id():
     legacy = City("legacy:lisbon", "Lisbon", 38.71667, -9.13333, "PT")
     geocoded = City("geonames:2267057", "Lisbon", 38.72509, -9.1498, "PT", "Portugal")
     far_away = City("geonames:1", "Lisbon", 41.4, -82.6, "US")  # Lisbon, Ohio
 
     directory = CityDirectory([legacy])
 
-    assert directory.canonical(geocoded) == replace(geocoded, id="legacy:lisbon")
+    assert directory.canonical(geocoded) == geocoded
     assert directory.canonical(far_away) == far_away
+    assert directory.supersedes == {"geonames:2267057": "legacy:lisbon"}
 
 
 def test_a_full_name_skips_a_region_that_only_repeats_the_city():

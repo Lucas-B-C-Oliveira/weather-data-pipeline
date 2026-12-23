@@ -6,7 +6,7 @@ GeoNames id, and a request can say which one it means: "Springfield, Illinois", 
 
 import unicodedata
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from math import asin, cos, radians, sin, sqrt
 
 from weather.models import City
@@ -44,7 +44,8 @@ US_STATES = {
 }  # fmt: skip
 
 # A city stored before ids existed (`legacy:<name>`) is the geocoded place with its name within
-# this distance: a geocoder's centre and stored coordinates differ by a few kilometres.
+# this distance: a geocoder's centre and stored coordinates differ by a few kilometres. The next
+# collection of that place moves its history to the GeoNames id.
 SAME_CITY_KM = 25
 
 EARTH_RADIUS_KM = 6371
@@ -103,6 +104,8 @@ class CityDirectory:
     """Cities already known (the predefined ones, then those collected before), by id and name."""
 
     def __init__(self, cities: Iterable[City]) -> None:
+        # GeoNames id -> the legacy id it replaces, for the cities geocoded so far.
+        self.supersedes: dict[str, str] = {}
         self._by_id: dict[str, City] = {}
         for city in cities:
             self._by_id.setdefault(city.id, city)
@@ -127,8 +130,8 @@ class CityDirectory:
         """The known city this geocoded place is, or the place itself when it is new.
 
         Same id: the known city (a predefined one keeps the exercise's coordinates). A legacy city
-        of the same name nearby: the place, under the legacy id, so its history continues and it
-        gains the region and country it was stored without.
+        of the same name nearby is this place: it is recorded in `supersedes`, so its stored history
+        moves to the GeoNames id, with the region and country it was stored without.
         """
         if known := self._by_id.get(city.id):
             return known
@@ -143,7 +146,9 @@ class CityDirectory:
             ),
             None,
         )
-        return replace(city, id=legacy.id) if legacy else city
+        if legacy:
+            self.supersedes[city.id] = legacy.id
+        return city
 
 
 def distance_km(a: City, b: City) -> float:

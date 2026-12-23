@@ -14,7 +14,7 @@ APIs.
 | Timeout | On every request |
 | Retries | Only what can recover: connection errors, timeouts, 429, 500, 502, 503 and 504. Exponential backoff, or the wait `Retry-After` asks for (up to `max_wait_seconds`). Only GET, which is safe to repeat |
 | Rate limit | Optional: `max_requests_per_second` spaces calls out; `call_budget` (`CallBudget` of `Quota`s, per minute, hour, day...) refuses a call before it is sent once a quota is spent. Both count every attempt. In the process's memory |
-| Logs | One line per attempt: method, URL (secret parameters masked), status or error, duration, attempt number, wait before the next |
+| Logs | One line per attempt: method, URL (secret parameters masked), status or error, duration, attempt number, wait before the next. OAuth's token requests, and its one repeat after a 401, are logged by the OAuth module in a line of their own, and not counted by the limits below |
 | Errors | Typed: `UpstreamUnavailableError` (unreachable, 429 or 5xx; the transient ones retried first), `QuotaExhaustedError` (the budget is spent, nothing sent), `UpstreamRejectedError` (4xx other than 429), `InvalidResponseError` (broken contract) |
 | Authentication | Any `requests` auth (API key, bearer...), when a connector needs it |
 | OAuth 2.0 | `ClientCredentialsAuth`, `RefreshTokenAuth`: token cached, renewed before it expires and after a 401 (the request is repeated once), rotated refresh tokens kept. Secrets never logged |

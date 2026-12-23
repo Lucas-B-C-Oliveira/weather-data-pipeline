@@ -3,7 +3,7 @@
   "info": {
     "title": "Weather API",
     "summary": "Current weather for any city, from Open-Meteo, processed with pandas.",
-    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC. Every reading carries its `freshness`, judged at the\n  moment of the request: a reading hours old is marked `stale`, never served as current.\n- **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.\n  `\"Springfield, Illinois\"` picks one when collecting; `city_id` picks one when reading.\n- **Pagination.** Lists that grow without bound take `limit` and `offset` and return `total`.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.\n- **No authentication**, by design for this exercise.\n",
+    "description": "\nCollects the **current weather** of any city from [Open-Meteo](https://open-meteo.com), processes it\nwith **pandas** (°F and mph calculated from °C and m/s), stores it in **PostgreSQL** and serves it\nas JSON, as the exercise's `weather_data.csv` and as charts.\n\n## How to use it\n\n1. `POST /v1/collection-runs` collects the 10 predefined cities, or the ones you name.\n2. `GET /v1/weather` ranks the latest reading of each city by temperature, humidity or wind.\n3. `GET /v1/weather.csv` and `GET /v1/weather/charts/{metric}.png` give the same data as a file.\n\n## Conventions\n\n- **Units.** Every reading has metric values and their imperial conversion, side by side.\n- **Time.** Timestamps are ISO 8601 in UTC. Every reading carries its `freshness`, judged at the\n  moment of the request: a reading hours old is marked `stale`, never served as current.\n- **Cities.** A city is its `id` (GeoNames), not its name: two Springfields are two cities.\n  `\"Springfield, Illinois\"` picks one when collecting; `city_id` picks one when reading.\n- **Pagination.** The two histories, readings and collection runs, take `limit` and `offset` and\n  return `total`. `/v1/weather` takes `limit`; `/v1/cities` lists every known city at once.\n- **Errors.** Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\n  (`application/problem+json`). A `422` lists each invalid parameter in `invalid_params`.\n- **No authentication**, by design for this exercise.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -13,7 +13,7 @@
           "Collection runs"
         ],
         "summary": "Collect the current weather",
-        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAlways answers `201`: a city that cannot be found, or an Open-Meteo outage, is part of the\nrun's outcome (`status` and `failures`), not an error of this request.\n\nCollecting twice within the same 15-minute window updates the readings instead of\nduplicating them.\n\nCollections are limited per minute, across every caller\n(`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.\nPast the limit the answer is `429`, with `Retry-After`.",
+        "description": "Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.\n\nAnswers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo\noutage, is part of the run's outcome (`status` and `failures`), not an error of this request.\nThe request itself can still be refused: an invalid body (`422`), or too many collections\n(`429`).\n\nCollecting twice within the same 15-minute window updates the readings instead of\nduplicating them.\n\nCollections are limited per minute, across every caller\n(`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.\nPast the limit the answer is `429`, with `Retry-After`.",
         "operationId": "create_collection_run",
         "requestBody": {
           "content": {
@@ -800,7 +800,7 @@
           "Cities"
         ],
         "summary": "Find a city's coordinates by name",
-        "description": "Places matching the name, best match first, from Open-Meteo's geocoding API.\n\nA run collects the first match, so this shows what a name will resolve to, and how to name the\nothers (`\"Springfield, Illinois\"`), before collecting it.",
+        "description": "Places with that name, best match first, from Open-Meteo's geocoding API.\n\nQualifiers narrow them as a run does: `Springfield, Illinois`, `Springfield, IL`,\n`Cambridge, US`. Without one, a run collects the first place listed here; with one, the\nfirst that fits, which a run may also find by searching that country when it is not among\nOpen-Meteo's first 10 matches. Limited per minute: each search is an Open-Meteo call.",
         "operationId": "search_locations",
         "parameters": [
           {
@@ -843,6 +843,32 @@
                     "$ref": "#/components/schemas/Location"
                   },
                   "title": "Response Search Locations"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before searching again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 8
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too Many Requests",
+                  "status": 429,
+                  "detail": "At most 30 place searches per minute, to spare Open-Meteo's quota. Try again in 8 s.",
+                  "instance": "/v1/…"
                 }
               }
             }

@@ -32,6 +32,8 @@ sample output the exercise asks for is in [`docs/sample-output`](docs/sample-out
 
 <dl><dd>
 
+<a name="what-you-need"></a>
+
 <details>
 <summary><h3>What you need</h3></summary>
 
@@ -40,10 +42,10 @@ sample output the exercise asks for is in [`docs/sample-output`](docs/sample-out
 | Tool | Version | Used for |
 |---|---|---|
 | [Git](#install-git) | any | Cloning the repository |
-| [Docker](#install-docker) | 24 or newer, with Compose | Running PostgreSQL, the API and the web app |
+| [Docker](#install-docker) | With Compose v2 or newer (tested with Engine 29.8 and Compose 5.1); `pnpm dev` needs `docker compose up --watch` | Running PostgreSQL, the API and the web app |
 | [Node.js](#install-node) | 26.15.1 (LTS) | Running the project's commands |
 | [pnpm](#install-pnpm) | 10.34.10 | Installing and running the workspaces |
-| [uv](#install-uv) (brings Python) | 0.14.0 | Only for `pnpm test` and for the script without Docker |
+| [uv](#install-uv) (brings Python) | 0.14.0 | The script without Docker, and every Python check: `pnpm test`, `pnpm check`, `pnpm lint`, `pnpm typecheck`, `pnpm openapi` |
 
 Each tool links to its install commands for macOS, Linux and Windows, at the end.
 
@@ -278,7 +280,7 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
 | `GET /v1/readings` | Every stored reading, newest first, paginated | `city`, `city_id`, `limit`, `offset` |
 | `GET /v1/cities` | Every known city, with its id, region, country and coordinates; `predefined` marks the exercise's 10 | None |
 | `GET /v1/predefined-cities` | The exercise's 10 cities, with ids and coordinates | None |
-| `GET /v1/locations` | Places matching a name, with id, region, country and coordinates (Open-Meteo geocoding) | `name`, `limit` |
+| `GET /v1/locations` | Places with that name, with id, region, country and coordinates (Open-Meteo geocoding); 30 searches a minute | `name` (with a qualifier, `Springfield, IL`), `limit` |
 | `GET /health` | Whether the API and its database are up | None |
 
 </dd></dl>
@@ -296,7 +298,7 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
   field empty for the exercise's 10. Each collection shows which place every name became.
 - **Rank** by temperature, humidity or wind, highest or lowest first; download the CSV or the chart.
 - **Units**: °C, °F or both; m/s, mph or both. They apply to the summary, tables, charts and CSV.
-- **Click a city** for its last 24 hours; **open a collection** to see what came back and why
+- **Click a city** for the 24 hours up to its latest reading; **open a collection** to see what came back and why
   anything failed.
 
 <p>
@@ -304,7 +306,7 @@ curl -OJ localhost:8000/v1/weather/charts/temperature.png
   <img src="docs/screenshots/web-phone.png" alt="The same page on a phone" width="24%">
 </p>
 
-<img src="docs/screenshots/web-city.png" alt="A city's page: its latest reading and the last 24 hours as charts" width="72%">
+<img src="docs/screenshots/web-city.png" alt="A city's page: its latest reading and the 24 hours up to it as charts" width="72%">
 
 </dd></dl>
 
@@ -423,19 +425,19 @@ flowchart LR
 
 | Problem | How, and why | Where |
 |---|---|---|
-| **Rate limits, both ways** | *Calling Open-Meteo:* its free tier allows 600 calls a minute, 5,000 an hour and 10,000 a day, one call per HTTP request. The weather of every city comes in one request; each name not predefined adds one geocoding request. Calls are spaced at 5 a second, and refused before they are sent once the hour's or the day's quota is spent (`QuotaExhaustedError`): waiting hours inside a request helps no one, and Open-Meteo blocks clients that go over. The count lives in the process's memory, so a restart or another process on the same address is not counted. `Retry-After` honoured. *Serving:* at most 10 collections a minute across all callers, then `429` with `Retry-After`: each collection spends Open-Meteo's quota. Global, not per IP: behind Docker every caller shares one IP; per-client limits belong to a production gateway. Reads are not limited | `packages/connector-sdk`, `packages/connector-open-meteo`, `api/rate_limit.py` |
-| **Timeouts and retries** | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 500, 502, 503, 504), with exponential backoff or the wait `Retry-After` asks for (up to 30 s), which gives the service room instead of hammering it. Any other 5xx (501, 505...) is the server's lasting answer and fails at once as unavailable; a 4xx fails at once as rejected. The web app does the same with our API, for reads only: retrying a collection would collect twice | `packages/connector-sdk`, `apps/web/src/lib/api/resilient-fetch.ts` |
+| **Rate limits, both ways** | *Calling Open-Meteo:* its free tier allows 600 calls a minute, 5,000 an hour and 10,000 a day, one call per HTTP request. The weather of every city comes in one request; each name not predefined adds one to three geocoding requests (a qualifier may need a search in its country, and "IL" one in the US too). Calls are spaced at 5 a second, and refused before they are sent once the hour's or the day's quota is spent (`QuotaExhaustedError`): waiting hours inside a request helps no one, and Open-Meteo reserves the right to block clients that misuse it. The count lives in the process's memory, so a restart or another process on the same address is not counted. `Retry-After` honoured. *Serving:* at most 10 collections and 30 place searches (`/v1/locations`) a minute across all callers, then `429` with `Retry-After`: each one spends Open-Meteo's quota. Global, not per IP: behind Docker every caller shares one IP; per-client limits belong to a production gateway. Reads of our own data are not limited | `packages/connector-sdk`, `packages/connector-open-meteo`, `api/rate_limit.py` |
+| **Timeouts and retries** | Every call has a timeout. Only what can recover is retried (connection errors, timeouts, 429, 500, 502, 503, 504), with exponential backoff or the wait `Retry-After` asks for (up to 30 s), which gives the service room instead of hammering it. Any other 5xx (501, 505...) is the server's lasting answer and fails at once as unavailable; a 4xx fails at once as rejected. The web app retries its own reads of our API in the same spirit, more briefly: twice at most, on network errors and 429, 502, 503, 504 (a 500 from our own API is a bug, not a blip), waiting at most 5 s for `Retry-After`; never a timeout, a cancelled request or a write, since retrying a collection would collect twice | `packages/connector-sdk`, `apps/web/src/lib/api/resilient-fetch.ts` |
 | **API inconsistencies, schema changes** | Every response is checked against the connector's contract; known unit changes are converted, not rejected. See [What is checked in every response](docs/ARCHITECTURE.md#what-is-checked-in-every-response) | `packages/connector-open-meteo`, `collect/quality.py` |
 | **Data freshness** | Judged twice. At collection, a reading already old or from the future is flagged in `quality`. On every read, each reading gets its age now (`freshness`: fresh, ageing, stale after 3 hours), so a reading collected fresh is never served as current hours later. `max_age_minutes` ranks only recent readings; the CSV says when each row was observed. One row per city and 15-minute observation, Open-Meteo's own refresh rate | `collect/quality.py`, `process/freshness.py`, `storage/` |
 | **Partial failures** | One bad city never sinks the rest: unknown names, invalid data and outages become the run's `failures`, with the reason | `collect/collector.py` |
 | **Idempotent loads** | Re-collecting, or retrying a collection, updates the reading instead of duplicating it (`ON CONFLICT` upsert) | `storage/repository.py` |
-| **Cities by id, not by name** | Every city has its GeoNames id: two Springfields are two cities, in the database, the API, the CSV and the web app. A name is geocoded and the best match collected; the run records which place it became and the other places of that name. "Springfield, Illinois" or "Cambridge, US" picks one. A predefined name skips geocoding, and a geocoded place with a predefined id ("Moskva") is that city | `collect/cities.py`, `collect/collector.py` |
+| **Cities by id, not by name** | Every city has its GeoNames id (one stored before ids existed keeps `legacy:<name>` until it is collected again, which moves its history to the GeoNames id): two Springfields are two cities, in the database, the API, the CSV and the web app. A name is geocoded and the best match collected; the run records which place it became and the other places of that name. "Springfield, Illinois" or "Cambridge, US" picks one. A predefined name skips geocoding, and a geocoded place with a predefined id ("Moskva") is that city | `collect/cities.py`, `collect/collector.py` |
 | **Authentication** | The SDK takes any `requests` authentication (API key, bearer token) and has OAuth 2.0 built in: client credentials and refresh token, renewed before expiry and after a 401. Open-Meteo needs none, and this API has none, by design | `packages/connector-sdk` |
 | **SQL, structured and semi-structured data** | Plain parameterised SQL: `DISTINCT ON` for each city's latest reading, upserts, `jsonb` for quality issues, `limit`/`offset` pagination | `storage/` |
-| **Observability, auditing** | One log line per attempt of every outgoing call, retries included: method, URL (secret parameters masked), status or error, duration, attempt number and the wait before the next one. A failure is reported in a few words, never with the full URL and query. The script prints outcomes, one line per failure reason with how many cities it hit. Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/collection-runs` |
+| **Observability, auditing** | One log line per attempt of every outgoing call, retries included: method, URL (secret parameters masked), status or error, duration, attempt number and the wait before the next one. A failure is reported in a few words, never with the full URL and query; an API's error answer adds at most its first 200 characters. The script prints outcomes, one line per failure reason with how many cities it hit. Every collection records what was asked, what came back and what failed | `packages/connector-sdk`, `GET /v1/collection-runs` |
 | **HTTP by the book** | Plural resources, `201` with `Location`, versioned paths (`/v1`), pagination. RFC 9457 errors: `400` malformed JSON, `413` body too large, `415` not JSON, `422` invalid fields (each one listed), `404`, `405` with `Allow`, `429` with `Retry-After`. `HEAD` wherever `GET`. OpenAPI 3.1 with examples, CORS | `api/` |
 | **Tested** | `pnpm test`: pytest for Python (no network; database tests on a real, throwaway PostgreSQL) and Vitest for the web app | `apps/api/tests/`, `packages/*/tests/`, `apps/web` |
-| **Security** | No secret in the repository: `.env` (git-ignored) holds the only one, generated on the first run; test databases have none. Every port listens on 127.0.0.1. Security headers and a Content Security Policy on the API and the web app; request bodies capped at 64 KiB, counting the bytes actually received (a chunked body declares no length); parameterised SQL; non-root containers; the API reference's CDN script pinned and checked by hash (SRI). CI fails on any known vulnerability in a dependency, except one, ignored on purpose: GHSA-rr9w-vmjp-9cg9, a Pillow crash when `ImageMath` processes a crafted TIFF, since this project never opens an image (it only writes PNGs) and no fixed Pillow exists yet | `api/security.py`, `apps/web/next.config.ts`, `.github/workflows/ci.yml` |
+| **Security** | No secret in the repository: `.env` (git-ignored) holds the only one, generated on the first run; test databases have none. Every port listens on 127.0.0.1. Security headers and a Content Security Policy on the API and the web app; request bodies capped at 64 KiB, counting the bytes actually received (a chunked body declares no length); parameterised SQL; production containers run as a non-root user (the development ones, `pnpm dev`, as root, to write the mounted source); the API reference's CDN script pinned and checked by hash (SRI). CI fails on any known vulnerability in a dependency, except one, ignored on purpose: GHSA-rr9w-vmjp-9cg9, a Pillow crash when `ImageMath` processes a crafted TIFF, since this project never opens an image (it only writes PNGs) and no fixed Pillow exists yet | `api/security.py`, `apps/web/next.config.ts`, `.github/workflows/ci.yml` |
 | **Configuration** | Every setting from the environment, validated at start-up: `WEATHER_*` for the API (pydantic-settings), and T3 Env in the web app, which keeps server variables out of the browser | `config.py`, `apps/web/src/env.ts`, `.env.example` |
 | **Shipped the same way everywhere** | Docker images, CI running every check | `Dockerfile`s, `.github/workflows/ci.yml` |
 
@@ -458,7 +460,10 @@ flowchart LR
 ## Appendix: installing the tools
 
 Every version in this repository is pinned: npm and Python packages, Docker images (by version and
-digest), GitHub Actions (by commit) and the runtimes. Dependabot proposes updates as pull requests.
+digest), GitHub Actions (by commit) and the runtimes. Dependabot proposes updates as pull requests
+for npm, Python, Docker images and GitHub Actions; the rest (Node.js, Python, pnpm, uv and the
+API reference's script) is updated by hand. CI runs on GitHub's `ubuntu-latest`, which GitHub
+updates.
 
 Run the commands in a terminal: Terminal on macOS, your shell on Linux, PowerShell on Windows.
 Open a new terminal after installing, then check everything with:
@@ -624,7 +629,8 @@ npm install --global pnpm@10.34.10
 
 <dl><dd>
 
-Only for `pnpm test` and for the script without Docker: Docker brings its own Python. uv downloads
+For the script without Docker and for every Python check (`pnpm test`, `pnpm check`, `pnpm lint`,
+`pnpm typecheck`, `pnpm openapi`); the containers bring their own Python. uv downloads
 the right Python (3.14.11, from `.python-version`) by itself the first time it runs.
 
 macOS, Linux:

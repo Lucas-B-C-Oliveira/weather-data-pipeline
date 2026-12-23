@@ -19,7 +19,7 @@ GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 # day. One HTTP request is one call (pricing FAQ), whatever the number of coordinates in it as far
 # as the docs say; geocoding is counted too, since nothing exempts it. Calls are spaced at 5 a
 # second, within the minute's limit, and refused on this side once an hour's or a day's is spent:
-# Open-Meteo blocks clients that go over.
+# Open-Meteo reserves the right to block clients that misuse it.
 MAX_REQUESTS_PER_SECOND = 5
 FREE_TIER_QUOTAS = (
     Quota(600, 60, "per minute"),

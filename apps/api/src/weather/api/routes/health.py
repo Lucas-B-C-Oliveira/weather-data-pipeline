@@ -1,11 +1,11 @@
 """Readiness, for Docker health checks and load balancers."""
 
 from fastapi import APIRouter, HTTPException, status
-from psycopg import Error as DatabaseError
 
 from weather.api.dependencies import Repository
 from weather.api.problems import problem_response
 from weather.api.schemas import Health
+from weather.errors import DatabaseUnavailableError
 
 router = APIRouter(tags=["Health"])
 
@@ -18,7 +18,7 @@ router = APIRouter(tags=["Health"])
 def health(repository: Repository) -> Health:
     try:
         repository.ping()
-    except DatabaseError as error:
+    except DatabaseUnavailableError as error:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "The database is unreachable."
         ) from error

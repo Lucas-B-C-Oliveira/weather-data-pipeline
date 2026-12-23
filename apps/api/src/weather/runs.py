@@ -33,5 +33,5 @@ def execute_run(
         finished_at=clock(),
         resolutions=collection.resolutions,
     )
-    repository.save_run(run, collection.readings)
+    repository.save_run(run, collection.readings, collection.supersedes)
     return run

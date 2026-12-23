@@ -175,3 +175,23 @@ def test_stops_geocoding_once_the_geocoder_is_unreachable():
 
     assert geocoder.searches == 1
     assert [f.reason for f in collection.failures] == ["Could not reach the geocoder"] * 3
+
+
+def test_a_collected_legacy_city_takes_its_geonames_id():
+    legacy = City("legacy:lisbon", "Lisbon", 38.71667, -9.13333, "PT")
+    provider = FakeProvider([reading(LISBON, 18, 70, 4)])
+    collector = WeatherCollector(provider, FakeGeocoder(LISBON), known_cities=lambda: [legacy])
+
+    collection = collector.collect(["Lisbon"])
+
+    assert provider.requested == [LISBON]
+    assert collection.supersedes == {LISBON.id: "legacy:lisbon"}
+
+
+def test_a_legacy_city_keeps_its_id_while_its_weather_is_not_collected():
+    legacy = City("legacy:lisbon", "Lisbon", 38.71667, -9.13333, "PT")
+    collector = WeatherCollector(
+        FakeProvider(), FakeGeocoder(LISBON), known_cities=lambda: [legacy]
+    )
+
+    assert collector.collect(["Lisbon"]).supersedes == {}

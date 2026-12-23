@@ -9,7 +9,9 @@ import { type Ranking, rankingQuery } from "@/lib/ranking";
  *
  * - A collection made from this app expires the tag at once (`updateTag` in `app/actions.ts`), so
  *   the page shows the new readings straight away.
- * - A collection made elsewhere (curl, the API reference) shows up within a minute.
+ * - A collection made elsewhere (curl, the API reference) is not announced: once a cached answer
+ *   is a minute old, the next visit still sees it and refreshes it in the background, and the
+ *   visit after that sees the new readings. An answer 10 minutes old is never shown.
  *
  * Weather only changes when someone collects, so most page views cost the API nothing.
  *
@@ -54,8 +56,8 @@ export async function getRecentCollectionRuns(limit = 6): Promise<CollectionRun[
   return page.items;
 }
 
-/** The last day of readings of one city (one per 15-minute window), newest first. By id: a name may
- * belong to several cities. */
+/** The newest 96 readings of one city (a day of 15-minute windows, if it was collected that
+ * often), newest first. By id: a name may belong to several cities. */
 export async function getCityHistory(cityId: string): Promise<Reading[]> {
   "use cache";
   cacheTag(WEATHER_TAG);

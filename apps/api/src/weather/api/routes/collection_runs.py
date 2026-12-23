@@ -43,8 +43,10 @@ def create_collection_run(
 ) -> CollectionRun:
     """Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.
 
-    Always answers `201`: a city that cannot be found, or an Open-Meteo outage, is part of the
-    run's outcome (`status` and `failures`), not an error of this request.
+    Answers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo
+    outage, is part of the run's outcome (`status` and `failures`), not an error of this request.
+    The request itself can still be refused: an invalid body (`422`), or too many collections
+    (`429`).
 
     Collecting twice within the same 15-minute window updates the readings instead of
     duplicating them.

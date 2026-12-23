@@ -5,7 +5,7 @@
  *   node scripts/compose.mjs --prod up --build         every service, production images (pnpm start)
  *   node scripts/compose.mjs up --build --watch        every service, hot reload (pnpm dev)
  *   node scripts/compose.mjs up --build --watch api    the API and what it depends on
- *   node scripts/compose.mjs run --rm migrate          the migrations (pnpm db:migrate)
+ *   node scripts/compose.mjs run --rm --build setup weather-db migrate   the migrations (pnpm db:migrate)
  *
  * Each service tries its usual port first and moves to the next free one. A service that is
  * already running keeps its port, so it is never recreated. A port set in the environment

@@ -18,8 +18,10 @@ export interface paths {
          * Collect the current weather
          * @description Fetch the current weather of the given cities (or of the 10 predefined ones) and store it.
          *
-         *     Always answers `201`: a city that cannot be found, or an Open-Meteo outage, is part of the
-         *     run's outcome (`status` and `failures`), not an error of this request.
+         *     Answers `201` whatever the collection's outcome: a city that cannot be found, or an Open-Meteo
+         *     outage, is part of the run's outcome (`status` and `failures`), not an error of this request.
+         *     The request itself can still be refused: an invalid body (`422`), or too many collections
+         *     (`429`).
          *
          *     Collecting twice within the same 15-minute window updates the readings instead of
          *     duplicating them.
@@ -197,10 +199,12 @@ export interface paths {
         };
         /**
          * Find a city's coordinates by name
-         * @description Places matching the name, best match first, from Open-Meteo's geocoding API.
+         * @description Places with that name, best match first, from Open-Meteo's geocoding API.
          *
-         *     A run collects the first match, so this shows what a name will resolve to, and how to name the
-         *     others (`"Springfield, Illinois"`), before collecting it.
+         *     Qualifiers narrow them as a run does: `Springfield, Illinois`, `Springfield, IL`,
+         *     `Cambridge, US`. Without one, a run collects the first place listed here; with one, the
+         *     first that fits, which a run may also find by searching that country when it is not among
+         *     Open-Meteo's first 10 matches. Limited per minute: each search is an Open-Meteo call.
          */
         get: operations["search_locations"];
         put?: never;
@@ -1195,6 +1199,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before searching again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Too Many Requests",
+                     *       "status": 429,
+                     *       "detail": "At most 30 place searches per minute, to spare Open-Meteo's quota. Try again in 8 s.",
+                     *       "instance": "/v1/…"
+                     *     }
+                     */
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };

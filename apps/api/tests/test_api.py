@@ -1,3 +1,4 @@
+import logging
 import re
 from dataclasses import replace
 from datetime import timedelta
@@ -17,7 +18,7 @@ from tests.conftest import (
     reading,
 )
 from tests.fakes import FakeGeocoder, FakeProvider, InMemoryRepository
-from weather.api.app import create_app
+from weather.api.app import create_app, log_outgoing_calls
 from weather.api.dependencies import get_clock, get_collector, get_geocoder, get_repository
 from weather.collect.collector import WeatherCollector
 from weather.models import CityFailure, CollectionRun
@@ -384,6 +385,12 @@ class TestNamesakes:
         assert '"Springfield (Illinois, US)",18.0' in csv
 
 
+def test_finds_locations_narrowed_by_a_qualifier(client):
+    places = client.get("/v1/locations", params={"name": "Springfield, IL"}).json()
+
+    assert [place["id"] for place in places] == [SPRINGFIELD_IL.id]
+
+
 def test_answers_502_when_the_geocoder_is_down(client, geocoder):
     geocoder._down = True
 
@@ -471,3 +478,11 @@ class TestUnits:
 
     def test_rejects_an_unknown_unit(self, client):
         assert_problem(client.get("/v1/weather.csv?temperature_unit=kelvin"), 422)
+
+
+def test_the_server_logs_every_call_attempt_to_open_meteo():
+    # Without this, Python drops the SDK's INFO lines: nothing configures the root logger.
+    log_outgoing_calls()
+
+    assert logging.getLogger("connector_sdk.http").isEnabledFor(logging.INFO)
+    assert logging.getLogger("weather.cli").isEnabledFor(logging.INFO)

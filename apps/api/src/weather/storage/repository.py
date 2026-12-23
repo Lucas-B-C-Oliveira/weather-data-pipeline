@@ -1,16 +1,18 @@
 """Persistence: the port the application depends on and its PostgreSQL implementation."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from typing import Any, LiteralString, Protocol
 from uuid import UUID
 
 from psycopg import Connection
+from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from weather.errors import DatabaseUnavailableError
 from weather.models import (
     City,
     CityFailure,
@@ -22,7 +24,15 @@ from weather.models import (
 
 
 class WeatherRepository(Protocol):
-    def save_run(self, run: CollectionRun, readings: Sequence[WeatherReading]) -> None: ...
+    def save_run(
+        self,
+        run: CollectionRun,
+        readings: Sequence[WeatherReading],
+        supersedes: Mapping[str, str] | None = None,
+    ) -> None:
+        """Store the run and its readings. `supersedes` (GeoNames id -> legacy id) moves a
+        legacy city's history to the id it is now known by."""
+        ...
 
     def get_run(self, run_id: UUID) -> CollectionRun | None: ...
 
@@ -52,7 +62,7 @@ class WeatherRepository(Protocol):
         ...
 
     def ping(self) -> None:
-        """Raise if the database cannot be reached."""
+        """Raise `DatabaseUnavailableError` if the database cannot be reached."""
         ...
 
 
@@ -75,6 +85,9 @@ ON CONFLICT (id) DO UPDATE SET
     latitude     = excluded.latitude,
     longitude    = excluded.longitude
 """
+
+_MOVE_READINGS = "UPDATE weather_readings SET city_id = %(new)s WHERE city_id = %(old)s"
+_DELETE_CITY = "DELETE FROM cities WHERE id = %(id)s"
 
 _UPSERT_READING = """
 INSERT INTO weather_readings
@@ -106,7 +119,7 @@ _COUNT_RUNS = "SELECT COUNT(*) AS total FROM collection_runs"
 
 # The reading queries filter alike: no filter, or the cities with one of these lowercased names
 # (served by the index on `lower(name)`) or ids. DISTINCT ON keeps the first row of each city; the
-# primary key index serves the ordering.
+# index on `(city_id, observed_at DESC)` (migration 0005) serves the ordering.
 _SELECT_LATEST_READINGS = """
 SELECT * FROM (
 SELECT DISTINCT ON (r.city_id)
@@ -154,7 +167,12 @@ class PostgresWeatherRepository:
     def __init__(self, pool: ConnectionPool[DictConnection]) -> None:
         self._pool = pool
 
-    def save_run(self, run: CollectionRun, readings: Sequence[WeatherReading]) -> None:
+    def save_run(
+        self,
+        run: CollectionRun,
+        readings: Sequence[WeatherReading],
+        supersedes: Mapping[str, str] | None = None,
+    ) -> None:
         with self._connect() as connection, connection.cursor() as cursor:
             cursor.execute(
                 _INSERT_RUN,
@@ -170,6 +188,9 @@ class PostgresWeatherRepository:
             )
             cities = {reading.city.id: reading.city for reading in readings}
             cursor.executemany(_UPSERT_CITY, [asdict(city) for city in cities.values()])
+            for new, old in (supersedes or {}).items():
+                cursor.execute(_MOVE_READINGS, {"new": new, "old": old})
+                cursor.execute(_DELETE_CITY, {"id": old})
             cursor.executemany(
                 _UPSERT_READING, [_reading_params(reading, run.id) for reading in readings]
             )
@@ -214,8 +235,11 @@ class PostgresWeatherRepository:
         return [_city_from_row(row) for row in rows]
 
     def ping(self) -> None:
-        with self._connect() as connection:
-            connection.execute("SELECT 1")
+        try:
+            with self._connect() as connection:
+                connection.execute("SELECT 1")
+        except DatabaseError as error:
+            raise DatabaseUnavailableError(str(error)) from error
 
     @contextmanager
     def _connect(self) -> Iterator[DictConnection]:
@@ -229,7 +253,8 @@ def create_pool(database_url: str) -> ConnectionPool[DictConnection]:
     return ConnectionPool(
         database_url,
         connection_class=Connection[dict[str, Any]],
-        kwargs={"row_factory": dict_row},
+        # Timestamps come back in UTC whatever the server's time zone, as the API documents them.
+        kwargs={"row_factory": dict_row, "options": "-c TimeZone=UTC"},
         open=False,
     )
 

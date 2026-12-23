@@ -3,6 +3,10 @@
 A checkpoint is any JSON value per stream: the highest `updated_at` seen, the next cursor...
 Advance it only after the items it covers were handed off (written by the sink): a failure then
 repeats at most the uncommitted page on the next run, and never skips one (at-least-once).
+
+That holds for a checkpoint that names a position the API keeps stable: a cursor, a `Link` URL,
+an `updated_at` watermark. An offset or page number is a position in a list that may have changed
+between runs: resuming from one can skip or repeat items.
 """
 
 import json
@@ -78,3 +82,16 @@ class JsonFileStateStore:
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise
+        _sync_directory(self._path.parent)
+
+
+def _sync_directory(directory: Path) -> None:
+    """Make the rename itself durable: until the directory is synced, a power loss can undo it.
+    Windows cannot open a directory, and its renames need no such step."""
+    if os.name != "posix":
+        return
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)

@@ -6,7 +6,8 @@
 - function: what produced the file, such as `weather-csv` or `weather-chart`.
 - date and time: when, in UTC. `-` separates the time because `:` is not allowed on Windows.
 - action: what the file holds, such as `temperature-ranked-desc`.
-- id: 6 random characters, so two files made in the same second never collide.
+- id: 6 random characters (36^6, about 2 billion), so two files made in the same second
+  practically never collide.
 
 Every part is lower-cased and reduced to letters, digits and `-`, so names are safe on any system.
 """

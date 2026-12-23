@@ -36,6 +36,22 @@ describe("resilientFetch", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it("never retries a read its caller cancelled", async () => {
+    const caller = new AbortController();
+    caller.abort();
+    const { fetch, send } = setup(new DOMException("aborted", "AbortError"), new Response("ok"));
+
+    await expect(fetch(ENDPOINT, { signal: caller.signal })).rejects.toThrow("aborted");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a 500: from our own API it is a bug", async () => {
+    const { fetch, send } = setup(new Response(null, { status: 500 }), new Response("ok"));
+
+    expect((await fetch(ENDPOINT)).status).toBe(500);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("waits as long as Retry-After asks", async () => {
     const { fetch, sleep } = setup(
       new Response(null, { status: 429, headers: { "Retry-After": "2" } }),

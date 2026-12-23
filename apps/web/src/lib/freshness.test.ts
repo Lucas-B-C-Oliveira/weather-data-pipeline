@@ -21,12 +21,12 @@ describe("freshness", () => {
 });
 
 describe("splitByAge", () => {
-  it("keeps stale readings out of what is compared", () => {
-    const fresh = { city: "Lisbon", freshness: { status: "fresh" as const } };
-    const ageing = { city: "Tokyo", freshness: { status: "ageing" as const } };
-    const stale = { city: "Paris", freshness: { status: "stale" as const } };
+  it("keeps readings stale at render time out of what is compared", () => {
+    const fresh = { city: "Lisbon", observed_at: OBSERVED };
+    const ageing = { city: "Tokyo", observed_at: "2026-12-22T13:00:00Z" };
+    const stale = { city: "Paris", observed_at: "2026-12-22T12:00:00Z" };
 
-    expect(splitByAge([fresh, stale, ageing])).toEqual({
+    expect(splitByAge([fresh, stale, ageing], after(10))).toEqual({
       recent: [fresh, ageing],
       older: [stale],
     });

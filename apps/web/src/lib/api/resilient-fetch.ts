@@ -2,11 +2,12 @@
  * `fetch` for calls to the Weather API: the same discipline the connector SDK applies to Open-Meteo.
  *
  * - Every call has a timeout, so a hung API shows an error instead of a page that never loads.
- * - Reads (GET) are retried, with exponential backoff, on what can recover: a refused connection
- *   (the API restarting) and 429, 502, 503, 504, honouring `Retry-After`.
+ * - Reads (GET, HEAD) are retried up to twice, with exponential backoff, on what can recover: a
+ *   network error (the API restarting) and 429, 502, 503, 504, honouring a `Retry-After` of up to
+ *   5 s. A 500 is not retried: from our own API it is a bug, and asking again repeats it.
  * - Writes are never retried: a second `POST /v1/collection-runs` would collect twice.
  * - A timeout is not retried either: the API answered nothing in time, and waiting again only
- *   makes the page slower.
+ *   makes the page slower. Nor is a request its caller cancelled.
  */
 
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -48,7 +49,7 @@ export function createResilientFetch({
       try {
         response = await send(request.clone(), { signal });
       } catch (error) {
-        if (!mayRetry || isTimeout(error)) throw error;
+        if (!mayRetry || isTimeout(error) || request.signal.aborted) throw error;
         await sleep(backoffMs);
         continue;
       }

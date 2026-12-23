@@ -13,6 +13,7 @@ import pytest
 from psycopg import connect
 
 from tests.conftest import (
+    LISBON,
     LONDON,
     NEW_YORK,
     OBSERVED_AT,
@@ -21,7 +22,7 @@ from tests.conftest import (
     TOKYO,
     reading,
 )
-from weather.models import CityFailure, CityResolution, CollectionRun
+from weather.models import City, CityFailure, CityResolution, CollectionRun
 from weather.storage.cli import main as db_command
 from weather.storage.migrate import downgrade_database, upgrade_database
 from weather.storage.repository import PostgresWeatherRepository, create_pool
@@ -108,6 +109,46 @@ def test_keeps_namesakes_apart(repository):
     assert [r.city for r in by_name] == [SPRINGFIELD_IL, SPRINGFIELD_MO]
     assert [(r.city.region, r.temperature_c) for r in by_id.items] == [("Illinois", 18)]
     assert set(repository.known_cities()) == {SPRINGFIELD_MO, SPRINGFIELD_IL}
+
+
+def test_moves_a_legacy_city_history_to_its_geonames_id(repository):
+    legacy = City("legacy:lisbon", "Lisbon", 38.7, -9.1, "PT")
+    earlier = OBSERVED_AT - timedelta(hours=1)
+    repository.save_run(make_run(), [reading(legacy, 14, 70, 3, earlier)])
+
+    repository.save_run(make_run(), [reading(LISBON, 15, 70, 3)], {LISBON.id: legacy.id})
+
+    assert repository.known_cities() == [LISBON]
+    history = repository.list_readings(city_ids=[LISBON.id], limit=10, offset=0)
+    assert [r.temperature_c for r in history.items] == [15, 14]
+
+
+def test_timestamps_come_back_in_utc_whatever_the_database_time_zone(repository):
+    assert DATABASE_URL
+    repository.save_run(make_run(), [reading(TOKYO, 15, 60, 3)])
+    with connect(DATABASE_URL, autocommit=True) as connection:
+        database = connection.execute("SELECT current_database()").fetchone()[0]
+        connection.execute(f"ALTER DATABASE {database} SET timezone = 'America/Sao_Paulo'")
+    try:
+        with create_pool(DATABASE_URL) as pool:
+            (latest,) = PostgresWeatherRepository(pool).latest_readings()
+    finally:
+        with connect(DATABASE_URL, autocommit=True) as connection:
+            connection.execute(f"ALTER DATABASE {database} RESET timezone")
+
+    assert latest.observed_at.utcoffset() == timedelta(0)
+    assert latest.observed_at == OBSERVED_AT
+
+
+def test_latest_readings_have_an_index_newest_first(repository):
+    assert DATABASE_URL
+    with connect(DATABASE_URL) as connection:
+        definition = connection.execute(
+            "SELECT indexdef FROM pg_indexes WHERE indexname = 'weather_readings_latest_idx'"
+        ).fetchone()
+
+    assert definition is not None
+    assert "(city_id, observed_at DESC)" in definition[0]
 
 
 def test_paginates_runs_newest_first_with_the_full_total(repository):
