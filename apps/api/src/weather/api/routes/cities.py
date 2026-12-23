@@ -113,13 +113,14 @@ async def search_locations(  # noqa: PLR0913, PLR0917 - each one is part of the 
     first `limit` are listed.
 
     Qualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,
-    `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it
-    finds nothing for is tried again as a country (`Haifa, IL`). `display_name` names the places
-    among themselves and the predefined cities.
+    `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code under
+    which no place fits is tried again as a country (`Haifa, IL`). `display_name` names the
+    places among themselves and the predefined cities.
 
-    Limited per minute: a search is one Open-Meteo call, or two for a two-letter code. A `HEAD`
-    makes no call and takes no slot: it answers `200` (or the `422` or `429` a `GET` would get
-    now) without `Content-Length`, which only the search could tell (RFC 9110, section 9.3.2).
+    Limited per minute: a search is one Open-Meteo call, or two when a two-letter code is tried
+    again as a country. A `HEAD` makes no call and takes no slot: it answers `200` (or the `422` or
+    `429` a `GET` would get now) without `Content-Length`, which only the search could tell (RFC
+    9110, section 9.3.2).
     """
     if is_head(request):
         limiter.check()

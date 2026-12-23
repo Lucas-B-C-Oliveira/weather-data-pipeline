@@ -32,12 +32,12 @@ export interface paths {
          *     (observed; its docs say only "the moment at which the data is valid"). A retried POST
          *     collects again: it is not idempotent.
          *
-         *     Collections are limited per minute, across every caller
-         *     (`WEATHER_COLLECTION_RUNS_PER_MINUTE`, 10 by default): each one spends Open-Meteo's quota.
-         *     Past the limit the answer is `429`, with `Retry-After`, at once: the slot is taken before the
-         *     request waits for a thread. One refused with `422`, or with `503` before collecting, gives
-         *     its slot back; once collecting starts the slot is spent, even if the connector's own quota
-         *     count refuses every call before it is sent.
+         *     Collections are limited per minute, across every caller (`WEATHER_COLLECTION_RUNS_PER_MINUTE`,
+         *     10 by default): each one spends Open-Meteo's quota. Past the limit the answer is `429`, with
+         *     `Retry-After`, at once: the slot is taken before the request waits for a thread. One refused
+         *     with `422` never takes a slot, and one refused with `503` before collecting gives it back; once
+         *     collecting starts the slot is spent, even if the connector's own quota count refuses every call
+         *     before it is sent.
          *
          *     A collection starts no call to Open-Meteo once `WEATHER_COLLECTION_TIME_LIMIT_SECONDS` are
          *     spent; the cities not reached by then fail, saying so.
@@ -228,13 +228,14 @@ export interface paths {
          *     first `limit` are listed.
          *
          *     Qualifiers narrow them exactly as a run does: `Springfield, Illinois`, `Springfield, IL`,
-         *     `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code it
-         *     finds nothing for is tried again as a country (`Haifa, IL`). `display_name` names the places
-         *     among themselves and the predefined cities.
+         *     `Cambridge, US`. They are sent to Open-Meteo, which filters by them; a two-letter code under
+         *     which no place fits is tried again as a country (`Haifa, IL`). `display_name` names the
+         *     places among themselves and the predefined cities.
          *
-         *     Limited per minute: a search is one Open-Meteo call, or two for a two-letter code. A `HEAD`
-         *     makes no call and takes no slot: it answers `200` (or the `422` or `429` a `GET` would get
-         *     now) without `Content-Length`, which only the search could tell (RFC 9110, section 9.3.2).
+         *     Limited per minute: a search is one Open-Meteo call, or two when a two-letter code is tried
+         *     again as a country. A `HEAD` makes no call and takes no slot: it answers `200` (or the `422` or
+         *     `429` a `GET` would get now) without `Content-Length`, which only the search could tell (RFC
+         *     9110, section 9.3.2).
          */
         get: operations["search_locations"];
         put?: never;

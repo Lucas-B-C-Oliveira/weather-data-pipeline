@@ -1,8 +1,8 @@
 """Runtime settings, read from environment variables or the API's `.env` file (via python-dotenv).
 
-Every variable starts with `WEATHER_`; `.env.example` lists them. No secret has a default here:
-the database URL, which holds a password, must come from the environment. A variable set in the
-environment wins over the file.
+Every variable starts with `WEATHER_`; `.env.example` lists them. No secret has a default here: the
+database URL, which holds a password, must be set in the environment or `apps/api/.env`. A variable
+set in the environment wins over the file.
 """
 
 from pathlib import Path

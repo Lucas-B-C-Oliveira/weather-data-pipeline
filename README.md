@@ -25,7 +25,7 @@ More detail on every design choice: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 | Tool | Version | For |
 |---|---|---|
 | [Git](#install-git) | any | Cloning |
-| [uv](#install-uv) | 0.14.0 | The script (uv brings Python 3.14 by itself) |
+| [uv](#install-uv) | 0.14.0 | The script, and the Python side of `pnpm test`, `pnpm check` and `pnpm openapi` (uv brings Python 3.14 by itself) |
 | [Docker](#install-docker) | Compose v2 or newer | The API, the database and the web app |
 | [Node.js](#install-node) | 26.15.1 | The project's commands |
 | [pnpm](#install-pnpm) | 10.34.10 | The project's commands |
@@ -172,8 +172,9 @@ flowchart LR
 ```
 
 **Cities with the same name.** There are a dozen Springfields. Every city is stored by its GeoNames
-id, never by its name. A name becomes Open-Meteo's first populated place for it, and every run
-records which place it became and the other places it could have meant. "Springfield, IL" or
+id, never by its name. A name becomes Open-Meteo's first populated place for it, or the first
+bearing exactly that name when it is not far smaller, and every run records which place it
+became and up to 4 other places it could have meant. "Springfield, IL" or
 "Paris, US" picks one, and a city whose name is ambiguous is always shown with its region and
 country, in the CSV, the API, the charts and the web app.
 
@@ -210,8 +211,9 @@ depth](docs/ARCHITECTURE.md#integration-problems-in-depth).
 - Open-Meteo's free API is for non-commercial use; a commercial key is supported.
 - The quota is counted in the process's memory: a restart starts the count again.
 - The API has no authentication, and its rate limits are global, not per client.
-- Without a qualifier, a name becomes Open-Meteo's first populated place, which may not be the one
-  meant; the run says which it took and how to pick another.
+- Without a qualifier, a name becomes Open-Meteo's first populated place (or the first bearing
+  exactly that name, when not far smaller), which may not be the one meant; the run says which
+  it took and how to pick another.
 - The CSV keeps the exercise's columns, so it carries no data credit; this README does.
 - The SDK's own limits are in [its README](packages/connector-sdk/README.md#known-limitations).
 
@@ -236,7 +238,8 @@ From `apps/api`. No Docker or database needed.
 | `uv run weather --help` | Every option |
 
 A name shared by several cities prints which one was taken and how to name the others. An invalid
-option, setting or output folder stops the script in one line, before any call to Open-Meteo.
+setting or output folder stops the script in one line, an invalid option with argparse's usage
+and error, all before any call to Open-Meteo.
 
 The CSV's columns:
 
@@ -322,7 +325,7 @@ From the repository's root.
 | `pnpm install` | Installs the workspaces' dependencies, for the commands below |
 | `pnpm test` | Every test, on a throwaway database |
 | `pnpm check` | Lint, type check and tests (database tests skipped without one) |
-| `pnpm build` | Builds every workspace |
+| `pnpm build` | Builds the web app (the only workspace with a build step) |
 | `pnpm openapi` | Regenerates the OpenAPI document and the web app's types |
 | `pnpm db:migrate` | Applies pending migrations |
 | `pnpm db:rollback` | Undoes the last migration |
