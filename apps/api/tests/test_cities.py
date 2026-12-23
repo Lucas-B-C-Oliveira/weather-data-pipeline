@@ -17,6 +17,24 @@ def test_measures_great_circle_distance():
     assert distance_km(PARIS, LONDON) == pytest.approx(344, abs=2)
 
 
+def test_the_predefined_cities_are_the_exercise_s_list_with_its_coordinates():
+    # The "Attached City List" of the exercise's PDF, in its order.
+    attached = [
+        ("New York", 40.7128, -74.0060),
+        ("Tokyo", 35.6895, 139.6917),
+        ("London", 51.5074, -0.1278),
+        ("Paris", 48.8566, 2.3522),
+        ("Berlin", 52.5200, 13.4050),
+        ("Sydney", -33.8688, 151.2093),
+        ("Mumbai", 19.0760, 72.8777),
+        ("Cape Town", -33.9249, 18.4241),
+        ("Moscow", 55.7558, 37.6173),
+        ("Rio de Janeiro", -22.9068, -43.1729),
+    ]
+
+    assert [(city.name, city.latitude, city.longitude) for city in DEFAULT_CITIES] == attached
+
+
 def test_every_predefined_city_has_its_own_id():
     assert len({city.id for city in DEFAULT_CITIES}) == len(DEFAULT_CITIES)
 
